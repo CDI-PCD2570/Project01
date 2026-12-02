@@ -18,6 +18,7 @@ export interface PublicSettings {
   projectStatuses: string[];
   hasAdminPassword: boolean;
   needsAdminSetup: boolean;
+  isEphemeralServerless?: boolean;
   updatedAt: string;
 }
 

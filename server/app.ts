@@ -33,7 +33,9 @@ const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 
-const INITIAL_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+function getEnvAdminPassword(): string {
+  return (process.env.ADMIN_PASSWORD || '').trim();
+}
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
@@ -288,10 +290,11 @@ function createDefaultDb(): DatabaseSchema {
     },
   ];
 
+  const envAdminPass = getEnvAdminPassword();
   const defaultAdmin: InternalUser = {
     userId: 'USR-ADMIN',
     username: 'admin',
-    passwordHash: INITIAL_ADMIN_PASSWORD ? hashPassword(INITIAL_ADMIN_PASSWORD) : '',
+    passwordHash: envAdminPass ? hashPassword(envAdminPass) : '',
     fullName: 'ผู้ดูแลระบบกลาง',
     position: 'นักวิชาการคอมพิวเตอร์ / ผู้ดูแลระบบ',
     departmentId: 'DEPT-04',
@@ -316,7 +319,7 @@ function createDefaultDb(): DatabaseSchema {
       budgetTypes: ['เงินงบประมาณแผ่นดิน', 'เงินอุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'เงินบริจาค/อื่น ๆ'],
       expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
       projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
-      adminPasswordHash: INITIAL_ADMIN_PASSWORD ? hashPassword(INITIAL_ADMIN_PASSWORD) : '',
+      adminPasswordHash: envAdminPass ? hashPassword(envAdminPass) : '',
       updatedAt: createdAt,
     },
     users: [defaultAdmin],
@@ -395,6 +398,20 @@ async function persistSessions(): Promise<void> {
   fs.writeFileSync(SESSIONS_FILE, JSON.stringify(valid, null, 2), 'utf-8');
   if (HAS_KV) {
     await kvSetString(KV_SESSIONS_KEY, JSON.stringify(valid));
+  }
+}
+
+export async function syncDbFromKv(): Promise<void> {
+  if (!HAS_KV) return;
+  const remoteDbRaw = await kvGetString(KV_DB_KEY);
+  if (remoteDbRaw) {
+    try {
+      const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
+      cachedDb = parsed;
+      writeDbLocal(parsed);
+    } catch {
+      // ignore malformed remote json
+    }
   }
 }
 
@@ -483,7 +500,7 @@ function sanitizeUser(u: InternalUser, departments: DepartmentRecord[]): UserRec
 
 function toPublicSettings(db: DatabaseSchema): PublicSettings {
   const s = db.settings;
-  const hasAdminPassword = Boolean(s.adminPasswordHash || INITIAL_ADMIN_PASSWORD);
+  const hasAdminPassword = Boolean(s.adminPasswordHash || getEnvAdminPassword());
   return {
     systemName: s.systemName,
     schoolName: s.schoolName,
@@ -500,6 +517,7 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     projectStatuses: s.projectStatuses,
     hasAdminPassword,
     needsAdminSetup: !hasAdminPassword,
+    isEphemeralServerless: IS_VERCEL && !HAS_KV,
     updatedAt: s.updatedAt,
   };
 }
@@ -589,8 +607,9 @@ function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
   if (db.settings.adminPasswordHash) {
     return verifyPasswordHash(plain, db.settings.adminPasswordHash);
   }
-  if (INITIAL_ADMIN_PASSWORD) {
-    return plain === INITIAL_ADMIN_PASSWORD;
+  const envAdminPass = getEnvAdminPassword();
+  if (envAdminPass) {
+    return plain === envAdminPass;
   }
   return false;
 }
@@ -604,6 +623,9 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     await initStorage();
+    if (HAS_KV) {
+      await syncDbFromKv();
+    }
     next();
   } catch {
     res.status(500).json({ success: false, message: 'ไม่สามารถเริ่มต้นระบบจัดเก็บข้อมูลได้' });
@@ -719,7 +741,7 @@ app.get('/api/public/branding/:fileId', async (req: Request, res: Response) => {
 
 app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
   const db = loadDb();
-  if (db.settings.adminPasswordHash || INITIAL_ADMIN_PASSWORD) {
+  if (db.settings.adminPasswordHash || getEnvAdminPassword()) {
     res.status(403).json({ success: false, message: 'ระบบตั้งค่ารหัสผ่าน Admin ไว้เรียบร้อยแล้ว' });
     return;
   }
@@ -732,29 +754,64 @@ app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
   const hash = hashPassword(password);
   db.settings.adminPasswordHash = hash;
   db.settings.updatedAt = nowIso();
-  const adminUser = db.users.find((u) => u.role === 'admin' && u.username === 'admin');
+  let adminUser = db.users.find((u) => u.role === 'admin' && u.username === 'admin');
   if (adminUser) {
     adminUser.passwordHash = hash;
     adminUser.fullName = fullName;
     adminUser.updatedAt = nowIso();
+  } else {
+    const now = nowIso();
+    adminUser = {
+      userId: 'USR-ADMIN',
+      username: 'admin',
+      passwordHash: hash,
+      fullName,
+      position: 'ผู้ดูแลระบบ',
+      departmentId: db.departments[0]?.departmentId || 'DEPT-04',
+      role: 'admin',
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.users.unshift(adminUser);
   }
+
+  const ttlMs = 12 * 60 * 60 * 1000;
+  const token = createSignedToken(adminUser.userId, ttlMs);
+  sessionStore.set(token, {
+    token,
+    userId: adminUser.userId,
+    expiresAt: Date.now() + ttlMs,
+  });
+  await persistSessions();
+
+  const safeUser = sanitizeUser(adminUser, db.departments);
   addAuditLog(
     db,
-    { userId: adminUser?.userId || 'USR-ADMIN', username: 'admin', fullName },
+    { userId: adminUser.userId, username: adminUser.username, fullName },
     'Setup Admin',
     'ตั้งค่ารหัสผ่านผู้ดูแลระบบครั้งแรก',
-    adminUser?.userId || 'USR-ADMIN'
+    adminUser.userId
   );
   await saveDb(db);
-  res.json({ success: true, message: 'ตั้งค่ารหัสผ่านผู้ดูแลระบบสำเร็จ' });
+  res.json({
+    success: true,
+    message: 'ตั้งค่ารหัสผ่านผู้ดูแลระบบสำเร็จ',
+    data: {
+      token,
+      user: safeUser,
+      settings: toPublicSettings(db),
+    },
+  });
 });
 
 app.post('/api/auth/login', async (req: Request, res: Response) => {
   const username = String(req.body?.username || '').trim();
-  const password = String(req.body?.password || '');
+  const rawPassword = String(req.body?.password || '');
+  const trimmedPassword = rawPassword.trim();
   const role = String(req.body?.role || '').trim() as UserRole;
 
-  if (!username || !password || !role) {
+  if (!username || !rawPassword || !role) {
     res.status(400).json({ success: false, message: 'กรุณากรอกชื่อผู้ใช้ รหัสผ่าน และเลือกสิทธิ์การใช้งาน' });
     return;
   }
@@ -770,15 +827,26 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     return;
   }
   if (user.role !== role) {
-    res.status(403).json({ success: false, message: 'สิทธิ์การใช้งาน (Role) ไม่ตรงกับข้อมูลในระบบ' });
+    res.status(403).json({ success: false, message: 'สิทธิ์การใช้งาน (Role) ไม่ตรงกับข้อมูลในระบบ กรุณาเลือกบทบาทให้ตรงกับบัญชีผู้ใช้' });
+    return;
+  }
+
+  if (user.role === 'admin' && user.username.toLowerCase() === 'admin' && !db.settings.adminPasswordHash && !getEnvAdminPassword()) {
+    res.status(409).json({
+      success: false,
+      message: 'ระบบยังไม่ได้ตั้งค่ารหัสผ่านผู้ดูแลระบบ (หรือข้อมูลชั่วคราวบน Serverless ถูกรีเซ็ต) กรุณาตั้งค่ารหัสผ่าน Admin ใหม่',
+      data: { needsAdminSetup: true },
+    });
     return;
   }
 
   let valid = false;
   if (user.role === 'admin' && user.username.toLowerCase() === 'admin') {
-    valid = verifyAdminPassword(password, db);
+    valid = verifyAdminPassword(rawPassword, db) || (trimmedPassword !== rawPassword && verifyAdminPassword(trimmedPassword, db));
   } else {
-    valid = verifyPasswordHash(password, user.passwordHash);
+    valid =
+      verifyPasswordHash(rawPassword, user.passwordHash) ||
+      (trimmedPassword !== rawPassword && verifyPasswordHash(trimmedPassword, user.passwordHash));
   }
 
   if (!valid) {

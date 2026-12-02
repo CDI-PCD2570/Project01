@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   Building2,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
   Loader2,
   LogIn,
@@ -29,6 +31,7 @@ export function LoginView({
   const [role, setRole] = useState<UserRole>('user');
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   // First-run Admin setup state (only shown when needsAdminSetup === true)
   const [setupFullName, setSetupFullName] = useState('ผู้ดูแลระบบกลาง');
@@ -38,25 +41,35 @@ export function LoginView({
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLoginError(null);
     if (!username.trim() || !password) {
-      notify('warning', 'กรุณากรอกข้อมูลให้ครบถ้วน', 'ต้องระบุทั้งชื่อผู้ใช้งานและรหัสผ่าน');
+      const msg = 'ต้องระบุทั้งชื่อผู้ใช้งานและรหัสผ่าน';
+      setLoginError(msg);
+      notify('warning', 'กรุณากรอกข้อมูลให้ครบถ้วน', msg);
       return;
     }
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ token: string; user: UserRecord; settings: PublicSettings }>('/api/auth/login', {
+      const res = await apiFetch<{ token?: string; user?: UserRecord; settings?: PublicSettings; needsAdminSetup?: boolean }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username: username.trim(), password, role }),
       });
-      if (!res.success || !res.data) {
-        notify('error', 'เข้าสู่ระบบไม่สำเร็จ', res.message);
+      if (!res.success || !res.data?.token || !res.data.user || !res.data.settings) {
+        const msg = res.message || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
+        setLoginError(msg);
+        notify('error', 'เข้าสู่ระบบไม่สำเร็จ', msg);
+        if (res.data?.needsAdminSetup) {
+          await onSettingsUpdated();
+        }
         return;
       }
       setAuthToken(res.data.token);
       notify('success', 'เข้าสู่ระบบสำเร็จ', `ยินดีต้อนรับ ${res.data.user.fullName}`);
       onLoginSuccess(res.data.user, res.data.settings);
     } catch {
-      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้');
+      const msg = 'ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้';
+      setLoginError(msg);
+      notify('error', 'เกิดข้อผิดพลาด', msg);
     } finally {
       setSubmitting(false);
     }
@@ -64,22 +77,34 @@ export function LoginView({
 
   const handleFirstRunSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (setupPassword.length < 6) {
-      notify('warning', 'รหัสผ่านสั้นเกินไป', 'รหัสผ่าน Admin ต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+    setLoginError(null);
+    if (setupPassword.trim().length < 6) {
+      const msg = 'รหัสผ่าน Admin ต้องมีความยาวอย่างน้อย 6 ตัวอักษร';
+      setLoginError(msg);
+      notify('warning', 'รหัสผ่านสั้นเกินไป', msg);
       return;
     }
-    if (setupPassword !== setupConfirm) {
-      notify('warning', 'รหัสผ่านไม่ตรงกัน', 'กรุณากรอกยืนยันรหัสผ่านให้ตรงกัน');
+    if (setupPassword.trim() !== setupConfirm.trim()) {
+      const msg = 'กรุณากรอกยืนยันรหัสผ่านให้ตรงกัน';
+      setLoginError(msg);
+      notify('warning', 'รหัสผ่านไม่ตรงกัน', msg);
       return;
     }
     setSetupLoading(true);
     try {
-      const res = await apiFetch('/api/auth/setup-admin', {
+      const res = await apiFetch<{ token?: string; user?: UserRecord; settings?: PublicSettings }>('/api/auth/setup-admin', {
         method: 'POST',
-        body: JSON.stringify({ password: setupPassword, fullName: setupFullName.trim() }),
+        body: JSON.stringify({ password: setupPassword.trim(), fullName: setupFullName.trim() }),
       });
       if (!res.success) {
+        setLoginError(res.message || 'ไม่สามารถตั้งค่าระบบได้');
         notify('error', 'ตั้งค่าไม่สำเร็จ', res.message);
+        return;
+      }
+      if (res.data?.token && res.data.user && res.data.settings) {
+        setAuthToken(res.data.token);
+        notify('success', 'ตั้งค่าผู้ดูแลระบบเรียบร้อย', `ยินดีต้อนรับ ${res.data.user.fullName}`);
+        onLoginSuccess(res.data.user, res.data.settings);
         return;
       }
       notify('success', 'ตั้งค่าผู้ดูแลระบบเรียบร้อย', 'สามารถเข้าสู่ระบบด้วยชื่อผู้ใช้ admin และรหัสผ่านที่ตั้งไว้');
@@ -88,7 +113,9 @@ export function LoginView({
       setPassword('');
       await onSettingsUpdated();
     } catch {
-      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถตั้งค่าระบบได้');
+      const msg = 'ไม่สามารถตั้งค่าระบบได้';
+      setLoginError(msg);
+      notify('error', 'เกิดข้อผิดพลาด', msg);
     } finally {
       setSetupLoading(false);
     }
@@ -165,6 +192,30 @@ export function LoginView({
 
         {/* Right Login / First-run Setup Card */}
         <div className="lg:col-span-7 pastel-card p-7 sm:p-9 flex flex-col justify-center">
+          {settings.isEphemeralServerless && (
+            <div className="mb-5 rounded-[16px] border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <p className="font-semibold">โหมด Serverless ชั่วคราว (ยังไม่ได้เชื่อมต่อ Vercel KV / Upstash)</p>
+                <p className="text-amber-800/90 mt-0.5">
+                  แนะนำให้ตั้งค่า <span className="font-mono font-semibold">ADMIN_PASSWORD</span> และเชื่อมต่อ{' '}
+                  <span className="font-mono font-semibold">KV_REST_API_URL</span> /{' '}
+                  <span className="font-mono font-semibold">KV_REST_API_TOKEN</span> ในหน้าตั้งค่า Vercel เพื่อให้ข้อมูลผู้ใช้และโครงการคงอยู่ถาวร
+                </p>
+              </div>
+            </div>
+          )}
+
+          {loginError && (
+            <div className="mb-5 rounded-[16px] border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <p className="font-semibold">เข้าสู่ระบบไม่สำเร็จ</p>
+                <p className="mt-0.5">{loginError}</p>
+              </div>
+            </div>
+          )}
+
           {settings.needsAdminSetup ? (
             <form onSubmit={handleFirstRunSetup} className="space-y-5">
               <div className="flex items-center gap-3.5">
@@ -281,8 +332,15 @@ export function LoginView({
                   <input
                     type="text"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="กรอก Username ของท่าน"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUsername(val);
+                      setLoginError(null);
+                      if (val.trim().toLowerCase() === 'admin') {
+                        setRole('admin');
+                      }
+                    }}
+                    placeholder="กรอก Username ของท่าน (เช่น admin)"
                     autoComplete="username"
                     className="w-full px-4 py-3 rounded-[14px] border border-[#ECECEC] bg-[#F8F8F6] focus:bg-white focus:border-[#377BEA] focus:outline-none text-sm transition-colors"
                     required
@@ -297,7 +355,10 @@ export function LoginView({
                     <input
                       type={showPass ? 'text' : 'password'}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        setLoginError(null);
+                      }}
                       placeholder="กรอกรหัสผ่าน"
                       autoComplete="current-password"
                       className="w-full pl-4 pr-12 py-3 rounded-[14px] border border-[#ECECEC] bg-[#F8F8F6] focus:bg-white focus:border-[#377BEA] focus:outline-none text-sm transition-colors"
