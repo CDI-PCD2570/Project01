@@ -1,0 +1,2564 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import JSZip from 'jszip';
+import multer from 'multer';
+import type {
+  ActivityRecord,
+  ApprovalStatus,
+  DashboardData,
+  DepartmentRecord,
+  ExpenseRecord,
+  FileRecord,
+  LogRecord,
+  ProgressRecord,
+  ProjectRecord,
+  PublicSettings,
+  ReportRecord,
+  UserRecord,
+  UserRole,
+} from '../src/types.ts';
+
+dotenv.config();
+
+// ============================================================================
+// CONFIGURATION (Server-side only — never sent to client)
+// ============================================================================
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const ROOT_DIR = path.resolve(__dirname, '..');
+export const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+
+const INITIAL_ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const KV_TOKEN = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const HAS_KV = Boolean(KV_URL && KV_TOKEN);
+const KV_DB_KEY = 'pms:db:v1';
+const KV_SESSIONS_KEY = 'pms:sessions:v1';
+const KV_FILE_PREFIX = 'pms:file:v1:';
+const KV_MAX_FILE_BYTES = 2 * 1024 * 1024; // 2MB per file for optional KV mirroring
+
+export const DATA_DIR = IS_VERCEL ? path.resolve('/tmp', 'pms_data') : path.resolve(ROOT_DIR, 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const DRIVE_ROOT = path.resolve(DATA_DIR, 'drive_storage');
+const TEMP_UPLOAD_DIR = path.resolve(DATA_DIR, 'tmp_uploads');
+
+// ============================================================================
+// INTERNAL TYPES & DATABASE SCHEMA
+// ============================================================================
+interface InternalUser extends UserRecord {
+  passwordHash: string;
+}
+
+interface InternalSettings {
+  systemName: string;
+  schoolName: string;
+  address: string;
+  affiliation: string;
+  logoUrl: string;
+  bannerUrl: string;
+  executiveName: string;
+  defaultFiscalYear: string;
+  footerText: string;
+  fiscalYears: string[];
+  budgetTypes: string[];
+  expenseCategories: string[];
+  projectStatuses: string[];
+  adminPasswordHash: string;
+  updatedAt: string;
+}
+
+interface DatabaseSchema {
+  settings: InternalSettings;
+  users: InternalUser[];
+  departments: DepartmentRecord[];
+  projects: ProjectRecord[];
+  activities: ActivityRecord[];
+  expenses: ExpenseRecord[];
+  progress: ProgressRecord[];
+  reports: ReportRecord[];
+  files: FileRecord[];
+  logs: LogRecord[];
+}
+
+interface SessionEntry {
+  token: string;
+  userId: string;
+  expiresAt: number;
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: UserRecord;
+  authToken?: string;
+}
+
+// ============================================================================
+// UTILITY FUNCTIONS & CRYPTO HELPERS
+// ============================================================================
+export function ensureDirectories(): void {
+  for (const dir of [DATA_DIR, DRIVE_ROOT, TEMP_UPLOAD_DIR]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+}
+
+function generateId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`.toUpperCase();
+}
+
+function hashPassword(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPasswordHash(plain: string, storedHash: string): boolean {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  const derivedBuf = crypto.scryptSync(plain, salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
+function sanitizeSegment(name: string, fallback: string): string {
+  const cleaned = String(name || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.\.+/g, '_')
+    .trim();
+  return cleaned.slice(0, 80) || fallback;
+}
+
+function safeResolveDrivePath(relativeFolderPath: string, fileName: string): string {
+  const parts = relativeFolderPath
+    .split('/')
+    .map((p) => sanitizeSegment(p, 'folder'))
+    .filter(Boolean);
+  const safeFile = sanitizeSegment(fileName, 'file');
+  const targetDir = path.resolve(DRIVE_ROOT, ...parts);
+  if (!targetDir.startsWith(DRIVE_ROOT + path.sep) && targetDir !== DRIVE_ROOT) {
+    throw new Error('Invalid folder path');
+  }
+  const targetFile = path.resolve(targetDir, safeFile);
+  if (!targetFile.startsWith(DRIVE_ROOT + path.sep)) {
+    throw new Error('Invalid file path');
+  }
+  return targetFile;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function csvEscape(val: unknown): string {
+  const str = String(val ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function toCsv<T extends Record<string, unknown>>(rows: T[], columns: { key: keyof T; label: string }[]): string {
+  const header = columns.map((c) => csvEscape(c.label)).join(',');
+  const lines = rows.map((row) => columns.map((c) => csvEscape(row[c.key])).join(','));
+  return '\uFEFF' + [header, ...lines].join('\r\n');
+}
+
+// ============================================================================
+// OPTIONAL UPSTASH / VERCEL KV REST PERSISTENCE (For Vercel Serverless)
+// ============================================================================
+async function kvCommand<T = unknown>(args: (string | number)[]): Promise<T | null> {
+  if (!HAS_KV) return null;
+  try {
+    const res = await fetch(KV_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${KV_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { result?: T; error?: string };
+    if (json.error) return null;
+    return json.result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function kvGetString(key: string): Promise<string | null> {
+  const result = await kvCommand<unknown>(['GET', key]);
+  return typeof result === 'string' ? result : null;
+}
+
+async function kvSetString(key: string, value: string): Promise<void> {
+  await kvCommand(['SET', key, value]);
+}
+
+async function kvDelKey(key: string): Promise<void> {
+  await kvCommand(['DEL', key]);
+}
+
+// ============================================================================
+// SIGNED SESSION TOKENS (Cross-instance verification on Serverless)
+// ============================================================================
+function createSignedToken(userId: string, ttlMs: number): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sid: crypto.randomBytes(16).toString('hex'),
+      uid: userId,
+      exp: Date.now() + ttlMs,
+    }),
+    'utf-8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySignedToken(token: string): { sid: string; uid: string; exp: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      sid?: string;
+      uid?: string;
+      exp?: number;
+    };
+    if (!parsed.sid || !parsed.uid || !parsed.exp || parsed.exp <= Date.now()) return null;
+    return { sid: parsed.sid, uid: parsed.uid, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// DATABASE INITIALIZATION & PERSISTENCE
+// ============================================================================
+function createDefaultDb(): DatabaseSchema {
+  const createdAt = nowIso();
+  const defaultDepts: DepartmentRecord[] = [
+    {
+      departmentId: 'DEPT-01',
+      name: 'บริหารวิชาการ',
+      description: 'งานพัฒนาหลักสูตร การจัดการเรียนการสอน และงานวิจัยพัฒนาคุณภาพผู้เรียน',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-02',
+      name: 'บริหารงบประมาณ',
+      description: 'งานแผนงาน งบประมาณ การเงิน บัญชี และพัสดุ',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-03',
+      name: 'บริหารงานบุคคล',
+      description: 'งานอัตรากำลัง การพัฒนาบุคลากร และสวัสดิการข้าราชการครูและบุคลากร',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-04',
+      name: 'บริหารทั่วไป',
+      description: 'งานอาคารสถานที่ ธุรการ เทคโนโลยีสารสนเทศ และกิจการนักเรียน',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+  ];
+
+  const defaultAdmin: InternalUser = {
+    userId: 'USR-ADMIN',
+    username: 'admin',
+    passwordHash: INITIAL_ADMIN_PASSWORD ? hashPassword(INITIAL_ADMIN_PASSWORD) : '',
+    fullName: 'ผู้ดูแลระบบกลาง',
+    position: 'นักวิชาการคอมพิวเตอร์ / ผู้ดูแลระบบ',
+    departmentId: 'DEPT-04',
+    role: 'admin',
+    status: 'active',
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  return {
+    settings: {
+      systemName: 'ระบบบริหารจัดการโครงการ',
+      schoolName: 'โรงเรียนตัวอย่างราชการไทย',
+      address: '99 ถนนราชดำเนิน แขวงบวรนิเวศ เขตพระนคร กรุงเทพมหานคร 10200',
+      affiliation: 'สำนักงานคณะกรรมการการศึกษาขั้นพื้นฐาน',
+      logoUrl: '/src/assets/images/gov_emblem_logo_1796219211606.jpg',
+      bannerUrl: '/src/assets/images/gov_school_banner_1796219210864.jpg',
+      executiveName: 'ดร.สมชาย พัฒนากิจ',
+      defaultFiscalYear: '2569',
+      footerText: 'กลุ่มงานนโยบายและแผน · ระบบบริหารจัดการโครงการภาครัฐและสถานศึกษา',
+      fiscalYears: ['2568', '2569', '2570'],
+      budgetTypes: ['เงินงบประมาณแผ่นดิน', 'เงินอุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'เงินบริจาค/อื่น ๆ'],
+      expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
+      projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
+      adminPasswordHash: INITIAL_ADMIN_PASSWORD ? hashPassword(INITIAL_ADMIN_PASSWORD) : '',
+      updatedAt: createdAt,
+    },
+    users: [defaultAdmin],
+    departments: defaultDepts,
+    projects: [],
+    activities: [],
+    expenses: [],
+    progress: [],
+    reports: [],
+    files: [],
+    logs: [],
+  };
+}
+
+let cachedDb: DatabaseSchema | null = null;
+const sessionStore = new Map<string, SessionEntry>();
+let storageInitPromise: Promise<void> | null = null;
+
+function writeDbLocal(db: DatabaseSchema): void {
+  ensureDirectories();
+  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export function loadDb(): DatabaseSchema {
+  if (cachedDb) return cachedDb;
+  ensureDirectories();
+  if (!fs.existsSync(DB_FILE)) {
+    const fresh = createDefaultDb();
+    writeDbLocal(fresh);
+    cachedDb = fresh;
+    return fresh;
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as DatabaseSchema;
+    cachedDb = parsed;
+    return parsed;
+  } catch {
+    const fresh = createDefaultDb();
+    writeDbLocal(fresh);
+    cachedDb = fresh;
+    return fresh;
+  }
+}
+
+async function saveDb(db: DatabaseSchema): Promise<void> {
+  cachedDb = db;
+  writeDbLocal(db);
+  if (HAS_KV) {
+    await kvSetString(KV_DB_KEY, JSON.stringify(db));
+  }
+}
+
+function loadSessionsLocal(): void {
+  ensureDirectories();
+  if (!fs.existsSync(SESSIONS_FILE)) return;
+  try {
+    const arr = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8')) as SessionEntry[];
+    const now = Date.now();
+    for (const s of arr) {
+      if (s && s.token && s.expiresAt > now) {
+        sessionStore.set(s.token, s);
+      }
+    }
+  } catch {
+    // ignore corrupt session file
+  }
+}
+
+async function persistSessions(): Promise<void> {
+  ensureDirectories();
+  const now = Date.now();
+  const valid = Array.from(sessionStore.values()).filter((s) => s.expiresAt > now);
+  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(valid, null, 2), 'utf-8');
+  if (HAS_KV) {
+    await kvSetString(KV_SESSIONS_KEY, JSON.stringify(valid));
+  }
+}
+
+export async function initStorage(): Promise<void> {
+  if (!storageInitPromise) {
+    storageInitPromise = (async () => {
+      ensureDirectories();
+      loadSessionsLocal();
+
+      if (HAS_KV) {
+        const remoteDbRaw = await kvGetString(KV_DB_KEY);
+        if (remoteDbRaw) {
+          try {
+            const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
+            cachedDb = parsed;
+            writeDbLocal(parsed);
+          } catch {
+            // fallback to local db
+          }
+        } else {
+          const initialDb = loadDb();
+          await kvSetString(KV_DB_KEY, JSON.stringify(initialDb));
+        }
+
+        const remoteSessionsRaw = await kvGetString(KV_SESSIONS_KEY);
+        if (remoteSessionsRaw) {
+          try {
+            const arr = JSON.parse(remoteSessionsRaw) as SessionEntry[];
+            const now = Date.now();
+            for (const s of arr) {
+              if (s && s.token && s.expiresAt > now) {
+                sessionStore.set(s.token, s);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        loadDb();
+      }
+    })();
+  }
+  await storageInitPromise;
+}
+
+async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
+  try {
+    const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
+    if (fs.existsSync(absPath)) {
+      return fs.readFileSync(absPath);
+    }
+    if (HAS_KV) {
+      const b64 = await kvGetString(`${KV_FILE_PREFIX}${file.fileId}`);
+      if (b64) {
+        const buf = Buffer.from(b64, 'base64');
+        fs.mkdirSync(path.dirname(absPath), { recursive: true });
+        fs.writeFileSync(absPath, buf);
+        return buf;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// DOMAIN HELPERS (Sanitization, Computed Metrics, Audit Logs, Access Control)
+// ============================================================================
+function sanitizeUser(u: InternalUser, departments: DepartmentRecord[]): UserRecord {
+  const dept = departments.find((d) => d.departmentId === u.departmentId);
+  return {
+    userId: u.userId,
+    username: u.username,
+    fullName: u.fullName,
+    position: u.position,
+    departmentId: u.departmentId,
+    departmentName: dept?.name || '-',
+    role: u.role,
+    status: u.status,
+    createdAt: u.createdAt,
+    updatedAt: u.updatedAt,
+  };
+}
+
+function toPublicSettings(db: DatabaseSchema): PublicSettings {
+  const s = db.settings;
+  const hasAdminPassword = Boolean(s.adminPasswordHash || INITIAL_ADMIN_PASSWORD);
+  return {
+    systemName: s.systemName,
+    schoolName: s.schoolName,
+    address: s.address,
+    affiliation: s.affiliation,
+    logoUrl: s.logoUrl,
+    bannerUrl: s.bannerUrl,
+    executiveName: s.executiveName,
+    defaultFiscalYear: s.defaultFiscalYear,
+    footerText: s.footerText,
+    fiscalYears: s.fiscalYears,
+    budgetTypes: s.budgetTypes,
+    expenseCategories: s.expenseCategories,
+    projectStatuses: s.projectStatuses,
+    hasAdminPassword,
+    needsAdminSetup: !hasAdminPassword,
+    updatedAt: s.updatedAt,
+  };
+}
+
+function addAuditLog(
+  db: DatabaseSchema,
+  actor: { userId: string; username: string; fullName: string },
+  action: string,
+  detail: string,
+  recordId: string
+): void {
+  db.logs.unshift({
+    logId: generateId('LOG'),
+    timestamp: nowIso(),
+    userId: actor.userId,
+    username: actor.username,
+    userFullName: actor.fullName,
+    action,
+    detail,
+    recordId,
+  });
+  if (db.logs.length > 5000) {
+    db.logs = db.logs.slice(0, 5000);
+  }
+}
+
+function computeProjectMetrics(project: ProjectRecord, db: DatabaseSchema): ProjectRecord {
+  const dept = db.departments.find((d) => d.departmentId === project.departmentId);
+  const acts = db.activities.filter((a) => a.projectId === project.projectId);
+  const exps = db.expenses.filter((e) => e.projectId === project.projectId);
+  const files = db.files.filter((f) => f.projectId === project.projectId);
+
+  const activityBudgetTotal = acts.reduce((sum, a) => sum + Number(a.budget || 0), 0);
+  const spentAmount = exps.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const budget = Number(project.budget || 0);
+  const remainingBudget = Math.max(0, budget - spentAmount);
+  const spentPercent = budget > 0 ? Math.min(100, Math.round((spentAmount / budget) * 1000) / 10) : 0;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const end = project.endDate ? new Date(project.endDate) : null;
+  const isCompleted = project.status === 'เสร็จสิ้น';
+  let isDelayed = false;
+  let isDueSoon = false;
+  if (end && !Number.isNaN(end.getTime()) && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
+    const diffDays = Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays < 0) isDelayed = true;
+    else if (diffDays <= 14) isDueSoon = true;
+  }
+
+  return {
+    ...project,
+    departmentName: dept?.name || '-',
+    activityBudgetTotal,
+    spentAmount,
+    remainingBudget,
+    spentPercent,
+    activityCount: acts.length,
+    expenseCount: exps.length,
+    fileCount: files.length,
+    isDelayed,
+    isDueSoon,
+  };
+}
+
+function canViewProject(user: UserRecord, project: ProjectRecord): boolean {
+  if (user.role === 'admin') return true;
+  if (user.role === 'head') return project.departmentId === user.departmentId;
+  return true;
+}
+
+function canMutateProject(user: UserRecord, project: ProjectRecord): boolean {
+  if (user.role === 'admin') return true;
+  if (user.role === 'head') return project.departmentId === user.departmentId;
+  return (
+    project.responsibleUserId === user.userId ||
+    project.createdBy === user.userId ||
+    (project.coResponsible || '').includes(user.fullName)
+  );
+}
+
+function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
+  // ลำดับการตรวจ Password Admin:
+  // 1. ตรวจว่ามี Password Admin ใน Settings หรือไม่
+  // 2. ถ้ามี ให้ใช้ค่าจาก Settings
+  // 3. ถ้ายังไม่มี ให้ใช้ ADMIN_PASSWORD (process.env)
+  if (db.settings.adminPasswordHash) {
+    return verifyPasswordHash(plain, db.settings.adminPasswordHash);
+  }
+  if (INITIAL_ADMIN_PASSWORD) {
+    return plain === INITIAL_ADMIN_PASSWORD;
+  }
+  return false;
+}
+
+// ============================================================================
+// EXPRESS MIDDLEWARES
+// ============================================================================
+const app = express();
+app.use(express.json({ limit: '5mb' }));
+
+app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    await initStorage();
+    next();
+  } catch {
+    res.status(500).json({ success: false, message: 'ไม่สามารถเริ่มต้นระบบจัดเก็บข้อมูลได้' });
+  }
+});
+
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ success: false, message: 'กรุณาเข้าสู่ระบบก่อนดำเนินการ' });
+    return;
+  }
+
+  let session = sessionStore.get(token);
+
+  // Refresh session cache from KV if missing on another serverless instance
+  if (!session && HAS_KV) {
+    const remoteSessionsRaw = await kvGetString(KV_SESSIONS_KEY);
+    if (remoteSessionsRaw) {
+      try {
+        const arr = JSON.parse(remoteSessionsRaw) as SessionEntry[];
+        const now = Date.now();
+        for (const s of arr) {
+          if (s && s.token && s.expiresAt > now) {
+            sessionStore.set(s.token, s);
+          }
+        }
+        session = sessionStore.get(token);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  let userId = session && session.expiresAt > Date.now() ? session.userId : '';
+
+  if (!userId) {
+    const signed = verifySignedToken(token);
+    if (signed) {
+      userId = signed.uid;
+    }
+  }
+
+  if (!userId) {
+    sessionStore.delete(token);
+    res.status(401).json({ success: false, message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่' });
+    return;
+  }
+
+  const db = loadDb();
+  const user = db.users.find((u) => u.userId === userId);
+  if (!user || user.status !== 'active') {
+    sessionStore.delete(token);
+    res.status(401).json({ success: false, message: 'บัญชีผู้ใช้ถูกระงับหรือไม่พบข้อมูล' });
+    return;
+  }
+  req.authUser = sanitizeUser(user, db.departments);
+  req.authToken = token;
+  next();
+}
+
+function requireRole(...roles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.authUser || !roles.includes(req.authUser.role)) {
+      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์เข้าถึงส่วนนี้' });
+      return;
+    }
+    next();
+  };
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      ensureDirectories();
+      cb(null, TEMP_UPLOAD_DIR);
+    },
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+// ============================================================================
+// PUBLIC / BOOTSTRAP / AUTH ROUTES
+// ============================================================================
+app.get('/api/bootstrap', (_req: Request, res: Response) => {
+  const db = loadDb();
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      settings: toPublicSettings(db),
+      departments: db.departments.filter((d) => d.status === 'active'),
+    },
+  });
+});
+
+app.get('/api/public/branding/:fileId', async (req: Request, res: Response) => {
+  const db = loadDb();
+  const file = db.files.find((f) => f.fileId === req.params.fileId && f.category === 'branding');
+  if (!file) {
+    res.status(404).json({ success: false, message: 'ไม่พบไฟล์' });
+    return;
+  }
+  const buf = await resolveFileBuffer(file);
+  if (!buf) {
+    res.status(404).json({ success: false, message: 'ไม่พบไฟล์ในพื้นที่จัดเก็บ' });
+    return;
+  }
+  res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+  res.send(buf);
+});
+
+app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
+  const db = loadDb();
+  if (db.settings.adminPasswordHash || INITIAL_ADMIN_PASSWORD) {
+    res.status(403).json({ success: false, message: 'ระบบตั้งค่ารหัสผ่าน Admin ไว้เรียบร้อยแล้ว' });
+    return;
+  }
+  const password = String(req.body?.password || '').trim();
+  const fullName = String(req.body?.fullName || '').trim() || 'ผู้ดูแลระบบกลาง';
+  if (password.length < 6) {
+    res.status(400).json({ success: false, message: 'รหัสผ่าน Admin ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+    return;
+  }
+  const hash = hashPassword(password);
+  db.settings.adminPasswordHash = hash;
+  db.settings.updatedAt = nowIso();
+  const adminUser = db.users.find((u) => u.role === 'admin' && u.username === 'admin');
+  if (adminUser) {
+    adminUser.passwordHash = hash;
+    adminUser.fullName = fullName;
+    adminUser.updatedAt = nowIso();
+  }
+  addAuditLog(
+    db,
+    { userId: adminUser?.userId || 'USR-ADMIN', username: 'admin', fullName },
+    'Setup Admin',
+    'ตั้งค่ารหัสผ่านผู้ดูแลระบบครั้งแรก',
+    adminUser?.userId || 'USR-ADMIN'
+  );
+  await saveDb(db);
+  res.json({ success: true, message: 'ตั้งค่ารหัสผ่านผู้ดูแลระบบสำเร็จ' });
+});
+
+app.post('/api/auth/login', async (req: Request, res: Response) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  const role = String(req.body?.role || '').trim() as UserRole;
+
+  if (!username || !password || !role) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกชื่อผู้ใช้ รหัสผ่าน และเลือกสิทธิ์การใช้งาน' });
+    return;
+  }
+
+  const db = loadDb();
+  const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
+  if (!user) {
+    res.status(401).json({ success: false, message: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    return;
+  }
+  if (user.status !== 'active') {
+    res.status(403).json({ success: false, message: 'บัญชีผู้ใช้งานนี้ถูกปิดการใช้งาน' });
+    return;
+  }
+  if (user.role !== role) {
+    res.status(403).json({ success: false, message: 'สิทธิ์การใช้งาน (Role) ไม่ตรงกับข้อมูลในระบบ' });
+    return;
+  }
+
+  let valid = false;
+  if (user.role === 'admin' && user.username.toLowerCase() === 'admin') {
+    valid = verifyAdminPassword(password, db);
+  } else {
+    valid = verifyPasswordHash(password, user.passwordHash);
+  }
+
+  if (!valid) {
+    res.status(401).json({ success: false, message: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    return;
+  }
+
+  const ttlMs = 12 * 60 * 60 * 1000;
+  const token = createSignedToken(user.userId, ttlMs);
+  sessionStore.set(token, {
+    token,
+    userId: user.userId,
+    expiresAt: Date.now() + ttlMs,
+  });
+  await persistSessions();
+
+  const safeUser = sanitizeUser(user, db.departments);
+  addAuditLog(db, safeUser, 'Login', `เข้าสู่ระบบด้วยสิทธิ์ ${role}`, safeUser.userId);
+  await saveDb(db);
+
+  res.json({
+    success: true,
+    message: 'เข้าสู่ระบบสำเร็จ',
+    data: {
+      token,
+      user: safeUser,
+      settings: toPublicSettings(db),
+    },
+  });
+});
+
+app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  if (req.authToken) {
+    sessionStore.delete(req.authToken);
+    await persistSessions();
+  }
+  if (req.authUser) {
+    const db = loadDb();
+    addAuditLog(db, req.authUser, 'Logout', 'ออกจากระบบ', req.authUser.userId);
+    await saveDb(db);
+  }
+  res.json({ success: true, message: 'ออกจากระบบเรียบร้อยแล้ว' });
+});
+
+app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      user: req.authUser,
+      settings: toPublicSettings(db),
+    },
+  });
+});
+
+// ============================================================================
+// DASHBOARD ROUTE (Single batch read + in-memory aggregation)
+// ============================================================================
+app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const fiscalYearFilter = String(req.query.fiscalYear || '').trim();
+  const departmentFilter = String(req.query.departmentId || '').trim();
+  const statusFilter = String(req.query.status || '').trim();
+
+  let visibleProjects = db.projects.filter((p) => {
+    if (user.role === 'head' && p.departmentId !== user.departmentId) return false;
+    return true;
+  });
+
+  if (fiscalYearFilter) visibleProjects = visibleProjects.filter((p) => p.fiscalYear === fiscalYearFilter);
+  if (departmentFilter) visibleProjects = visibleProjects.filter((p) => p.departmentId === departmentFilter);
+  if (statusFilter) visibleProjects = visibleProjects.filter((p) => p.status === statusFilter);
+
+  const enriched = visibleProjects.map((p) => computeProjectMetrics(p, db));
+
+  const totalProjects = enriched.length;
+  const inProgressProjects = enriched.filter((p) => p.status === 'กำลังดำเนินงาน').length;
+  const completedProjects = enriched.filter((p) => p.status === 'เสร็จสิ้น').length;
+  const delayedProjectsList = enriched.filter((p) => p.isDelayed);
+  const dueSoonProjectsList = enriched.filter((p) => p.isDueSoon);
+
+  const totalBudget = enriched.reduce((sum, p) => sum + Number(p.budget || 0), 0);
+  const totalSpent = enriched.reduce((sum, p) => sum + Number(p.spentAmount || 0), 0);
+  const remainingBudget = Math.max(0, totalBudget - totalSpent);
+  const spentPercent = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 1000) / 10 : 0;
+
+  const deptList =
+    user.role === 'head'
+      ? db.departments.filter((d) => d.departmentId === user.departmentId)
+      : db.departments;
+
+  const byDepartment = deptList.map((d) => {
+    const deptProjects = enriched.filter((p) => p.departmentId === d.departmentId);
+    return {
+      departmentId: d.departmentId,
+      name: d.name,
+      count: deptProjects.length,
+      budget: deptProjects.reduce((s, p) => s + Number(p.budget || 0), 0),
+      spent: deptProjects.reduce((s, p) => s + Number(p.spentAmount || 0), 0),
+    };
+  });
+
+  const statusMap = new Map<string, number>();
+  for (const st of db.settings.projectStatuses) statusMap.set(st, 0);
+  for (const p of enriched) {
+    statusMap.set(p.status, (statusMap.get(p.status) || 0) + 1);
+  }
+  const byStatus = Array.from(statusMap.entries()).map(([status, count]) => ({ status, count }));
+
+  const budgetVsActual = enriched.slice(0, 8).map((p) => ({
+    projectId: p.projectId,
+    name: p.name,
+    budget: Number(p.budget || 0),
+    spent: Number(p.spentAmount || 0),
+    progressPercent: Number(p.progressPercent || 0),
+  }));
+
+  const visibleProjectIds = new Set(enriched.map((p) => p.projectId));
+  const filteredExpenses = db.expenses.filter((e) => visibleProjectIds.has(e.projectId));
+
+  const monthNames = ['ต.ค.', 'พ.ย.', 'ธ.ค.', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.'];
+  const monthTotals = new Array(12).fill(0);
+  for (const exp of filteredExpenses) {
+    if (!exp.date) continue;
+    const d = new Date(exp.date);
+    if (Number.isNaN(d.getTime())) continue;
+    const calMonth = d.getMonth();
+    const fiscalIdx = (calMonth + 3) % 12;
+    monthTotals[fiscalIdx] += Number(exp.amount || 0);
+  }
+  const monthlyExpenses = monthNames.map((month, idx) => ({ month, amount: monthTotals[idx] }));
+
+  const recentProjects = [...enriched]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5);
+
+  const recentExpenses = [...filteredExpenses]
+    .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt))
+    .slice(0, 6)
+    .map((e) => {
+      const proj = db.projects.find((p) => p.projectId === e.projectId);
+      return { ...e, projectName: proj?.name || '-' };
+    });
+
+  const notifications: DashboardData['notifications'] = [];
+  for (const p of delayedProjectsList.slice(0, 4)) {
+    notifications.push({
+      id: `delay-${p.projectId}`,
+      type: 'danger',
+      title: 'โครงการเลยกำหนดสิ้นสุด',
+      detail: `${p.name} (ครบกำหนด ${p.endDate})`,
+      projectId: p.projectId,
+    });
+  }
+  for (const p of dueSoonProjectsList.slice(0, 4)) {
+    notifications.push({
+      id: `soon-${p.projectId}`,
+      type: 'warning',
+      title: 'โครงการใกล้ครบกำหนด',
+      detail: `${p.name} (ครบกำหนด ${p.endDate})`,
+      projectId: p.projectId,
+    });
+  }
+  if (user.role === 'head' || user.role === 'admin') {
+    const pending = enriched.filter((p) => p.approvalStatus === 'รอตรวจสอบ');
+    for (const p of pending.slice(0, 4)) {
+      notifications.push({
+        id: `review-${p.projectId}`,
+        type: 'info',
+        title: 'รอหัวหน้าฝ่ายตรวจสอบ',
+        detail: `${p.name} (${p.departmentName})`,
+        projectId: p.projectId,
+      });
+    }
+  }
+
+  const payload: DashboardData = {
+    summary: {
+      totalProjects,
+      inProgressProjects,
+      completedProjects,
+      delayedProjects: delayedProjectsList.length,
+      totalBudget,
+      totalSpent,
+      remainingBudget,
+      spentPercent,
+    },
+    charts: {
+      byDepartment,
+      byStatus,
+      budgetVsActual,
+      monthlyExpenses,
+    },
+    lists: {
+      recentProjects,
+      dueSoonProjects: dueSoonProjectsList.slice(0, 5),
+      delayedProjects: delayedProjectsList.slice(0, 5),
+      recentExpenses,
+    },
+    notifications,
+  };
+
+  res.json({ success: true, message: 'สำเร็จ', data: payload });
+});
+
+// ============================================================================
+// DEPARTMENTS CRUD
+// ============================================================================
+app.get('/api/departments', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  res.json({ success: true, message: 'สำเร็จ', data: db.departments });
+});
+
+app.post('/api/departments', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const name = String(req.body?.name || '').trim();
+  const description = String(req.body?.description || '').trim();
+  const status = req.body?.status === 'inactive' ? 'inactive' : 'active';
+  if (!name) {
+    res.status(400).json({ success: false, message: 'กรุณาระบุชื่อฝ่ายงาน' });
+    return;
+  }
+  const db = loadDb();
+  if (db.departments.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+    res.status(400).json({ success: false, message: 'มีชื่อฝ่ายงานนี้อยู่แล้วในระบบ' });
+    return;
+  }
+  const now = nowIso();
+  const dept: DepartmentRecord = {
+    departmentId: generateId('DEPT'),
+    name,
+    description,
+    status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.departments.push(dept);
+  addAuditLog(db, req.authUser!, 'เพิ่มฝ่ายงาน', `เพิ่มฝ่ายงาน "${name}"`, dept.departmentId);
+  await saveDb(db);
+  res.json({ success: true, message: 'เพิ่มฝ่ายงานสำเร็จ', data: dept });
+});
+
+app.put('/api/departments/:id', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const dept = db.departments.find((d) => d.departmentId === req.params.id);
+  if (!dept) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลฝ่ายงาน' });
+    return;
+  }
+  const name = String(req.body?.name || '').trim();
+  if (!name) {
+    res.status(400).json({ success: false, message: 'กรุณาระบุชื่อฝ่ายงาน' });
+    return;
+  }
+  if (db.departments.some((d) => d.departmentId !== dept.departmentId && d.name.toLowerCase() === name.toLowerCase())) {
+    res.status(400).json({ success: false, message: 'มีชื่อฝ่ายงานนี้ซ้ำในระบบ' });
+    return;
+  }
+  dept.name = name;
+  dept.description = String(req.body?.description || '').trim();
+  dept.status = req.body?.status === 'inactive' ? 'inactive' : 'active';
+  dept.updatedAt = nowIso();
+  addAuditLog(db, req.authUser!, 'แก้ไขฝ่ายงาน', `แก้ไขฝ่ายงาน "${name}"`, dept.departmentId);
+  await saveDb(db);
+  res.json({ success: true, message: 'แก้ไขฝ่ายงานสำเร็จ', data: dept });
+});
+
+app.delete('/api/departments/:id', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const idx = db.departments.findIndex((d) => d.departmentId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลฝ่ายงาน' });
+    return;
+  }
+  const dept = db.departments[idx];
+  const inUse = db.projects.some((p) => p.departmentId === dept.departmentId) || db.users.some((u) => u.departmentId === dept.departmentId);
+  if (inUse) {
+    res.status(400).json({ success: false, message: 'ไม่สามารถลบฝ่ายงานที่มีผู้ใช้งานหรือโครงการผูกอยู่ได้ (สามารถเปลี่ยนสถานะเป็นปิดใช้งานแทนได้)' });
+    return;
+  }
+  db.departments.splice(idx, 1);
+  addAuditLog(db, req.authUser!, 'ลบฝ่ายงาน', `ลบฝ่ายงาน "${dept.name}"`, dept.departmentId);
+  await saveDb(db);
+  res.json({ success: true, message: 'ลบฝ่ายงานสำเร็จ' });
+});
+
+app.get('/api/departments/:id/export', requireAuth, requireRole('head', 'admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const targetDeptId = String(req.params.id);
+  if (user.role === 'head' && user.departmentId !== targetDeptId) {
+    res.status(403).json({ success: false, message: 'หัวหน้าฝ่ายสามารถดาวน์โหลดข้อมูลได้เฉพาะฝ่ายของตนเองเท่านั้น' });
+    return;
+  }
+  const dept = db.departments.find((d) => d.departmentId === targetDeptId);
+  if (!dept) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลฝ่ายงาน' });
+    return;
+  }
+  const deptProjects = db.projects.filter((p) => p.departmentId === targetDeptId).map((p) => computeProjectMetrics(p, db));
+  const csv = toCsv(deptProjects as unknown as Record<string, unknown>[], [
+    { key: 'projectCode', label: 'รหัสโครงการ' },
+    { key: 'name', label: 'ชื่อโครงการ' },
+    { key: 'fiscalYear', label: 'ปีงบประมาณ' },
+    { key: 'responsibleName', label: 'ผู้รับผิดชอบ' },
+    { key: 'startDate', label: 'วันเริ่มต้น' },
+    { key: 'endDate', label: 'วันสิ้นสุด' },
+    { key: 'budget', label: 'งบประมาณที่ได้รับ' },
+    { key: 'spentAmount', label: 'ยอดเบิกจ่ายรวม' },
+    { key: 'remainingBudget', label: 'งบประมาณคงเหลือ' },
+    { key: 'progressPercent', label: 'ความก้าวหน้า (%)' },
+    { key: 'status', label: 'สถานะ' },
+    { key: 'approvalStatus', label: 'สถานะตรวจสอบ' },
+  ]);
+  addAuditLog(db, user, 'ดาวน์โหลดข้อมูลฝ่าย', `ส่งออกข้อมูลฝ่าย "${dept.name}"`, dept.departmentId);
+  await saveDb(db);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`department_${dept.name}.csv`)}`);
+  res.send(csv);
+});
+
+// ============================================================================
+// USERS CRUD (Admin only for mutations; list limited for dropdowns)
+// ============================================================================
+app.get('/api/users', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const list = db.users.map((u) => sanitizeUser(u, db.departments));
+  if (req.authUser!.role === 'admin') {
+    res.json({ success: true, message: 'สำเร็จ', data: list });
+    return;
+  }
+  res.json({ success: true, message: 'สำเร็จ', data: list.filter((u) => u.status === 'active') });
+});
+
+app.post('/api/users', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  const fullName = String(req.body?.fullName || '').trim();
+  const position = String(req.body?.position || '').trim();
+  const departmentId = String(req.body?.departmentId || '').trim();
+  const role = String(req.body?.role || 'user') as UserRole;
+  const status = req.body?.status === 'inactive' ? 'inactive' : 'active';
+
+  if (!username || !password || !fullName || !departmentId) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกข้อมูลผู้ใช้ให้ครบถ้วน' });
+    return;
+  }
+  if (password.length < 4) {
+    res.status(400).json({ success: false, message: 'รหัสผ่านต้องมีความยาวอย่างน้อย 4 ตัวอักษร' });
+    return;
+  }
+  if (!['user', 'head', 'admin'].includes(role)) {
+    res.status(400).json({ success: false, message: 'สิทธิ์การใช้งานไม่ถูกต้อง' });
+    return;
+  }
+
+  const db = loadDb();
+  if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+    res.status(400).json({ success: false, message: 'Username นี้มีผู้ใช้งานแล้ว กรุณาใช้ชื่ออื่น' });
+    return;
+  }
+
+  const now = nowIso();
+  const newUser: InternalUser = {
+    userId: generateId('USR'),
+    username,
+    passwordHash: hashPassword(password),
+    fullName,
+    position,
+    departmentId,
+    role,
+    status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.users.push(newUser);
+  addAuditLog(db, req.authUser!, 'เพิ่มผู้ใช้งาน', `สร้างบัญชี "${username}" (${role})`, newUser.userId);
+  await saveDb(db);
+  res.json({ success: true, message: 'เพิ่มผู้ใช้งานสำเร็จ', data: sanitizeUser(newUser, db.departments) });
+});
+
+app.put('/api/users/:id', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const target = db.users.find((u) => u.userId === req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลผู้ใช้งาน' });
+    return;
+  }
+  const fullName = String(req.body?.fullName || '').trim();
+  const position = String(req.body?.position || '').trim();
+  const departmentId = String(req.body?.departmentId || '').trim();
+  const role = String(req.body?.role || target.role) as UserRole;
+  const status = req.body?.status === 'inactive' ? 'inactive' : 'active';
+
+  if (!fullName || !departmentId) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกชื่อ-นามสกุล และฝ่ายงานให้ครบถ้วน' });
+    return;
+  }
+  if (!['user', 'head', 'admin'].includes(role)) {
+    res.status(400).json({ success: false, message: 'สิทธิ์การใช้งานไม่ถูกต้อง' });
+    return;
+  }
+  if (target.userId === req.authUser!.userId && status === 'inactive') {
+    res.status(400).json({ success: false, message: 'ไม่สามารถปิดการใช้งานบัญชีที่กำลังล็อกอินอยู่ได้' });
+    return;
+  }
+
+  target.fullName = fullName;
+  target.position = position;
+  target.departmentId = departmentId;
+  target.role = role;
+  target.status = status;
+  target.updatedAt = nowIso();
+
+  addAuditLog(db, req.authUser!, 'แก้ไขผู้ใช้งาน', `อัปเดตข้อมูล "${target.username}" (${role}, ${status})`, target.userId);
+  await saveDb(db);
+  res.json({ success: true, message: 'แก้ไขข้อมูลผู้ใช้งานสำเร็จ', data: sanitizeUser(target, db.departments) });
+});
+
+app.post('/api/users/:id/reset-password', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const target = db.users.find((u) => u.userId === req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลผู้ใช้งาน' });
+    return;
+  }
+  const newPassword = String(req.body?.newPassword || '');
+  if (newPassword.length < 4) {
+    res.status(400).json({ success: false, message: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร' });
+    return;
+  }
+  const hashed = hashPassword(newPassword);
+  target.passwordHash = hashed;
+  target.updatedAt = nowIso();
+  if (target.username === 'admin' && target.role === 'admin') {
+    db.settings.adminPasswordHash = hashed;
+    db.settings.updatedAt = nowIso();
+  }
+  addAuditLog(db, req.authUser!, 'Reset Password', `รีเซ็ตรหัสผ่านให้ "${target.username}"`, target.userId);
+  await saveDb(db);
+  res.json({ success: true, message: 'รีเซ็ตรหัสผ่านสำเร็จ' });
+});
+
+// ============================================================================
+// PROJECTS CRUD + COPY + REVIEW + DETAIL
+// ============================================================================
+app.get('/api/projects', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const visible = db.projects
+    .filter((p) => (user.role === 'head' ? p.departmentId === user.departmentId : true))
+    .map((p) => computeProjectMetrics(p, db));
+  res.json({ success: true, message: 'สำเร็จ', data: visible });
+});
+
+app.get('/api/projects/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const project = db.projects.find((p) => p.projectId === req.params.id);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canViewProject(req.authUser!, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ดูโครงการนี้' });
+    return;
+  }
+
+  const enriched = computeProjectMetrics(project, db);
+  const activities = db.activities
+    .filter((a) => a.projectId === project.projectId)
+    .map((a) => {
+      const actSpent = db.expenses
+        .filter((e) => e.activityId === a.activityId)
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+      return { ...a, spentAmount: actSpent };
+    });
+
+  const expenses = db.expenses
+    .filter((e) => e.projectId === project.projectId)
+    .map((e) => {
+      const act = activities.find((a) => a.activityId === e.activityId);
+      const file = db.files.find((f) => f.fileId === e.attachmentFileId);
+      return {
+        ...e,
+        activityName: act?.name || '-',
+        attachmentFileName: file?.originalName || '',
+      };
+    });
+
+  const progress = db.progress
+    .filter((pr) => pr.projectId === project.projectId)
+    .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
+
+  const files = db.files
+    .filter((f) => f.projectId === project.projectId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const reports = db.reports
+    .filter((r) => r.projectId === project.projectId)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      project: enriched,
+      activities,
+      expenses,
+      progress,
+      files,
+      reports,
+    },
+  });
+});
+
+function validateProjectPayload(body: Record<string, unknown>) {
+  const name = String(body.name || '').trim();
+  const projectCode = String(body.projectCode || '').trim();
+  const fiscalYear = String(body.fiscalYear || '').trim();
+  const departmentId = String(body.departmentId || '').trim();
+  const startDate = String(body.startDate || '').trim();
+  const endDate = String(body.endDate || '').trim();
+  const budget = Number(body.budget);
+  const progressPercent = Number(body.progressPercent ?? 0);
+
+  if (!name || !projectCode || !fiscalYear || !departmentId || !startDate || !endDate) {
+    return 'กรุณากรอกข้อมูลสำคัญของโครงการ (รหัส, ชื่อโครงการ, ปีงบประมาณ, ฝ่ายงาน, วันเริ่ม-สิ้นสุด) ให้ครบถ้วน';
+  }
+  if (Number.isNaN(budget) || budget < 0) {
+    return 'งบประมาณที่ได้รับต้องเป็นตัวเลขและต้องไม่ติดลบ';
+  }
+  if (Number.isNaN(progressPercent) || progressPercent < 0 || progressPercent > 100) {
+    return 'ร้อยละความก้าวหน้าต้องอยู่ระหว่าง 0 ถึง 100';
+  }
+  if (endDate < startDate) {
+    return 'วันที่สิ้นสุดโครงการต้องไม่น้อยกว่าวันที่เริ่มต้น';
+  }
+  return null;
+}
+
+app.post('/api/projects', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.authUser!;
+  const err = validateProjectPayload(req.body || {});
+  if (err) {
+    res.status(400).json({ success: false, message: err });
+    return;
+  }
+
+  const db = loadDb();
+  const b = req.body;
+  const deptId = user.role === 'admin' ? String(b.departmentId) : user.departmentId || String(b.departmentId);
+  const responsibleUserId =
+    user.role === 'user' ? user.userId : String(b.responsibleUserId || user.userId);
+  const respUser = db.users.find((u) => u.userId === responsibleUserId);
+  const now = nowIso();
+
+  const newProject: ProjectRecord = {
+    projectId: generateId('PRJ'),
+    projectCode: String(b.projectCode).trim(),
+    name: String(b.name).trim(),
+    fiscalYear: String(b.fiscalYear).trim(),
+    planName: String(b.planName || '').trim(),
+    departmentId: deptId,
+    responsibleUserId,
+    responsibleName: String(b.responsibleName || respUser?.fullName || user.fullName).trim(),
+    coResponsible: String(b.coResponsible || '').trim(),
+    rationale: String(b.rationale || '').trim(),
+    objectives: String(b.objectives || '').trim(),
+    quantitativeTarget: String(b.quantitativeTarget || '').trim(),
+    qualitativeTarget: String(b.qualitativeTarget || '').trim(),
+    targetGroup: String(b.targetGroup || '').trim(),
+    location: String(b.location || '').trim(),
+    startDate: String(b.startDate).trim(),
+    endDate: String(b.endDate).trim(),
+    budget: Number(b.budget),
+    budgetSource: String(b.budgetSource || db.settings.budgetTypes[0] || '').trim(),
+    kpi: String(b.kpi || '').trim(),
+    expectedOutcome: String(b.expectedOutcome || '').trim(),
+    status: String(b.status || 'กำลังดำเนินงาน').trim(),
+    progressPercent: Number(b.progressPercent ?? 0),
+    notes: String(b.notes || '').trim(),
+    approvalStatus: 'รอตรวจสอบ',
+    reviewComment: '',
+    reviewedBy: '',
+    reviewedAt: '',
+    createdAt: now,
+    updatedAt: now,
+    createdBy: user.userId,
+    updatedBy: user.userId,
+  };
+
+  db.projects.unshift(newProject);
+  addAuditLog(db, user, 'เพิ่มโครงการ', `สร้างโครงการ "${newProject.name}" (${newProject.projectCode})`, newProject.projectId);
+  await saveDb(db);
+  res.json({ success: true, message: 'สร้างโครงการสำเร็จ', data: computeProjectMetrics(newProject, db) });
+});
+
+app.put('/api/projects/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const project = db.projects.find((p) => p.projectId === req.params.id);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์แก้ไขโครงการนี้' });
+    return;
+  }
+
+  const err = validateProjectPayload(req.body || {});
+  if (err) {
+    res.status(400).json({ success: false, message: err });
+    return;
+  }
+
+  const b = req.body;
+  const newBudget = Number(b.budget);
+  const currentActsTotal = db.activities
+    .filter((a) => a.projectId === project.projectId)
+    .reduce((sum, a) => sum + Number(a.budget || 0), 0);
+  const currentSpent = db.expenses
+    .filter((e) => e.projectId === project.projectId)
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  if (newBudget < currentActsTotal) {
+    res.status(400).json({
+      success: false,
+      message: `งบประมาณโครงการต้องไม่น้อยกว่างบกิจกรรมย่อยรวม (${currentActsTotal.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+  if (newBudget < currentSpent) {
+    res.status(400).json({
+      success: false,
+      message: `งบประมาณโครงการต้องไม่น้อยกว่ายอดเบิกจ่ายสะสม (${currentSpent.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  project.projectCode = String(b.projectCode).trim();
+  project.name = String(b.name).trim();
+  project.fiscalYear = String(b.fiscalYear).trim();
+  project.planName = String(b.planName || '').trim();
+  if (user.role === 'admin') {
+    project.departmentId = String(b.departmentId).trim();
+  }
+  if (user.role !== 'user' && b.responsibleUserId) {
+    project.responsibleUserId = String(b.responsibleUserId).trim();
+  }
+  project.responsibleName = String(b.responsibleName || project.responsibleName).trim();
+  project.coResponsible = String(b.coResponsible || '').trim();
+  project.rationale = String(b.rationale || '').trim();
+  project.objectives = String(b.objectives || '').trim();
+  project.quantitativeTarget = String(b.quantitativeTarget || '').trim();
+  project.qualitativeTarget = String(b.qualitativeTarget || '').trim();
+  project.targetGroup = String(b.targetGroup || '').trim();
+  project.location = String(b.location || '').trim();
+  project.startDate = String(b.startDate).trim();
+  project.endDate = String(b.endDate).trim();
+  project.budget = newBudget;
+  project.budgetSource = String(b.budgetSource || '').trim();
+  project.kpi = String(b.kpi || '').trim();
+  project.expectedOutcome = String(b.expectedOutcome || '').trim();
+  project.status = String(b.status || project.status).trim();
+  project.progressPercent = Number(b.progressPercent ?? project.progressPercent);
+  project.notes = String(b.notes || '').trim();
+  project.updatedAt = nowIso();
+  project.updatedBy = user.userId;
+
+  addAuditLog(db, user, 'แก้ไขโครงการ', `แก้ไขโครงการ "${project.name}"`, project.projectId);
+  await saveDb(db);
+  res.json({ success: true, message: 'อัปเดตโครงการสำเร็จ', data: computeProjectMetrics(project, db) });
+});
+
+app.post('/api/projects/:id/copy', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const source = db.projects.find((p) => p.projectId === req.params.id);
+  if (!source) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการต้นฉบับ' });
+    return;
+  }
+  const now = nowIso();
+  const newProjId = generateId('PRJ');
+  const copied: ProjectRecord = {
+    ...source,
+    projectId: newProjId,
+    projectCode: `${source.projectCode}-COPY`,
+    name: `${source.name} (สำเนา)`,
+    departmentId: user.role === 'admin' ? source.departmentId : user.departmentId,
+    responsibleUserId: user.userId,
+    responsibleName: user.fullName,
+    status: 'ยังไม่เริ่ม',
+    progressPercent: 0,
+    approvalStatus: 'รอตรวจสอบ',
+    reviewComment: '',
+    reviewedBy: '',
+    reviewedAt: '',
+    createdAt: now,
+    updatedAt: now,
+    createdBy: user.userId,
+    updatedBy: user.userId,
+  };
+  db.projects.unshift(copied);
+
+  const sourceActs = db.activities.filter((a) => a.projectId === source.projectId);
+  for (const act of sourceActs) {
+    db.activities.push({
+      ...act,
+      activityId: generateId('ACT'),
+      projectId: newProjId,
+      result: '',
+      progressPercent: 0,
+      status: 'ยังไม่เริ่ม',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  addAuditLog(db, user, 'คัดลอกโครงการ', `คัดลอกจาก "${source.name}" เป็น "${copied.name}"`, newProjId);
+  await saveDb(db);
+  res.json({ success: true, message: 'คัดลอกโครงการสำเร็จ', data: computeProjectMetrics(copied, db) });
+});
+
+app.post('/api/projects/:id/review', requireAuth, requireRole('head', 'admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const project = db.projects.find((p) => p.projectId === req.params.id);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (user.role === 'head' && project.departmentId !== user.departmentId) {
+    res.status(403).json({ success: false, message: 'สามารถตรวจสอบได้เฉพาะโครงการในฝ่ายของตนเอง' });
+    return;
+  }
+  const approvalStatus = String(req.body?.approvalStatus || '') as ApprovalStatus;
+  const reviewComment = String(req.body?.reviewComment || '').trim();
+  if (!['ร่าง', 'รอตรวจสอบ', 'ผ่านการตรวจสอบ', 'ขอให้แก้ไข'].includes(approvalStatus)) {
+    res.status(400).json({ success: false, message: 'สถานะการตรวจสอบไม่ถูกต้อง' });
+    return;
+  }
+  project.approvalStatus = approvalStatus;
+  project.reviewComment = reviewComment;
+  project.reviewedBy = user.fullName;
+  project.reviewedAt = nowIso();
+  project.updatedAt = nowIso();
+  project.updatedBy = user.userId;
+
+  addAuditLog(db, user, 'เปลี่ยนสถานะ', `ตรวจสอบโครงการ "${project.name}" เป็น "${approvalStatus}"`, project.projectId);
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกผลการตรวจสอบสำเร็จ', data: computeProjectMetrics(project, db) });
+});
+
+app.delete('/api/projects/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const idx = db.projects.findIndex((p) => p.projectId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  const project = db.projects[idx];
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ลบโครงการนี้' });
+    return;
+  }
+
+  db.projects.splice(idx, 1);
+  db.activities = db.activities.filter((a) => a.projectId !== project.projectId);
+  db.expenses = db.expenses.filter((e) => e.projectId !== project.projectId);
+  db.progress = db.progress.filter((pr) => pr.projectId !== project.projectId);
+  db.reports = db.reports.filter((r) => r.projectId !== project.projectId);
+
+  const projectFiles = db.files.filter((f) => f.projectId === project.projectId);
+  for (const f of projectFiles) {
+    try {
+      const abs = safeResolveDrivePath(f.folderPath, `${f.fileId}_${f.originalName}`);
+      if (fs.existsSync(abs)) fs.unlinkSync(abs);
+      if (HAS_KV) await kvDelKey(`${KV_FILE_PREFIX}${f.fileId}`);
+    } catch {
+      // ignore missing file
+    }
+  }
+  db.files = db.files.filter((f) => f.projectId !== project.projectId);
+
+  addAuditLog(db, user, 'ลบโครงการ', `ลบโครงการ "${project.name}" (${project.projectCode})`, project.projectId);
+  await saveDb(db);
+  res.json({ success: true, message: 'ลบโครงการและข้อมูลที่เกี่ยวข้องสำเร็จ' });
+});
+
+// ============================================================================
+// ACTIVITIES CRUD
+// ============================================================================
+app.get('/api/activities', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const projectId = String(req.query.projectId || '').trim();
+
+  const visibleProjects = new Map<string, ProjectRecord>();
+  for (const p of db.projects) {
+    if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
+    visibleProjects.set(p.projectId, p);
+  }
+
+  const list = db.activities
+    .filter((a) => visibleProjects.has(a.projectId) && (!projectId || a.projectId === projectId))
+    .map((a) => {
+      const actSpent = db.expenses
+        .filter((e) => e.activityId === a.activityId)
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+      return {
+        ...a,
+        projectName: visibleProjects.get(a.projectId)?.name || '-',
+        spentAmount: actSpent,
+      };
+    });
+
+  res.json({ success: true, message: 'สำเร็จ', data: list });
+});
+
+app.post('/api/activities', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+  const projectId = String(b.projectId || '').trim();
+  const project = db.projects.find((p) => p.projectId === projectId);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์เพิ่มกิจกรรมในโครงการนี้' });
+    return;
+  }
+
+  const name = String(b.name || '').trim();
+  const startDate = String(b.startDate || '').trim();
+  const endDate = String(b.endDate || '').trim();
+  const budget = Number(b.budget ?? 0);
+  const progressPercent = Number(b.progressPercent ?? 0);
+
+  if (!name || !startDate || !endDate) {
+    res.status(400).json({ success: false, message: 'กรุณาระบุชื่อกิจกรรมและวันที่เริ่มต้น-สิ้นสุด' });
+    return;
+  }
+  if (Number.isNaN(budget) || budget < 0) {
+    res.status(400).json({ success: false, message: 'งบประมาณกิจกรรมต้องเป็นตัวเลขและไม่ติดลบ' });
+    return;
+  }
+  if (endDate < startDate) {
+    res.status(400).json({ success: false, message: 'วันที่สิ้นสุดกิจกรรมต้องไม่น้อยกว่าวันที่เริ่มต้น' });
+    return;
+  }
+  if (Number.isNaN(progressPercent) || progressPercent < 0 || progressPercent > 100) {
+    res.status(400).json({ success: false, message: 'ร้อยละความสำเร็จต้องอยู่ระหว่าง 0 ถึง 100' });
+    return;
+  }
+
+  const existingActsBudget = db.activities
+    .filter((a) => a.projectId === projectId)
+    .reduce((sum, a) => sum + Number(a.budget || 0), 0);
+
+  if (existingActsBudget + budget > Number(project.budget || 0)) {
+    const avail = Math.max(0, Number(project.budget || 0) - existingActsBudget);
+    res.status(400).json({
+      success: false,
+      message: `งบประมาณกิจกรรมรวมเกินงบโครงการ (คงเหลือจัดสรรได้อีก ${avail.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  const now = nowIso();
+  const activity: ActivityRecord = {
+    activityId: generateId('ACT'),
+    projectId,
+    activityCode: String(b.activityCode || `${project.projectCode}-A${db.activities.filter((a) => a.projectId === projectId).length + 1}`).trim(),
+    name,
+    description: String(b.description || '').trim(),
+    responsibleName: String(b.responsibleName || user.fullName).trim(),
+    startDate,
+    endDate,
+    budget,
+    result: String(b.result || '').trim(),
+    progressPercent,
+    status: String(b.status || 'กำลังดำเนินงาน').trim(),
+    notes: String(b.notes || '').trim(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.activities.push(activity);
+  addAuditLog(db, user, 'เพิ่มกิจกรรม', `เพิ่มกิจกรรม "${name}" ในโครงการ ${project.name}`, activity.activityId);
+  await saveDb(db);
+  res.json({ success: true, message: 'เพิ่มกิจกรรมย่อยสำเร็จ', data: activity });
+});
+
+app.put('/api/activities/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const act = db.activities.find((a) => a.activityId === req.params.id);
+  if (!act) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลกิจกรรม' });
+    return;
+  }
+  const project = db.projects.find((p) => p.projectId === act.projectId);
+  if (!project || !canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์แก้ไขกิจกรรมนี้' });
+    return;
+  }
+
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const startDate = String(b.startDate || '').trim();
+  const endDate = String(b.endDate || '').trim();
+  const budget = Number(b.budget ?? 0);
+  const progressPercent = Number(b.progressPercent ?? 0);
+
+  if (!name || !startDate || !endDate) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกข้อมูลกิจกรรมให้ครบถ้วน' });
+    return;
+  }
+  if (Number.isNaN(budget) || budget < 0) {
+    res.status(400).json({ success: false, message: 'งบประมาณกิจกรรมต้องเป็นตัวเลขและไม่ติดลบ' });
+    return;
+  }
+  if (endDate < startDate) {
+    res.status(400).json({ success: false, message: 'วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น' });
+    return;
+  }
+
+  const otherActsBudget = db.activities
+    .filter((a) => a.projectId === project.projectId && a.activityId !== act.activityId)
+    .reduce((sum, a) => sum + Number(a.budget || 0), 0);
+
+  if (otherActsBudget + budget > Number(project.budget || 0)) {
+    const avail = Math.max(0, Number(project.budget || 0) - otherActsBudget);
+    res.status(400).json({
+      success: false,
+      message: `งบกิจกรรมรวมเกินงบโครงการ (จัดสรรได้สูงสุด ${avail.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  const actSpent = db.expenses
+    .filter((e) => e.activityId === act.activityId)
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  if (budget < actSpent) {
+    res.status(400).json({
+      success: false,
+      message: `งบกิจกรรมต้องไม่น้อยกว่ายอดเบิกจ่ายแล้วในกิจกรรมนี้ (${actSpent.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  act.activityCode = String(b.activityCode || act.activityCode).trim();
+  act.name = name;
+  act.description = String(b.description || '').trim();
+  act.responsibleName = String(b.responsibleName || '').trim();
+  act.startDate = startDate;
+  act.endDate = endDate;
+  act.budget = budget;
+  act.result = String(b.result || '').trim();
+  act.progressPercent = Math.min(100, Math.max(0, progressPercent));
+  act.status = String(b.status || act.status).trim();
+  act.notes = String(b.notes || '').trim();
+  act.updatedAt = nowIso();
+
+  addAuditLog(db, user, 'แก้ไขกิจกรรม', `แก้ไขกิจกรรม "${act.name}"`, act.activityId);
+  await saveDb(db);
+  res.json({ success: true, message: 'แก้ไขกิจกรรมสำเร็จ', data: act });
+});
+
+app.delete('/api/activities/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const idx = db.activities.findIndex((a) => a.activityId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลกิจกรรม' });
+    return;
+  }
+  const act = db.activities[idx];
+  const project = db.projects.find((p) => p.projectId === act.projectId);
+  if (!project || !canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ลบกิจกรรมนี้' });
+    return;
+  }
+  if (db.expenses.some((e) => e.activityId === act.activityId)) {
+    res.status(400).json({ success: false, message: 'ไม่สามารถลบกิจกรรมที่มีรายการเบิกจ่ายผูกอยู่ได้' });
+    return;
+  }
+  db.activities.splice(idx, 1);
+  addAuditLog(db, user, 'ลบกิจกรรม', `ลบกิจกรรม "${act.name}"`, act.activityId);
+  await saveDb(db);
+  res.json({ success: true, message: 'ลบกิจกรรมสำเร็จ' });
+});
+
+// ============================================================================
+// EXPENSES CRUD (With auto-recalculation & strict budget guard)
+// ============================================================================
+app.get('/api/expenses', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const visibleProjects = new Map<string, ProjectRecord>();
+  for (const p of db.projects) {
+    if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
+    visibleProjects.set(p.projectId, p);
+  }
+  const list = db.expenses
+    .filter((e) => visibleProjects.has(e.projectId))
+    .map((e) => {
+      const proj = visibleProjects.get(e.projectId)!;
+      const act = db.activities.find((a) => a.activityId === e.activityId);
+      const file = db.files.find((f) => f.fileId === e.attachmentFileId);
+      return {
+        ...e,
+        projectName: proj.name,
+        departmentId: proj.departmentId,
+        fiscalYear: proj.fiscalYear,
+        activityName: act?.name || '-',
+        attachmentFileName: file?.originalName || '',
+      };
+    })
+    .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt));
+
+  res.json({ success: true, message: 'สำเร็จ', data: list });
+});
+
+app.post('/api/expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+  const projectId = String(b.projectId || '').trim();
+  const activityId = String(b.activityId || '').trim();
+  const project = db.projects.find((p) => p.projectId === projectId);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์บันทึกรายการเบิกจ่ายในโครงการนี้' });
+    return;
+  }
+
+  const description = String(b.description || '').trim();
+  const date = String(b.date || '').trim();
+  const category = String(b.category || '').trim();
+  const amount = Number(b.amount);
+
+  if (!description || !date || !category) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกวันที่ รายละเอียด และประเภทค่าใช้จ่ายให้ครบถ้วน' });
+    return;
+  }
+  if (Number.isNaN(amount) || amount <= 0) {
+    res.status(400).json({ success: false, message: 'จำนวนเงินเบิกจ่ายต้องเป็นตัวเลขและมากกว่า 0' });
+    return;
+  }
+
+  const currentProjectSpent = db.expenses
+    .filter((e) => e.projectId === projectId)
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  if (currentProjectSpent + amount > Number(project.budget || 0)) {
+    const remaining = Math.max(0, Number(project.budget || 0) - currentProjectSpent);
+    res.status(400).json({
+      success: false,
+      message: `ยอดเบิกจ่ายเกินงบประมาณคงเหลือของโครงการ (คงเหลือ ${remaining.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  if (activityId) {
+    const act = db.activities.find((a) => a.activityId === activityId && a.projectId === projectId);
+    if (!act) {
+      res.status(400).json({ success: false, message: 'กิจกรรมที่เลือกไม่ถูกต้อง' });
+      return;
+    }
+    const actSpent = db.expenses
+      .filter((e) => e.activityId === activityId)
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    if (actSpent + amount > Number(act.budget || 0)) {
+      const actRem = Math.max(0, Number(act.budget || 0) - actSpent);
+      res.status(400).json({
+        success: false,
+        message: `ยอดเบิกจ่ายเกินงบประมาณคงเหลือของกิจกรรม "${act.name}" (คงเหลือ ${actRem.toLocaleString()} บาท)`,
+      });
+      return;
+    }
+  }
+
+  const expenseCount = db.expenses.filter((e) => e.projectId === projectId).length + 1;
+  const expense: ExpenseRecord = {
+    expenseId: generateId('EXP'),
+    projectId,
+    activityId,
+    itemNo: String(b.itemNo || `EXP-${String(expenseCount).padStart(3, '0')}`).trim(),
+    date,
+    description,
+    category,
+    amount,
+    docNo: String(b.docNo || '').trim(),
+    requester: String(b.requester || user.fullName).trim(),
+    status: (['รออนุมัติ', 'อนุมัติแล้ว', 'เบิกจ่ายแล้ว'].includes(b.status) ? b.status : 'เบิกจ่ายแล้ว') as ExpenseRecord['status'],
+    notes: String(b.notes || '').trim(),
+    attachmentFileId: String(b.attachmentFileId || '').trim(),
+    createdAt: nowIso(),
+    createdBy: user.fullName,
+  };
+
+  db.expenses.unshift(expense);
+  addAuditLog(db, user, 'เพิ่มรายการเบิกจ่าย', `เบิกจ่าย "${description}" จำนวน ${amount.toLocaleString()} บาท`, expense.expenseId);
+  await saveDb(db);
+  res.json({
+    success: true,
+    message: 'บันทึกรายการเบิกจ่ายสำเร็จ',
+    data: { expense, project: computeProjectMetrics(project, db) },
+  });
+});
+
+app.put('/api/expenses/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const exp = db.expenses.find((e) => e.expenseId === req.params.id);
+  if (!exp) {
+    res.status(404).json({ success: false, message: 'ไม่พบรายการเบิกจ่าย' });
+    return;
+  }
+  const project = db.projects.find((p) => p.projectId === exp.projectId);
+  if (!project || !canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์แก้ไขรายการเบิกจ่ายนี้' });
+    return;
+  }
+
+  const b = req.body || {};
+  const activityId = String(b.activityId ?? exp.activityId).trim();
+  const description = String(b.description || '').trim();
+  const date = String(b.date || '').trim();
+  const category = String(b.category || '').trim();
+  const amount = Number(b.amount);
+
+  if (!description || !date || !category) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกข้อมูลการเบิกจ่ายให้ครบถ้วน' });
+    return;
+  }
+  if (Number.isNaN(amount) || amount <= 0) {
+    res.status(400).json({ success: false, message: 'จำนวนเงินต้องเป็นตัวเลขและมากกว่า 0' });
+    return;
+  }
+
+  const otherSpent = db.expenses
+    .filter((e) => e.projectId === project.projectId && e.expenseId !== exp.expenseId)
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  if (otherSpent + amount > Number(project.budget || 0)) {
+    const rem = Math.max(0, Number(project.budget || 0) - otherSpent);
+    res.status(400).json({
+      success: false,
+      message: `ยอดเบิกจ่ายเกินงบประมาณคงเหลือของโครงการ (บันทึกได้สูงสุด ${rem.toLocaleString()} บาท)`,
+    });
+    return;
+  }
+
+  if (activityId) {
+    const act = db.activities.find((a) => a.activityId === activityId && a.projectId === project.projectId);
+    if (!act) {
+      res.status(400).json({ success: false, message: 'กิจกรรมที่เลือกไม่ถูกต้อง' });
+      return;
+    }
+    const otherActSpent = db.expenses
+      .filter((e) => e.activityId === activityId && e.expenseId !== exp.expenseId)
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    if (otherActSpent + amount > Number(act.budget || 0)) {
+      const rem = Math.max(0, Number(act.budget || 0) - otherActSpent);
+      res.status(400).json({
+        success: false,
+        message: `ยอดเบิกจ่ายเกินงบคงเหลือของกิจกรรม "${act.name}" (สูงสุด ${rem.toLocaleString()} บาท)`,
+      });
+      return;
+    }
+  }
+
+  exp.activityId = activityId;
+  exp.itemNo = String(b.itemNo || exp.itemNo).trim();
+  exp.date = date;
+  exp.description = description;
+  exp.category = category;
+  exp.amount = amount;
+  exp.docNo = String(b.docNo || '').trim();
+  exp.requester = String(b.requester || exp.requester).trim();
+  exp.status = (['รออนุมัติ', 'อนุมัติแล้ว', 'เบิกจ่ายแล้ว'].includes(b.status) ? b.status : exp.status) as ExpenseRecord['status'];
+  exp.notes = String(b.notes || '').trim();
+  if (b.attachmentFileId !== undefined) {
+    exp.attachmentFileId = String(b.attachmentFileId || '').trim();
+  }
+
+  addAuditLog(db, user, 'แก้ไขรายการเบิกจ่าย', `แก้ไข "${description}" จำนวน ${amount.toLocaleString()} บาท`, exp.expenseId);
+  await saveDb(db);
+  res.json({
+    success: true,
+    message: 'แก้ไขรายการเบิกจ่ายสำเร็จ',
+    data: { expense: exp, project: computeProjectMetrics(project, db) },
+  });
+});
+
+app.delete('/api/expenses/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const idx = db.expenses.findIndex((e) => e.expenseId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบรายการเบิกจ่าย' });
+    return;
+  }
+  const exp = db.expenses[idx];
+  const project = db.projects.find((p) => p.projectId === exp.projectId);
+  if (!project || !canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ลบรายการเบิกจ่ายนี้' });
+    return;
+  }
+  db.expenses.splice(idx, 1);
+  addAuditLog(db, user, 'ลบรายการเบิกจ่าย', `ลบ "${exp.description}" จำนวน ${exp.amount.toLocaleString()} บาท`, exp.expenseId);
+  await saveDb(db);
+  res.json({
+    success: true,
+    message: 'ลบรายการเบิกจ่ายสำเร็จ',
+    data: { project: computeProjectMetrics(project, db) },
+  });
+});
+
+// ============================================================================
+// PROGRESS CRUD & TIMELINE
+// ============================================================================
+app.get('/api/progress', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const visibleProjects = new Map<string, ProjectRecord>();
+  for (const p of db.projects) {
+    if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
+    visibleProjects.set(p.projectId, p);
+  }
+  const list = db.progress
+    .filter((pr) => visibleProjects.has(pr.projectId))
+    .map((pr) => ({
+      ...pr,
+      projectName: visibleProjects.get(pr.projectId)?.name || '-',
+    }))
+    .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
+  res.json({ success: true, message: 'สำเร็จ', data: list });
+});
+
+app.post('/api/progress', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+  const projectId = String(b.projectId || '').trim();
+  const project = db.projects.find((p) => p.projectId === projectId);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์บันทึกความก้าวหน้าในโครงการนี้' });
+    return;
+  }
+  const reportDate = String(b.reportDate || '').trim();
+  const detail = String(b.detail || '').trim();
+  const progressPercent = Number(b.progressPercent);
+  if (!reportDate || !detail) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกวันที่รายงานและรายละเอียดการดำเนินงาน' });
+    return;
+  }
+  if (Number.isNaN(progressPercent) || progressPercent < 0 || progressPercent > 100) {
+    res.status(400).json({ success: false, message: 'ร้อยละความก้าวหน้าต้องอยู่ระหว่าง 0 ถึง 100' });
+    return;
+  }
+
+  const item: ProgressRecord = {
+    progressId: generateId('PRG'),
+    projectId,
+    reportDate,
+    detail,
+    achievement: String(b.achievement || '').trim(),
+    problem: String(b.problem || '').trim(),
+    solution: String(b.solution || '').trim(),
+    progressPercent,
+    recordedBy: user.userId,
+    recordedByName: user.fullName,
+    imageFileIds: Array.isArray(b.imageFileIds) ? b.imageFileIds.map(String) : [],
+    attachmentFileIds: Array.isArray(b.attachmentFileIds) ? b.attachmentFileIds.map(String) : [],
+    reviewComment: '',
+    createdAt: nowIso(),
+  };
+
+  db.progress.unshift(item);
+  project.progressPercent = progressPercent;
+  if (progressPercent === 100) {
+    project.status = 'เสร็จสิ้น';
+  } else if (progressPercent > 0 && project.status === 'ยังไม่เริ่ม') {
+    project.status = 'กำลังดำเนินงาน';
+  }
+  project.updatedAt = nowIso();
+  project.updatedBy = user.userId;
+
+  addAuditLog(db, user, 'บันทึกความก้าวหน้า', `รายงานความก้าวหน้า "${project.name}" (${progressPercent}%)`, item.progressId);
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกความก้าวหน้าสำเร็จ', data: item });
+});
+
+app.post('/api/progress/:id/comment', requireAuth, requireRole('head', 'admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const item = db.progress.find((pr) => pr.progressId === req.params.id);
+  if (!item) {
+    res.status(404).json({ success: false, message: 'ไม่พบรายการความก้าวหน้า' });
+    return;
+  }
+  const project = db.projects.find((p) => p.projectId === item.projectId);
+  if (user.role === 'head' && project && project.departmentId !== user.departmentId) {
+    res.status(403).json({ success: false, message: 'สามารถตรวจความก้าวหน้าได้เฉพาะฝ่ายของตนเอง' });
+    return;
+  }
+  item.reviewComment = String(req.body?.reviewComment || '').trim();
+  addAuditLog(db, user, 'ตรวจความก้าวหน้า', `ให้ความเห็นความก้าวหน้าโครงการ "${project?.name || item.projectId}"`, item.progressId);
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกความคิดเห็นสำเร็จ', data: item });
+});
+
+// ============================================================================
+// REPORTS CRUD
+// ============================================================================
+app.get('/api/reports', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const visibleProjectIds = new Set(
+    db.projects
+      .filter((p) => (user.role === 'head' ? p.departmentId === user.departmentId : true))
+      .map((p) => p.projectId)
+  );
+  const reports = db.reports.filter((r) => visibleProjectIds.has(r.projectId));
+  res.json({ success: true, message: 'สำเร็จ', data: reports });
+});
+
+app.post('/api/reports', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+  const projectId = String(b.projectId || '').trim();
+  const project = db.projects.find((p) => p.projectId === projectId);
+  if (!project) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
+    return;
+  }
+  if (!canMutateProject(user, project)) {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์จัดทำรายงานผลโครงการนี้' });
+    return;
+  }
+
+  const now = nowIso();
+  const existing = b.reportId ? db.reports.find((r) => r.reportId === b.reportId && r.projectId === projectId) : null;
+  if (existing) {
+    existing.title = String(b.title || existing.title).trim();
+    existing.docNumber = String(b.docNumber || '').trim();
+    existing.summary = String(b.summary || '').trim();
+    existing.kpiResult = String(b.kpiResult || '').trim();
+    existing.problems = String(b.problems || '').trim();
+    existing.recommendations = String(b.recommendations || '').trim();
+    existing.activityImageIds = Array.isArray(b.activityImageIds) ? b.activityImageIds.map(String) : [];
+    existing.attachmentFileIds = Array.isArray(b.attachmentFileIds) ? b.attachmentFileIds.map(String) : [];
+    existing.preparedBy = String(b.preparedBy || user.fullName).trim();
+    existing.approvedBy = String(b.approvedBy || db.settings.executiveName).trim();
+    existing.status = (['ฉบับร่าง', 'เสนอรายงาน', 'อนุมัติแล้ว'].includes(b.status) ? b.status : existing.status) as ReportRecord['status'];
+    existing.updatedAt = now;
+    addAuditLog(db, user, 'แก้ไขรายงานผล', `ปรับปรุงรายงานผลโครงการ "${project.name}"`, existing.reportId);
+    await saveDb(db);
+    res.json({ success: true, message: 'บันทึกรายงานผลโครงการสำเร็จ', data: existing });
+    return;
+  }
+
+  const report: ReportRecord = {
+    reportId: generateId('RPT'),
+    projectId,
+    title: String(b.title || `รายงานผลการดำเนินงาน${project.name}`).trim(),
+    docNumber: String(b.docNumber || `ศธ 04000/${db.reports.length + 1}`).trim(),
+    summary: String(b.summary || '').trim(),
+    kpiResult: String(b.kpiResult || '').trim(),
+    problems: String(b.problems || '').trim(),
+    recommendations: String(b.recommendations || '').trim(),
+    activityImageIds: Array.isArray(b.activityImageIds) ? b.activityImageIds.map(String) : [],
+    attachmentFileIds: Array.isArray(b.attachmentFileIds) ? b.attachmentFileIds.map(String) : [],
+    preparedBy: String(b.preparedBy || user.fullName).trim(),
+    approvedBy: String(b.approvedBy || db.settings.executiveName).trim(),
+    status: (['ฉบับร่าง', 'เสนอรายงาน', 'อนุมัติแล้ว'].includes(b.status) ? b.status : 'ฉบับร่าง') as ReportRecord['status'],
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.reports.unshift(report);
+  addAuditLog(db, user, 'จัดทำรายงานผล', `จัดทำรายงานผลโครงการ "${project.name}"`, report.reportId);
+  await saveDb(db);
+  res.json({ success: true, message: 'สร้างรายงานผลโครงการสำเร็จ', data: report });
+});
+
+// ============================================================================
+// FILE MANAGEMENT (Structured Drive Hierarchy: ฝ่ายงาน > ปีงบประมาณ > ชื่อโครงการ)
+// ============================================================================
+app.get('/api/files', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const projectId = String(req.query.projectId || '').trim();
+  const visibleProjects = new Map<string, ProjectRecord>();
+  for (const p of db.projects) {
+    if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
+    visibleProjects.set(p.projectId, p);
+  }
+  const files = db.files
+    .filter((f) => {
+      if (f.category === 'branding') return false;
+      if (projectId && f.projectId !== projectId) return false;
+      return !f.projectId || visibleProjects.has(f.projectId);
+    })
+    .map((f) => {
+      const proj = db.projects.find((p) => p.projectId === f.projectId);
+      const dept = db.departments.find((d) => d.departmentId === f.departmentId);
+      return {
+        ...f,
+        projectName: proj?.name || '-',
+        departmentName: dept?.name || '-',
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  res.json({ success: true, message: 'สำเร็จ', data: files });
+});
+
+app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
+  const uploaded = req.file;
+  if (!uploaded) {
+    res.status(400).json({ success: false, message: 'กรุณาเลือกไฟล์ที่ต้องการอัปโหลด' });
+    return;
+  }
+
+  const cleanupTemp = () => {
+    if (fs.existsSync(uploaded.path)) {
+      fs.unlinkSync(uploaded.path);
+    }
+  };
+
+  try {
+    const db = loadDb();
+    const user = req.authUser!;
+    const projectId = String(req.body?.projectId || '').trim();
+    const category = String(req.body?.category || 'document') as FileRecord['category'];
+
+    if (category === 'branding') {
+      if (user.role !== 'admin') {
+        cleanupTemp();
+        res.status(403).json({ success: false, message: 'เฉพาะ Admin เท่านั้นที่อัปโหลด Logo/Banner ได้' });
+        return;
+      }
+      const originalName = Buffer.from(uploaded.originalname, 'latin1').toString('utf8');
+      const fileId = generateId('FILE');
+      const folderPath = 'System_Branding';
+      const destPath = safeResolveDrivePath(folderPath, `${fileId}_${originalName}`);
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.renameSync(uploaded.path, destPath);
+
+      if (HAS_KV && uploaded.size <= KV_MAX_FILE_BYTES) {
+        await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fs.readFileSync(destPath).toString('base64'));
+      }
+
+      const rec: FileRecord = {
+        fileId,
+        projectId: '',
+        departmentId: '',
+        fiscalYear: '',
+        folderPath,
+        originalName,
+        mimeType: uploaded.mimetype,
+        size: uploaded.size,
+        category: 'branding',
+        uploadedBy: user.userId,
+        uploadedByName: user.fullName,
+        createdAt: nowIso(),
+      };
+      db.files.unshift(rec);
+      addAuditLog(db, user, 'Upload File', `อัปโหลดภาพระบบ "${originalName}"`, fileId);
+      await saveDb(db);
+      res.json({
+        success: true,
+        message: 'อัปโหลดรูปภาพสำเร็จ',
+        data: { ...rec, publicUrl: `/api/public/branding/${fileId}` },
+      });
+      return;
+    }
+
+    const project = db.projects.find((p) => p.projectId === projectId);
+    if (!project) {
+      cleanupTemp();
+      res.status(404).json({ success: false, message: 'กรุณาระบุโครงการที่ต้องการจัดเก็บไฟล์' });
+      return;
+    }
+    if (!canMutateProject(user, project)) {
+      cleanupTemp();
+      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์อัปโหลดไฟล์ในโครงการนี้' });
+      return;
+    }
+
+    const dept = db.departments.find((d) => d.departmentId === project.departmentId);
+    const deptFolder = sanitizeSegment(dept?.name || 'ทั่วไป', 'ทั่วไป');
+    const yearFolder = sanitizeSegment(project.fiscalYear || '2569', '2569');
+    const projectFolder = sanitizeSegment(`${project.projectCode}_${project.name}`, project.projectId);
+    const folderPath = `${deptFolder}/${yearFolder}/${projectFolder}`;
+
+    const originalName = Buffer.from(uploaded.originalname, 'latin1').toString('utf8');
+    const fileId = generateId('FILE');
+    const destPath = safeResolveDrivePath(folderPath, `${fileId}_${originalName}`);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.renameSync(uploaded.path, destPath);
+
+    if (HAS_KV && uploaded.size <= KV_MAX_FILE_BYTES) {
+      await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fs.readFileSync(destPath).toString('base64'));
+    }
+
+    const record: FileRecord = {
+      fileId,
+      projectId: project.projectId,
+      departmentId: project.departmentId,
+      fiscalYear: project.fiscalYear,
+      folderPath,
+      originalName,
+      mimeType: uploaded.mimetype,
+      size: uploaded.size,
+      category: ['document', 'image', 'expense', 'progress', 'report'].includes(category) ? category : 'document',
+      uploadedBy: user.userId,
+      uploadedByName: user.fullName,
+      createdAt: nowIso(),
+    };
+
+    db.files.unshift(record);
+    addAuditLog(db, user, 'Upload File', `อัปโหลดไฟล์ "${originalName}" ในโฟลเดอร์ ${folderPath}`, fileId);
+    await saveDb(db);
+
+    res.json({
+      success: true,
+      message: 'อัปโหลดไฟล์สำเร็จ',
+      data: {
+        ...record,
+        projectName: project.name,
+        departmentName: dept?.name || '-',
+      },
+    });
+  } catch {
+    cleanupTemp();
+    res.status(500).json({ success: false, message: 'เกิดข้อผิดพลาดในการจัดเก็บไฟล์' });
+  }
+});
+
+app.get('/api/files/:id/view', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const file = db.files.find((f) => f.fileId === req.params.id);
+  if (!file) {
+    res.status(404).json({ success: false, message: 'ไม่พบไฟล์ที่ต้องการ' });
+    return;
+  }
+  if (file.projectId) {
+    const project = db.projects.find((p) => p.projectId === file.projectId);
+    if (project && !canViewProject(user, project)) {
+      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์เข้าถึงไฟล์นี้' });
+      return;
+    }
+  }
+  const buf = await resolveFileBuffer(file);
+  if (!buf) {
+    res.status(404).json({ success: false, message: 'ไม่พบตัวไฟล์ในระบบจัดเก็บ' });
+    return;
+  }
+  res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.originalName)}`);
+  res.send(buf);
+});
+
+app.get('/api/files/:id/download', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const file = db.files.find((f) => f.fileId === req.params.id);
+  if (!file) {
+    res.status(404).json({ success: false, message: 'ไม่พบไฟล์ที่ต้องการ' });
+    return;
+  }
+  if (file.projectId) {
+    const project = db.projects.find((p) => p.projectId === file.projectId);
+    if (project && !canViewProject(user, project)) {
+      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ดาวน์โหลดไฟล์นี้' });
+      return;
+    }
+  }
+  const buf = await resolveFileBuffer(file);
+  if (!buf) {
+    res.status(404).json({ success: false, message: 'ไม่พบตัวไฟล์ในระบบจัดเก็บ' });
+    return;
+  }
+  res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.originalName)}`);
+  res.send(buf);
+});
+
+app.delete('/api/files/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const idx = db.files.findIndex((f) => f.fileId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบข้อมูลไฟล์' });
+    return;
+  }
+  const file = db.files[idx];
+  if (file.projectId) {
+    const project = db.projects.find((p) => p.projectId === file.projectId);
+    if (!project || !canMutateProject(user, project)) {
+      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ลบไฟล์นี้' });
+      return;
+    }
+  } else if (user.role !== 'admin') {
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ลบไฟล์นี้' });
+    return;
+  }
+
+  try {
+    const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
+    if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
+    if (HAS_KV) await kvDelKey(`${KV_FILE_PREFIX}${file.fileId}`);
+  } catch {
+    // ignore missing
+  }
+  db.files.splice(idx, 1);
+  addAuditLog(db, user, 'ลบไฟล์', `ลบไฟล์ "${file.originalName}"`, file.fileId);
+  await saveDb(db);
+  res.json({ success: true, message: 'ลบไฟล์สำเร็จ' });
+});
+
+// ============================================================================
+// SETTINGS, AUDIT LOGS & BACKUP ZIP (Admin only)
+// ============================================================================
+app.get('/api/settings', requireAuth, requireRole('admin'), (_req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  res.json({ success: true, message: 'สำเร็จ', data: toPublicSettings(db) });
+});
+
+app.put('/api/settings', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+
+  const systemName = String(b.systemName || '').trim();
+  const schoolName = String(b.schoolName || '').trim();
+  if (!systemName || !schoolName) {
+    res.status(400).json({ success: false, message: 'กรุณาระบุชื่อระบบและชื่อสถานศึกษา/หน่วยงาน' });
+    return;
+  }
+
+  db.settings.systemName = systemName;
+  db.settings.schoolName = schoolName;
+  db.settings.address = String(b.address || '').trim();
+  db.settings.affiliation = String(b.affiliation || '').trim();
+  if (b.logoUrl !== undefined) db.settings.logoUrl = String(b.logoUrl || '').trim();
+  if (b.bannerUrl !== undefined) db.settings.bannerUrl = String(b.bannerUrl || '').trim();
+  db.settings.executiveName = String(b.executiveName || '').trim();
+  db.settings.defaultFiscalYear = String(b.defaultFiscalYear || db.settings.defaultFiscalYear).trim();
+  db.settings.footerText = String(b.footerText || '').trim();
+
+  if (Array.isArray(b.fiscalYears)) {
+    db.settings.fiscalYears = b.fiscalYears.map((v: unknown) => String(v).trim()).filter(Boolean);
+  }
+  if (Array.isArray(b.budgetTypes)) {
+    db.settings.budgetTypes = b.budgetTypes.map((v: unknown) => String(v).trim()).filter(Boolean);
+  }
+  if (Array.isArray(b.expenseCategories)) {
+    db.settings.expenseCategories = b.expenseCategories.map((v: unknown) => String(v).trim()).filter(Boolean);
+  }
+  if (Array.isArray(b.projectStatuses)) {
+    db.settings.projectStatuses = b.projectStatuses.map((v: unknown) => String(v).trim()).filter(Boolean);
+  }
+
+  const newAdminPassword = String(b.newAdminPassword || '').trim();
+  if (newAdminPassword) {
+    if (newAdminPassword.length < 6) {
+      res.status(400).json({ success: false, message: 'รหัสผ่าน Admin ใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
+      return;
+    }
+    const hashed = hashPassword(newAdminPassword);
+    db.settings.adminPasswordHash = hashed;
+    const adminUser = db.users.find((u) => u.username === 'admin' && u.role === 'admin');
+    if (adminUser) {
+      adminUser.passwordHash = hashed;
+      adminUser.updatedAt = nowIso();
+    }
+  }
+
+  db.settings.updatedAt = nowIso();
+  addAuditLog(
+    db,
+    user,
+    'เปลี่ยน Settings',
+    newAdminPassword ? 'อัปเดตการตั้งค่าระบบและเปลี่ยนรหัสผ่าน Admin' : 'อัปเดตการตั้งค่าระบบ',
+    'SETTINGS'
+  );
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกการตั้งค่าระบบสำเร็จ', data: toPublicSettings(db) });
+});
+
+app.get('/api/logs', requireAuth, requireRole('admin'), (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const limit = Math.min(500, Number(req.query.limit || 250));
+  res.json({ success: true, message: 'สำเร็จ', data: db.logs.slice(0, limit) });
+});
+
+app.get('/api/backup/download', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const zip = new JSZip();
+
+  const safeUsers = db.users.map((u) => sanitizeUser(u, db.departments));
+  const safeSettings = toPublicSettings(db);
+
+  zip.file('sheets/Settings.json', JSON.stringify(safeSettings, null, 2));
+  zip.file('sheets/Users.json', JSON.stringify(safeUsers, null, 2));
+  zip.file('sheets/Departments.json', JSON.stringify(db.departments, null, 2));
+  zip.file('sheets/Projects.json', JSON.stringify(db.projects, null, 2));
+  zip.file('sheets/Activities.json', JSON.stringify(db.activities, null, 2));
+  zip.file('sheets/Expenses.json', JSON.stringify(db.expenses, null, 2));
+  zip.file('sheets/Progress.json', JSON.stringify(db.progress, null, 2));
+  zip.file('sheets/Reports.json', JSON.stringify(db.reports, null, 2));
+  zip.file('sheets/Files.json', JSON.stringify(db.files, null, 2));
+  zip.file('sheets/Logs.json', JSON.stringify(db.logs, null, 2));
+
+  zip.file(
+    'sheets_csv/Projects.csv',
+    toCsv(db.projects as unknown as Record<string, unknown>[], [
+      { key: 'projectId', label: 'projectId' },
+      { key: 'projectCode', label: 'รหัสโครงการ' },
+      { key: 'name', label: 'ชื่อโครงการ' },
+      { key: 'fiscalYear', label: 'ปีงบประมาณ' },
+      { key: 'departmentId', label: 'departmentId' },
+      { key: 'responsibleName', label: 'ผู้รับผิดชอบ' },
+      { key: 'budget', label: 'งบประมาณที่ได้รับ' },
+      { key: 'status', label: 'สถานะ' },
+      { key: 'progressPercent', label: 'ความก้าวหน้า' },
+    ])
+  );
+  zip.file(
+    'sheets_csv/Expenses.csv',
+    toCsv(db.expenses as unknown as Record<string, unknown>[], [
+      { key: 'expenseId', label: 'expenseId' },
+      { key: 'projectId', label: 'projectId' },
+      { key: 'date', label: 'วันที่' },
+      { key: 'description', label: 'รายละเอียด' },
+      { key: 'category', label: 'ประเภทค่าใช้จ่าย' },
+      { key: 'amount', label: 'จำนวนเงิน' },
+      { key: 'status', label: 'สถานะ' },
+    ])
+  );
+
+  for (const f of db.files) {
+    const buf = await resolveFileBuffer(f);
+    if (buf) {
+      zip.file(`drive_files/${f.folderPath}/${f.fileId}_${f.originalName}`, buf);
+    }
+  }
+
+  addAuditLog(db, user, 'สำรองข้อมูล', 'ดาวน์โหลดไฟล์สำรองข้อมูลทั้งระบบ (.zip)', 'BACKUP');
+  await saveDb(db);
+
+  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T-]/g, '');
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="project_backup_${stamp}.zip"`);
+  res.send(buffer);
+});
+
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ success: false, message: 'ไม่พบ API Endpoint ที่ร้องขอ' });
+});
+
+export default app;
