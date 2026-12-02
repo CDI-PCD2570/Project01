@@ -2365,13 +2365,24 @@ async function startServer() {
   ensureDirectories();
   loadDb();
 
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer } = await import('vite');
-    const vite = await createServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+  const isStartScript = process.env.npm_lifecycle_event === 'start';
+  const useVite = process.env.NODE_ENV !== 'production' && !isStartScript;
+
+  if (useVite) {
+    try {
+      const { createServer } = await import('vite');
+      const vite = await createServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch {
+      const distDir = path.resolve(__dirname, 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
