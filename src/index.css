@@ -1,0 +1,312 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #F8F8F6;
+    --bg-surface: #FFFFFF;
+    --text-primary: #262626;
+    --text-secondary: #777777;
+    --border-hairline: #ECECEC;
+  }
+
+  body {
+    font-family: 'Sarabun', sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    margin: 0;
+    padding: 0;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Mitr', sans-serif;
+    text-wrap: balance;
+  }
+}
+
+.font-mitr {
+  font-family: 'Mitr', sans-serif;
+}
+
+.font-sarabun {
+  font-family: 'Sarabun', sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pastel Gradient Palette */
+.grad-orange { background: linear-gradient(135deg, #FF8A24 0%, #FFC653 100%); }
+.grad-pink   { background: linear-gradient(135deg, #ED438B 0%, #FF79AD 100%); }
+.grad-blue   { background: linear-gradient(135deg, #377BEA 0%, #55B6F5 100%); }
+.grad-green  { background: linear-gradient(135deg, #26B96E 0%, #59DE91 100%); }
+.grad-teal   { background: linear-gradient(135deg, #20BFC1 0%, #64E4DE 100%); }
+.grad-purple { background: linear-gradient(135deg, #745CE9 0%, #9C75F6 100%); }
+.grad-yellow { background: linear-gradient(135deg, #FFB317 0%, #FFD968 100%); }
+
+/* Card Architecture & Hover Animation */
+.pastel-card {
+  background: #FFFFFF;
+  border: 1px solid #ECECEC;
+  border-radius: 22px;
+  box-shadow: 0 8px 30px -8px rgba(38, 38, 38, 0.06);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pastel-card-interactive {
+  cursor: pointer;
+}
+
+.pastel-card-interactive:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 18px 38px -10px rgba(38, 38, 38, 0.12);
+}
+
+.pastel-card-interactive .card-icon-box {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pastel-card-interactive:hover .card-icon-box {
+  transform: scale(1.08) rotate(4deg);
+}
+
+.pastel-card-interactive .card-arrow {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pastel-card-interactive:hover .card-arrow {
+  transform: translateX(4px);
+}
+
+/* Button Design & Micro-Interactions */
+.btn-pastel {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: 'Mitr', sans-serif;
+  font-weight: 500;
+  border-radius: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+              filter 220ms ease;
+}
+
+.btn-pastel::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transform: skewX(-20deg);
+  transition: left 480ms ease;
+  pointer-events: none;
+}
+
+.btn-pastel:hover:not(:disabled)::after {
+  left: 140%;
+}
+
+.btn-pastel:hover:not(:disabled) {
+  transform: translateY(-2.5px);
+  filter: brightness(1.04);
+}
+
+.btn-pastel:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.btn-pastel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-pastel .btn-icon {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-pastel:hover:not(:disabled) .btn-icon {
+  transform: translateX(1px) scale(1.06);
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #377BEA 0%, #55B6F5 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(55, 123, 234, 0.38);
+}
+.btn-primary:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -4px rgba(55, 123, 234, 0.48);
+}
+
+.btn-success {
+  background: linear-gradient(135deg, #26B96E 0%, #59DE91 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(38, 185, 110, 0.36);
+}
+.btn-success:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -4px rgba(38, 185, 110, 0.48);
+}
+
+.btn-warning {
+  background: linear-gradient(135deg, #FF8A24 0%, #FFC653 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(255, 138, 36, 0.36);
+}
+.btn-warning:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -4px rgba(255, 138, 36, 0.48);
+}
+
+.btn-danger {
+  background: linear-gradient(135deg, #ED438B 0%, #FF79AD 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(237, 67, 139, 0.36);
+}
+.btn-danger:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -4px rgba(237, 67, 139, 0.48);
+}
+
+.btn-purple {
+  background: linear-gradient(135deg, #745CE9 0%, #9C75F6 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(116, 92, 233, 0.36);
+}
+.btn-purple:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -4px rgba(116, 92, 233, 0.48);
+}
+
+.btn-teal {
+  background: linear-gradient(135deg, #20BFC1 0%, #64E4DE 100%);
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px -4px rgba(32, 191, 193, 0.36);
+}
+
+.btn-secondary {
+  background: #FFFFFF;
+  color: #262626;
+  border: 1px solid #E5E5E3;
+  box-shadow: 0 3px 10px -2px rgba(38, 38, 38, 0.05);
+}
+.btn-secondary:hover:not(:disabled) {
+  background: #FAFAF8;
+  box-shadow: 0 8px 18px -4px rgba(38, 38, 38, 0.1);
+}
+
+/* Sidebar Menu Animations */
+.sidebar-item {
+  transition: background-color 200ms ease, color 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sidebar-item .sidebar-icon {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sidebar-item .sidebar-label {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sidebar-item:hover .sidebar-icon {
+  transform: scale(1.1);
+}
+.sidebar-item:hover .sidebar-label {
+  transform: translateX(3px);
+}
+
+/* Keyframes: Modal, Toast, Content Fade, Skeleton */
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes contentReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.animate-modal-in {
+  animation: modalIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-toast-in {
+  animation: toastIn 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-content-in {
+  animation: contentReveal 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #F1F1EE 25%, #FAF9F6 50%, #F1F1EE 75%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pastel-card,
+  .btn-pastel,
+  .sidebar-item,
+  .animate-modal-in,
+  .animate-toast-in,
+  .animate-content-in {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Official A4 Government Print Layout */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 18mm 18mm 18mm 20mm;
+  }
+
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}

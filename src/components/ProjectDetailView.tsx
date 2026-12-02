@@ -1,0 +1,1561 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  Edit3,
+  Eye,
+  FileText,
+  FolderOpen,
+  ListChecks,
+  Plus,
+  Printer,
+  Receipt,
+  Trash2,
+  TrendingUp,
+  Upload,
+  Wallet,
+} from 'lucide-react';
+import {
+  apiFetch,
+  apiUpload,
+  fetchProtectedBlob,
+  formatBytes,
+  formatCurrency,
+  formatThaiDate,
+  formatThaiDateTime,
+  triggerBlobDownload,
+} from '../lib/api';
+import type {
+  ActivityRecord,
+  ApprovalStatus,
+  ExpenseRecord,
+  FileRecord,
+  ProgressRecord,
+  ProjectRecord,
+  PublicSettings,
+  ReportRecord,
+  UserRecord,
+} from '../types';
+import { ConfirmationModal, Modal, SkeletonTable, StatusIndicator } from './UiKit';
+
+interface ProjectDetailBundle {
+  project: ProjectRecord;
+  activities: ActivityRecord[];
+  expenses: ExpenseRecord[];
+  progress: ProgressRecord[];
+  files: FileRecord[];
+  reports: ReportRecord[];
+}
+
+export function ProjectDetailView({
+  projectId,
+  user,
+  settings,
+  onBack,
+  onOpenReportPrint,
+  notify,
+}: {
+  projectId: string;
+  user: UserRecord;
+  settings: PublicSettings;
+  onBack: () => void;
+  onOpenReportPrint: (projectId: string) => void;
+  notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
+}) {
+  const [bundle, setBundle] = useState<ProjectDetailBundle | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report'>('info');
+
+  // Review state (Head / Admin)
+  const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('รอตรวจสอบ');
+  const [reviewComment, setReviewComment] = useState('');
+  const [savingReview, setSavingReview] = useState(false);
+
+  // Activity Modal
+  const [actModalOpen, setActModalOpen] = useState(false);
+  const [editingAct, setEditingAct] = useState<ActivityRecord | null>(null);
+  const [actForm, setActForm] = useState({
+    activityCode: '',
+    name: '',
+    description: '',
+    responsibleName: user.fullName,
+    startDate: '',
+    endDate: '',
+    budget: '0',
+    result: '',
+    progressPercent: '0',
+    status: 'กำลังดำเนินงาน',
+    notes: '',
+  });
+  const [deleteActTarget, setDeleteActTarget] = useState<ActivityRecord | null>(null);
+
+  // Expense Modal
+  const [expModalOpen, setExpModalOpen] = useState(false);
+  const [editingExp, setEditingExp] = useState<ExpenseRecord | null>(null);
+  const [expForm, setExpForm] = useState({
+    activityId: '',
+    itemNo: '',
+    date: new Date().toISOString().slice(0, 10),
+    description: '',
+    category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+    amount: '',
+    docNo: '',
+    requester: user.fullName,
+    status: 'เบิกจ่ายแล้ว' as ExpenseRecord['status'],
+    notes: '',
+    attachmentFileId: '',
+  });
+  const [expUploadFile, setExpUploadFile] = useState<File | null>(null);
+  const [deleteExpTarget, setDeleteExpTarget] = useState<ExpenseRecord | null>(null);
+
+  // Progress Modal
+  const [progModalOpen, setProgModalOpen] = useState(false);
+  const [progForm, setProgForm] = useState({
+    reportDate: new Date().toISOString().slice(0, 10),
+    detail: '',
+    achievement: '',
+    problem: '',
+    solution: '',
+    progressPercent: '0',
+  });
+  const [progImageFile, setProgImageFile] = useState<File | null>(null);
+  const [progDocFile, setProgDocFile] = useState<File | null>(null);
+
+  // File Upload & Preview
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<FileRecord | null>(null);
+  const [deleteFileTarget, setDeleteFileTarget] = useState<FileRecord | null>(null);
+
+  // Report Form
+  const [reportForm, setReportForm] = useState({
+    reportId: '',
+    title: '',
+    docNumber: '',
+    summary: '',
+    kpiResult: '',
+    problems: '',
+    recommendations: '',
+    preparedBy: user.fullName,
+    approvedBy: settings.executiveName,
+    status: 'ฉบับร่าง' as ReportRecord['status'],
+  });
+
+  const loadDetail = async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<ProjectDetailBundle>(`/api/projects/${projectId}`);
+      if (!res.success || !res.data) {
+        notify('error', 'โหลดรายละเอียดโครงการไม่สำเร็จ', res.message);
+        return;
+      }
+      setBundle(res.data);
+      setApprovalStatus(res.data.project.approvalStatus);
+      setReviewComment(res.data.project.reviewComment || '');
+
+      const latestReport = res.data.reports[0];
+      if (latestReport) {
+        setReportForm({
+          reportId: latestReport.reportId,
+          title: latestReport.title,
+          docNumber: latestReport.docNumber,
+          summary: latestReport.summary,
+          kpiResult: latestReport.kpiResult,
+          problems: latestReport.problems,
+          recommendations: latestReport.recommendations,
+          preparedBy: latestReport.preparedBy,
+          approvedBy: latestReport.approvedBy,
+          status: latestReport.status,
+        });
+      } else {
+        setReportForm((prev) => ({
+          ...prev,
+          title: `รายงานผลการดำเนินงาน ${res.data!.project.name}`,
+          preparedBy: res.data!.project.responsibleName || user.fullName,
+          approvedBy: settings.executiveName,
+        }));
+      }
+    } catch {
+      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถโหลดข้อมูลโครงการได้');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDetail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  if (loading || !bundle) {
+    return (
+      <div className="space-y-4">
+        <button type="button" onClick={onBack} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <ArrowLeft className="w-4 h-4" />
+          กลับหน้ารายการโครงการ
+        </button>
+        <SkeletonTable rows={6} />
+      </div>
+    );
+  }
+
+  const { project, activities, expenses, progress, files } = bundle;
+  const canMutate =
+    user.role === 'admin' ||
+    (user.role === 'head' && project.departmentId === user.departmentId) ||
+    project.responsibleUserId === user.userId ||
+    project.createdBy === user.userId ||
+    (project.coResponsible || '').includes(user.fullName);
+
+  const canReview =
+    user.role === 'admin' || (user.role === 'head' && project.departmentId === user.departmentId);
+
+  const handleSaveReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingReview(true);
+    try {
+      const res = await apiFetch(`/api/projects/${project.projectId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ approvalStatus, reviewComment }),
+      });
+      if (!res.success) {
+        notify('error', 'บันทึกผลตรวจสอบไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', 'บันทึกผลการตรวจสอบเรียบร้อย');
+      await loadDetail();
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  // Activity handlers
+  const openAddActivity = () => {
+    setEditingAct(null);
+    setActForm({
+      activityCode: `${project.projectCode}-A${activities.length + 1}`,
+      name: '',
+      description: '',
+      responsibleName: project.responsibleName || user.fullName,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      budget: '0',
+      result: '',
+      progressPercent: '0',
+      status: 'กำลังดำเนินงาน',
+      notes: '',
+    });
+    setActModalOpen(true);
+  };
+
+  const openEditActivity = (act: ActivityRecord) => {
+    setEditingAct(act);
+    setActForm({
+      activityCode: act.activityCode,
+      name: act.name,
+      description: act.description,
+      responsibleName: act.responsibleName,
+      startDate: act.startDate,
+      endDate: act.endDate,
+      budget: String(act.budget),
+      result: act.result,
+      progressPercent: String(act.progressPercent),
+      status: act.status,
+      notes: act.notes,
+    });
+    setActModalOpen(true);
+  };
+
+  const handleSaveActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = editingAct
+      ? await apiFetch(`/api/activities/${editingAct.activityId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ ...actForm, budget: Number(actForm.budget), progressPercent: Number(actForm.progressPercent) }),
+        })
+      : await apiFetch('/api/activities', {
+          method: 'POST',
+          body: JSON.stringify({ ...actForm, projectId: project.projectId, budget: Number(actForm.budget), progressPercent: Number(actForm.progressPercent) }),
+        });
+    if (!res.success) {
+      notify('error', 'บันทึกกิจกรรมไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', editingAct ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมย่อยสำเร็จ');
+    setActModalOpen(false);
+    await loadDetail();
+  };
+
+  const handleDeleteActivity = async () => {
+    if (!deleteActTarget) return;
+    const res = await apiFetch(`/api/activities/${deleteActTarget.activityId}`, { method: 'DELETE' });
+    if (!res.success) {
+      notify('error', 'ลบกิจกรรมไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'ลบกิจกรรมสำเร็จ');
+    setDeleteActTarget(null);
+    await loadDetail();
+  };
+
+  // Expense handlers
+  const uploadSingleFile = async (file: File, category: FileRecord['category']): Promise<string> => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('projectId', project.projectId);
+    fd.append('category', category);
+    const up = await apiUpload<FileRecord>('/api/files/upload', fd);
+    if (!up.success || !up.data) {
+      throw new Error(up.message || 'อัปโหลดไฟล์ไม่สำเร็จ');
+    }
+    return up.data.fileId;
+  };
+
+  const handleSaveExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      let attachmentFileId = expForm.attachmentFileId;
+      if (expUploadFile) {
+        attachmentFileId = await uploadSingleFile(expUploadFile, 'expense');
+      }
+      const payload = {
+        ...expForm,
+        projectId: project.projectId,
+        amount: Number(expForm.amount),
+        attachmentFileId,
+      };
+      const res = editingExp
+        ? await apiFetch(`/api/expenses/${editingExp.expenseId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          })
+        : await apiFetch('/api/expenses', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+      if (!res.success) {
+        notify('error', 'บันทึกการเบิกจ่ายไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', editingExp ? 'แก้ไขรายการเบิกจ่ายสำเร็จ' : 'บันทึกรายการเบิกจ่ายสำเร็จ');
+      setExpModalOpen(false);
+      setExpUploadFile(null);
+      await loadDetail();
+    } catch (err) {
+      notify('error', 'เกิดข้อผิดพลาด', err instanceof Error ? err.message : 'ไม่สามารถบันทึกข้อมูลได้');
+    }
+  };
+
+  const handleDeleteExpense = async () => {
+    if (!deleteExpTarget) return;
+    const res = await apiFetch(`/api/expenses/${deleteExpTarget.expenseId}`, { method: 'DELETE' });
+    if (!res.success) {
+      notify('error', 'ลบรายการไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'ลบรายการเบิกจ่ายและคำนวณงบใหม่แล้ว');
+    setDeleteExpTarget(null);
+    await loadDetail();
+  };
+
+  // Progress handler
+  const handleSaveProgress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const imageFileIds: string[] = [];
+      const attachmentFileIds: string[] = [];
+      if (progImageFile) imageFileIds.push(await uploadSingleFile(progImageFile, 'image'));
+      if (progDocFile) attachmentFileIds.push(await uploadSingleFile(progDocFile, 'progress'));
+
+      const res = await apiFetch('/api/progress', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId: project.projectId,
+          ...progForm,
+          progressPercent: Number(progForm.progressPercent),
+          imageFileIds,
+          attachmentFileIds,
+        }),
+      });
+      if (!res.success) {
+        notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', 'บันทึกความก้าวหน้าสำเร็จ');
+      setProgModalOpen(false);
+      setProgImageFile(null);
+      setProgDocFile(null);
+      await loadDetail();
+    } catch (err) {
+      notify('error', 'เกิดข้อผิดพลาด', err instanceof Error ? err.message : 'อัปโหลดไฟล์ไม่สำเร็จ');
+    }
+  };
+
+  // File handlers
+  const handleDirectFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    if (!picked) return;
+    setUploadingFile(true);
+    try {
+      await uploadSingleFile(picked, picked.type.startsWith('image/') ? 'image' : 'document');
+      notify('success', 'อัปโหลดไฟล์สำเร็จ', `จัดเก็บ "${picked.name}" ในโฟลเดอร์โครงการแล้ว`);
+      await loadDetail();
+    } catch (err) {
+      notify('error', 'อัปโหลดไม่สำเร็จ', err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleViewFile = async (f: FileRecord) => {
+    try {
+      const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
+      const url = URL.createObjectURL(blob);
+      setPreviewFile(f);
+      setPreviewUrl(url);
+    } catch (err) {
+      notify('error', 'เปิดไฟล์ไม่สำเร็จ', err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');
+    }
+  };
+
+  const handleDownloadFile = async (f: FileRecord) => {
+    try {
+      const { blob, filename } = await fetchProtectedBlob(`/api/files/${f.fileId}/download`);
+      triggerBlobDownload(blob, filename || f.originalName);
+    } catch (err) {
+      notify('error', 'ดาวน์โหลดไม่สำเร็จ', err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');
+    }
+  };
+
+  const handleDeleteFile = async () => {
+    if (!deleteFileTarget) return;
+    const res = await apiFetch(`/api/files/${deleteFileTarget.fileId}`, { method: 'DELETE' });
+    if (!res.success) {
+      notify('error', 'ลบไฟล์ไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'ลบไฟล์สำเร็จ');
+    setDeleteFileTarget(null);
+    await loadDetail();
+  };
+
+  // Report handler
+  const handleSaveReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await apiFetch('/api/reports', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...reportForm,
+        projectId: project.projectId,
+        activityImageIds: files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
+        attachmentFileIds: files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
+      }),
+    });
+    if (!res.success) {
+      notify('error', 'บันทึกรายงานผลไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'บันทึกรายงานผลโครงการเรียบร้อยแล้ว');
+    await loadDetail();
+  };
+
+  const tabItems: { id: typeof tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'info', label: 'ข้อมูลพื้นฐาน', icon: FileText },
+    { id: 'activities', label: `กิจกรรมย่อย (${activities.length})`, icon: ListChecks },
+    { id: 'budget', label: 'งบประมาณ', icon: Wallet },
+    { id: 'expenses', label: `การเบิกจ่าย (${expenses.length})`, icon: Receipt },
+    { id: 'progress', label: `ความก้าวหน้า (${progress.length})`, icon: TrendingUp },
+    { id: 'files', label: `เอกสาร (${files.length})`, icon: FolderOpen },
+    { id: 'report', label: 'รายงานผล', icon: Printer },
+  ];
+
+  const activityDiff = Number(project.budget || 0) - Number(project.activityBudgetTotal || 0);
+
+  return (
+    <div className="space-y-5 animate-content-in">
+      {/* Top Breadcrumb & Summary Header */}
+      <div className="pastel-card p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <button type="button" onClick={onBack} className="btn-pastel btn-secondary px-4 py-2 text-xs">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            กลับรายการโครงการ
+          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <StatusIndicator status={project.status} />
+            <span className="text-[#ECECEC]">|</span>
+            <StatusIndicator status={project.approvalStatus} />
+            <button
+              type="button"
+              onClick={() => onOpenReportPrint(project.projectId)}
+              className="btn-pastel btn-danger px-4 py-2 text-xs"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              พิมพ์รายงาน A4
+            </button>
+          </div>
+        </div>
+
+        <p className="text-xs font-medium text-[#745CE9] tabular-nums">
+          {project.projectCode} · ปีงบประมาณ {project.fiscalYear} · {project.departmentName}
+        </p>
+        <h2 className="font-mitr font-semibold text-xl sm:text-2xl text-[#262626] mt-1">
+          {project.name}
+        </h2>
+        <p className="text-xs text-[#777777] mt-1.5">
+          ผู้รับผิดชอบ: {project.responsibleName} · ระยะเวลา: {formatThaiDate(project.startDate)} – {formatThaiDate(project.endDate)}
+        </p>
+
+        {/* Sub-navigation Tabs */}
+        <div className="flex flex-wrap gap-1.5 mt-5 pt-4 border-t border-[#ECECEC]">
+          {tabItems.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-[12px] text-xs font-mitr font-medium transition-all cursor-pointer ${
+                  active
+                    ? 'grad-purple text-white shadow-sm'
+                    : 'bg-[#F8F8F6] text-[#777777] hover:text-[#262626] hover:bg-[#ECECEC]/70'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* TAB 1: BASIC INFO + HEAD/ADMIN REVIEW */}
+      {tab === 'info' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-8 pastel-card p-6 space-y-5">
+            <h3 className="font-mitr font-medium text-base text-[#262626]">รายละเอียดโครงการ</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-[#777777]">แผนงาน</p>
+                <p className="text-[#262626] font-medium mt-0.5">{project.planName || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#777777]">แหล่งงบประมาณ</p>
+                <p className="text-[#262626] font-medium mt-0.5">{project.budgetSource || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#777777]">ผู้ร่วมรับผิดชอบ</p>
+                <p className="text-[#262626] mt-0.5">{project.coResponsible || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#777777]">สถานที่ดำเนินการ</p>
+                <p className="text-[#262626] mt-0.5">{project.location || '-'}</p>
+              </div>
+            </div>
+            <div className="space-y-3 pt-3 border-t border-[#ECECEC] text-sm">
+              <div>
+                <p className="text-xs text-[#777777] mb-1">หลักการและเหตุผล</p>
+                <p className="text-[#262626] whitespace-pre-line leading-relaxed">{project.rationale || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#777777] mb-1">วัตถุประสงค์</p>
+                <p className="text-[#262626] whitespace-pre-line leading-relaxed">{project.objectives || '-'}</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <p className="text-xs text-[#777777] mb-1">เป้าหมายเชิงปริมาณ</p>
+                  <p className="text-[#262626]">{project.quantitativeTarget || '-'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#777777] mb-1">เป้าหมายเชิงคุณภาพ</p>
+                  <p className="text-[#262626]">{project.qualitativeTarget || '-'}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <p className="text-xs text-[#777777] mb-1">ตัวชี้วัดความสำเร็จ (KPI)</p>
+                  <p className="text-[#262626] whitespace-pre-line">{project.kpi || '-'}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-[#777777] mb-1">ผลที่คาดว่าจะได้รับ</p>
+                  <p className="text-[#262626] whitespace-pre-line">{project.expectedOutcome || '-'}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 space-y-5">
+            <div className="pastel-card p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl grad-teal flex items-center justify-center text-white">
+                  <ClipboardCheck className="w-4 h-4" />
+                </div>
+                <h3 className="font-mitr font-medium text-base text-[#262626]">การตรวจสอบโครงการ</h3>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[#F8F8F6] text-xs space-y-1.5">
+                <p className="text-[#777777]">สถานะตรวจสอบปัจจุบัน</p>
+                <StatusIndicator status={project.approvalStatus} />
+                {project.reviewedBy && (
+                  <p className="text-[#777777] pt-1">
+                    ผู้ตรวจ: {project.reviewedBy} ({formatThaiDateTime(project.reviewedAt)})
+                  </p>
+                )}
+                {project.reviewComment && (
+                  <p className="text-[#262626] pt-1 border-t border-[#ECECEC]">
+                    ความเห็น: {project.reviewComment}
+                  </p>
+                )}
+              </div>
+
+              {canReview && (
+                <form onSubmit={handleSaveReview} className="space-y-3 pt-2">
+                  <div>
+                    <label className="block text-xs font-medium text-[#262626] mb-1">
+                      เปลี่ยนสถานะตรวจสอบ
+                    </label>
+                    <select
+                      value={approvalStatus}
+                      onChange={(e) => setApprovalStatus(e.target.value as ApprovalStatus)}
+                      className="w-full px-3 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                    >
+                      <option value="รอตรวจสอบ">รอตรวจสอบ</option>
+                      <option value="ผ่านการตรวจสอบ">ผ่านการตรวจสอบ</option>
+                      <option value="ขอให้แก้ไข">ขอให้แก้ไข</option>
+                      <option value="ร่าง">ร่าง</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#262626] mb-1">ความคิดเห็นหัวหน้าฝ่าย / Admin</label>
+                    <textarea
+                      rows={3}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="ระบุข้อเสนอแนะหรือผลการพิจารณา..."
+                      className="w-full px-3 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingReview}
+                    className="btn-pastel btn-teal w-full py-2.5 text-sm"
+                  >
+                    {savingReview ? 'กำลังบันทึก...' : 'บันทึกผลการตรวจสอบ'}
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ACTIVITIES */}
+      {tab === 'activities' && (
+        <div className="pastel-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="font-mitr font-medium text-base text-[#262626]">กิจกรรมย่อยของโครงการ</h3>
+              <p className="text-xs text-[#777777] tabular-nums mt-0.5">
+                งบกิจกรรมรวม {formatCurrency(project.activityBudgetTotal)} บ. จากงบโครงการ {formatCurrency(project.budget)} บ. (คงเหลือจัดสรรได้อีก {formatCurrency(activityDiff)} บ.)
+              </p>
+            </div>
+            {canMutate && (
+              <button type="button" onClick={openAddActivity} className="btn-pastel btn-warning px-4 py-2 text-xs">
+                <Plus className="w-4 h-4" />
+                เพิ่มกิจกรรมย่อย
+              </button>
+            )}
+          </div>
+
+          {activities.length === 0 ? (
+            <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีกิจกรรมย่อยในโครงการนี้</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-[#ECECEC] text-xs text-[#777777]">
+                    <th className="py-3 px-2 font-medium">รหัส / ชื่อกิจกรรม</th>
+                    <th className="py-3 px-2 font-medium">ผู้รับผิดชอบ</th>
+                    <th className="py-3 px-2 font-medium">ระยะเวลา</th>
+                    <th className="py-3 px-2 font-medium text-right">งบกิจกรรม</th>
+                    <th className="py-3 px-2 font-medium text-right">ใช้จ่ายแล้ว</th>
+                    <th className="py-3 px-2 font-medium">ความสำเร็จ</th>
+                    <th className="py-3 px-2 font-medium">สถานะ</th>
+                    {canMutate && <th className="py-3 px-2 font-medium text-right">จัดการ</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECECEC] text-sm">
+                  {activities.map((act) => (
+                    <tr key={act.activityId} className="hover:bg-[#F8F8F6]/70">
+                      <td className="py-3 px-2">
+                        <p className="text-xs text-[#FF8A24] font-medium tabular-nums">{act.activityCode}</p>
+                        <p className="font-medium text-[#262626]">{act.name}</p>
+                      </td>
+                      <td className="py-3 px-2 text-xs text-[#262626]">{act.responsibleName}</td>
+                      <td className="py-3 px-2 text-xs text-[#777777] tabular-nums">
+                        {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                      </td>
+                      <td className="py-3 px-2 text-right tabular-nums font-medium">{formatCurrency(act.budget)}</td>
+                      <td className="py-3 px-2 text-right tabular-nums text-[#377BEA]">{formatCurrency(act.spentAmount)}</td>
+                      <td className="py-3 px-2 tabular-nums text-xs font-medium text-[#20BFC1]">{act.progressPercent}%</td>
+                      <td className="py-3 px-2">
+                        <StatusIndicator status={act.status} />
+                      </td>
+                      {canMutate && (
+                        <td className="py-3 px-2">
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditActivity(act)}
+                              className="btn-pastel btn-warning p-1.5"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteActTarget(act)}
+                              className="btn-pastel btn-danger p-1.5"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: BUDGET SUMMARY */}
+      {tab === 'budget' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-[22px] p-5 text-white grad-blue">
+              <p className="text-xs text-white/85">งบประมาณที่ได้รับ</p>
+              <p className="font-mitr font-semibold text-2xl mt-2 tabular-nums">{formatCurrency(project.budget)} บ.</p>
+            </div>
+            <div className="rounded-[22px] p-5 text-white grad-orange">
+              <p className="text-xs text-white/85">จัดสรรตามกิจกรรมย่อย</p>
+              <p className="font-mitr font-semibold text-2xl mt-2 tabular-nums">
+                {formatCurrency(project.activityBudgetTotal)} บ.
+              </p>
+            </div>
+            <div className="rounded-[22px] p-5 text-white grad-teal">
+              <p className="text-xs text-white/85">ยอดเบิกจ่ายรวม</p>
+              <p className="font-mitr font-semibold text-2xl mt-2 tabular-nums">{formatCurrency(project.spentAmount)} บ.</p>
+            </div>
+            <div className="rounded-[22px] p-5 text-white grad-green">
+              <p className="text-xs text-white/85">งบประมาณคงเหลือ</p>
+              <p className="font-mitr font-semibold text-2xl mt-2 tabular-nums">
+                {formatCurrency(project.remainingBudget)} บ.
+              </p>
+            </div>
+          </div>
+
+          <div className="pastel-card p-6 space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="font-mitr font-medium text-base text-[#262626]">อัตราการใช้จ่ายงบประมาณโครงการ</h3>
+              <span className="font-mitr font-semibold text-lg text-[#26B96E] tabular-nums">
+                {project.spentPercent}%
+              </span>
+            </div>
+            <div className="h-4 rounded-full bg-[#F8F8F6] overflow-hidden">
+              <div
+                className="h-full rounded-full grad-green transition-all duration-500"
+                style={{ width: `${project.spentPercent || 0}%` }}
+              />
+            </div>
+            <p className="text-xs text-[#777777]">
+              ระบบป้องกันการบันทึกยอดเบิกจ่ายเกินงบประมาณคงเหลือโดยอัตโนมัติทั้งระดับโครงการและระดับกิจกรรมย่อย
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: EXPENSES */}
+      {tab === 'expenses' && (
+        <div className="pastel-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="font-mitr font-medium text-base text-[#262626]">รายการเบิกจ่ายงบประมาณ</h3>
+              <p className="text-xs text-[#777777] tabular-nums mt-0.5">
+                เบิกจ่ายสะสม {formatCurrency(project.spentAmount)} บ. · คงเหลือ {formatCurrency(project.remainingBudget)} บ. ({project.spentPercent}%)
+              </p>
+            </div>
+            {canMutate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingExp(null);
+                  setExpForm({
+                    activityId: '',
+                    itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
+                    date: new Date().toISOString().slice(0, 10),
+                    description: '',
+                    category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+                    amount: '',
+                    docNo: '',
+                    requester: user.fullName,
+                    status: 'เบิกจ่ายแล้ว',
+                    notes: '',
+                    attachmentFileId: '',
+                  });
+                  setExpModalOpen(true);
+                }}
+                className="btn-pastel btn-primary px-4 py-2 text-xs"
+              >
+                <Plus className="w-4 h-4" />
+                บันทึกรายการเบิกจ่าย
+              </button>
+            )}
+          </div>
+
+          {expenses.length === 0 ? (
+            <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีรายการเบิกจ่ายในโครงการนี้</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-[#ECECEC] text-xs text-[#777777]">
+                    <th className="py-3 px-2 font-medium">เลขที่ / วันที่</th>
+                    <th className="py-3 px-2 font-medium">รายละเอียด</th>
+                    <th className="py-3 px-2 font-medium">กิจกรรม / หมวด</th>
+                    <th className="py-3 px-2 font-medium text-right">จำนวนเงิน</th>
+                    <th className="py-3 px-2 font-medium">ผู้เบิก</th>
+                    <th className="py-3 px-2 font-medium">สถานะ</th>
+                    {canMutate && <th className="py-3 px-2 font-medium text-right">จัดการ</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECECEC] text-sm">
+                  {expenses.map((exp) => (
+                    <tr key={exp.expenseId} className="hover:bg-[#F8F8F6]/70">
+                      <td className="py-3 px-2 text-xs tabular-nums">
+                        <p className="font-medium text-[#377BEA]">{exp.itemNo}</p>
+                        <p className="text-[#777777]">{formatThaiDate(exp.date)}</p>
+                      </td>
+                      <td className="py-3 px-2">
+                        <p className="font-medium text-[#262626]">{exp.description}</p>
+                        {exp.docNo && <p className="text-xs text-[#777777]">อ้างอิงเอกสาร: {exp.docNo}</p>}
+                      </td>
+                      <td className="py-3 px-2 text-xs text-[#777777]">
+                        <p className="text-[#262626]">{exp.category}</p>
+                        <p>{exp.activityName}</p>
+                      </td>
+                      <td className="py-3 px-2 text-right tabular-nums font-semibold text-[#262626]">
+                        {formatCurrency(exp.amount)}
+                      </td>
+                      <td className="py-3 px-2 text-xs text-[#262626]">{exp.requester}</td>
+                      <td className="py-3 px-2">
+                        <StatusIndicator status={exp.status} />
+                      </td>
+                      {canMutate && (
+                        <td className="py-3 px-2">
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExp(exp);
+                                setExpForm({
+                                  activityId: exp.activityId,
+                                  itemNo: exp.itemNo,
+                                  date: exp.date,
+                                  description: exp.description,
+                                  category: exp.category,
+                                  amount: String(exp.amount),
+                                  docNo: exp.docNo,
+                                  requester: exp.requester,
+                                  status: exp.status,
+                                  notes: exp.notes,
+                                  attachmentFileId: exp.attachmentFileId,
+                                });
+                                setExpModalOpen(true);
+                              }}
+                              className="btn-pastel btn-warning p-1.5"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteExpTarget(exp)}
+                              className="btn-pastel btn-danger p-1.5"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: PROGRESS TIMELINE */}
+      {tab === 'progress' && (
+        <div className="pastel-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="font-mitr font-medium text-base text-[#262626]">Timeline ติดตามความก้าวหน้า</h3>
+              <p className="text-xs text-[#777777]">ความก้าวหน้าล่าสุด: {project.progressPercent}%</p>
+            </div>
+            {canMutate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProgForm({
+                    reportDate: new Date().toISOString().slice(0, 10),
+                    detail: '',
+                    achievement: '',
+                    problem: '',
+                    solution: '',
+                    progressPercent: String(project.progressPercent),
+                  });
+                  setProgModalOpen(true);
+                }}
+                className="btn-pastel btn-teal px-4 py-2 text-xs"
+              >
+                <Plus className="w-4 h-4" />
+                บันทึกความก้าวหน้า
+              </button>
+            )}
+          </div>
+
+          {progress.length === 0 ? (
+            <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีบันทึกความก้าวหน้า</p>
+          ) : (
+            <div className="space-y-4">
+              {progress.map((pr) => (
+                <div key={pr.progressId} className="p-4 sm:p-5 rounded-[18px] bg-[#F8F8F6] border border-[#ECECEC] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-[#777777]">
+                      <Calendar className="w-3.5 h-3.5 text-[#20BFC1]" />
+                      <span className="font-medium text-[#262626] tabular-nums">{formatThaiDate(pr.reportDate)}</span>
+                      <span>· โดย {pr.recordedByName}</span>
+                    </div>
+                    <span className="font-mitr font-semibold text-sm text-[#20BFC1] tabular-nums">
+                      ความก้าวหน้า {pr.progressPercent}%
+                    </span>
+                  </div>
+                  <p className="text-sm text-[#262626] font-medium">{pr.detail}</p>
+                  {pr.achievement && <p className="text-xs text-[#262626]">ผลงานที่เกิดขึ้น: {pr.achievement}</p>}
+                  {pr.problem && <p className="text-xs text-[#D12E73]">ปัญหา/อุปสรรค: {pr.problem}</p>}
+                  {pr.solution && <p className="text-xs text-[#1E9658]">แนวทางแก้ไข: {pr.solution}</p>}
+                  {pr.reviewComment && (
+                    <p className="text-xs text-[#377BEA] pt-1.5 border-t border-[#ECECEC]">
+                      ความเห็นผู้ตรวจ: {pr.reviewComment}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: FILES (Google Drive Hierarchy) */}
+      {tab === 'files' && (
+        <div className="pastel-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="font-mitr font-medium text-base text-[#262626]">เอกสารและไฟล์โครงการ</h3>
+              <p className="text-xs text-[#777777] mt-0.5">
+                โครงสร้างโฟลเดอร์: {project.departmentName} &gt; {project.fiscalYear} &gt; {project.projectCode}_{project.name}
+              </p>
+            </div>
+            {canMutate && (
+              <label className="btn-pastel btn-teal px-4 py-2 text-xs cursor-pointer">
+                <Upload className="w-4 h-4" />
+                {uploadingFile ? 'กำลังอัปโหลด...' : 'อัปโหลดไฟล์'}
+                <input type="file" className="hidden" disabled={uploadingFile} onChange={handleDirectFileUpload} />
+              </label>
+            )}
+          </div>
+
+          {files.length === 0 ? (
+            <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีเอกสารในโครงการนี้</p>
+          ) : (
+            <div className="divide-y divide-[#ECECEC]">
+              {files.map((f) => (
+                <div key={f.fileId} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm text-[#262626] truncate">{f.originalName}</p>
+                    <p className="text-xs text-[#777777] mt-0.5 tabular-nums">
+                      {formatBytes(f.size)} · อัปโหลดโดย {f.uploadedByName} · {formatThaiDateTime(f.createdAt)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleViewFile(f)}
+                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      เปิดดู
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadFile(f)}
+                      className="btn-pastel btn-primary px-3 py-1.5 text-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      ดาวน์โหลด
+                    </button>
+                    {canMutate && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteFileTarget(f)}
+                        className="btn-pastel btn-danger p-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: PROJECT REPORT FORM */}
+      {tab === 'report' && (
+        <div className="pastel-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-mitr font-medium text-base text-[#262626]">จัดทำรายงานผลการดำเนินงานโครงการ</h3>
+              <p className="text-xs text-[#777777]">
+                บันทึกสรุปผลอย่างเป็นทางการเพื่อสั่งพิมพ์หรือบันทึกเป็น PDF ขนาด A4
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenReportPrint(project.projectId)}
+              className="btn-pastel btn-danger px-4 py-2 text-xs"
+            >
+              <Printer className="w-4 h-4" />
+              เปิดตัวอย่างเอกสารราชการ A4 / พิมพ์
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveReport} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อเรื่องรายงาน</label>
+                <input
+                  type="text"
+                  value={reportForm.title}
+                  onChange={(e) => setReportForm({ ...reportForm, title: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">เลขที่หนังสือ</label>
+                <input
+                  type="text"
+                  value={reportForm.docNumber}
+                  onChange={(e) => setReportForm({ ...reportForm, docNumber: e.target.value })}
+                  placeholder="เช่น ศธ 04000/123"
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สรุปผลการดำเนินงาน</label>
+              <textarea
+                rows={3}
+                value={reportForm.summary}
+                onChange={(e) => setReportForm({ ...reportForm, summary: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผลสัมฤทธิ์ตามตัวชี้วัด (KPI)</label>
+              <textarea
+                rows={2}
+                value={reportForm.kpiResult}
+                onChange={(e) => setReportForm({ ...reportForm, kpiResult: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ปัญหาและอุปสรรค</label>
+                <textarea
+                  rows={2}
+                  value={reportForm.problems}
+                  onChange={(e) => setReportForm({ ...reportForm, problems: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ข้อเสนอแนะเพื่อพัฒนาต่อ</label>
+                <textarea
+                  rows={2}
+                  value={reportForm.recommendations}
+                  onChange={(e) => setReportForm({ ...reportForm, recommendations: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้จัดทำรายงาน</label>
+                <input
+                  type="text"
+                  value={reportForm.preparedBy}
+                  onChange={(e) => setReportForm({ ...reportForm, preparedBy: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้บังคับบัญชา / ผู้อนุมัติ</label>
+                <input
+                  type="text"
+                  value={reportForm.approvedBy}
+                  onChange={(e) => setReportForm({ ...reportForm, approvedBy: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">สถานะรายงาน</label>
+                <select
+                  value={reportForm.status}
+                  onChange={(e) => setReportForm({ ...reportForm, status: e.target.value as ReportRecord['status'] })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                >
+                  <option value="ฉบับร่าง">ฉบับร่าง</option>
+                  <option value="เสนอรายงาน">เสนอรายงาน</option>
+                  <option value="อนุมัติแล้ว">อนุมัติแล้ว</option>
+                </select>
+              </div>
+            </div>
+
+            {canMutate && (
+              <div className="flex justify-end pt-2">
+                <button type="submit" className="btn-pastel btn-success px-6 py-2.5 text-sm">
+                  <CheckCircle2 className="w-4 h-4" />
+                  บันทึกรายงานผลโครงการ
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
+
+      {/* Modals for Activity, Expense, Progress, File Preview, Delete Confirmations */}
+      <Modal
+        open={actModalOpen}
+        onClose={() => setActModalOpen(false)}
+        title={editingAct ? 'แก้ไขกิจกรรมย่อย' : 'เพิ่มกิจกรรมย่อย'}
+      >
+        <form onSubmit={handleSaveActivity} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">รหัสกิจกรรม</label>
+              <input
+                type="text"
+                value={actForm.activityCode}
+                onChange={(e) => setActForm({ ...actForm, activityCode: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อกิจกรรม *</label>
+              <input
+                type="text"
+                value={actForm.name}
+                onChange={(e) => setActForm({ ...actForm, name: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">รายละเอียดกิจกรรม</label>
+            <textarea
+              rows={2}
+              value={actForm.description}
+              onChange={(e) => setActForm({ ...actForm, description: e.target.value })}
+              className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รับผิดชอบ</label>
+              <input
+                type="text"
+                value={actForm.responsibleName}
+                onChange={(e) => setActForm({ ...actForm, responsibleName: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันเริ่มต้น *</label>
+              <input
+                type="date"
+                value={actForm.startDate}
+                onChange={(e) => setActForm({ ...actForm, startDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันสิ้นสุด *</label>
+              <input
+                type="date"
+                value={actForm.endDate}
+                onChange={(e) => setActForm({ ...actForm, endDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">งบประมาณกิจกรรม (บาท)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={actForm.budget}
+                onChange={(e) => setActForm({ ...actForm, budget: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ความสำเร็จ (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={actForm.progressPercent}
+                onChange={(e) => setActForm({ ...actForm, progressPercent: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สถานะ</label>
+              <select
+                value={actForm.status}
+                onChange={(e) => setActForm({ ...actForm, status: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                {settings.projectStatuses.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setActModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+              ยกเลิก
+            </button>
+            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+              บันทึกกิจกรรม
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={expModalOpen}
+        onClose={() => setExpModalOpen(false)}
+        title={editingExp ? 'แก้ไขรายการเบิกจ่าย' : 'บันทึกรายการเบิกจ่าย'}
+        subtitle={`งบประมาณคงเหลือโครงการ: ${formatCurrency(project.remainingBudget)} บาท`}
+      >
+        <form onSubmit={handleSaveExpense} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">เลขที่รายการ</label>
+              <input
+                type="text"
+                value={expForm.itemNo}
+                onChange={(e) => setExpForm({ ...expForm, itemNo: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันที่เบิกจ่าย *</label>
+              <input
+                type="date"
+                value={expForm.date}
+                onChange={(e) => setExpForm({ ...expForm, date: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">จำนวนเงิน (บาท) *</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={expForm.amount}
+                onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">รายละเอียดค่าใช้จ่าย *</label>
+            <input
+              type="text"
+              value={expForm.description}
+              onChange={(e) => setExpForm({ ...expForm, description: e.target.value })}
+              className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              required
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">กิจกรรมย่อย (ถ้ามี)</label>
+              <select
+                value={expForm.activityId}
+                onChange={(e) => setExpForm({ ...expForm, activityId: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                <option value="">ไม่ระบุ (หักจากงบโครงการโดยตรง)</option>
+                {activities.map((a) => (
+                  <option key={a.activityId} value={a.activityId}>
+                    {a.name} (งบ {formatCurrency(a.budget)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ประเภทค่าใช้จ่าย *</label>
+              <select
+                value={expForm.category}
+                onChange={(e) => setExpForm({ ...expForm, category: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                {settings.expenseCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">เลขที่เอกสาร</label>
+              <input
+                type="text"
+                value={expForm.docNo}
+                onChange={(e) => setExpForm({ ...expForm, docNo: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้เบิก</label>
+              <input
+                type="text"
+                value={expForm.requester}
+                onChange={(e) => setExpForm({ ...expForm, requester: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สถานะ</label>
+              <select
+                value={expForm.status}
+                onChange={(e) => setExpForm({ ...expForm, status: e.target.value as ExpenseRecord['status'] })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                <option value="รออนุมัติ">รออนุมัติ</option>
+                <option value="อนุมัติแล้ว">อนุมัติแล้ว</option>
+                <option value="เบิกจ่ายแล้ว">เบิกจ่ายแล้ว</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">แนบเอกสารประกอบ (ถ้ามี)</label>
+            <input
+              type="file"
+              onChange={(e) => setExpUploadFile(e.target.files?.[0] || null)}
+              className="w-full text-xs text-[#777777]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setExpModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+              ยกเลิก
+            </button>
+            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+              บันทึกรายการเบิกจ่าย
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={progModalOpen}
+        onClose={() => setProgModalOpen(false)}
+        title="บันทึกความก้าวหน้าโครงการ"
+      >
+        <form onSubmit={handleSaveProgress} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันที่รายงาน *</label>
+              <input
+                type="date"
+                value={progForm.reportDate}
+                onChange={(e) => setProgForm({ ...progForm, reportDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ความก้าวหน้าสะสม (%) *</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={progForm.progressPercent}
+                onChange={(e) => setProgForm({ ...progForm, progressPercent: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">รายละเอียดการดำเนินงาน *</label>
+            <textarea
+              rows={2}
+              value={progForm.detail}
+              onChange={(e) => setProgForm({ ...progForm, detail: e.target.value })}
+              className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">ผลงานที่เกิดขึ้น</label>
+            <textarea
+              rows={2}
+              value={progForm.achievement}
+              onChange={(e) => setProgForm({ ...progForm, achievement: e.target.value })}
+              className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ปัญหา / อุปสรรค</label>
+              <textarea
+                rows={2}
+                value={progForm.problem}
+                onChange={(e) => setProgForm({ ...progForm, problem: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">แนวทางแก้ไข</label>
+              <textarea
+                rows={2}
+                value={progForm.solution}
+                onChange={(e) => setProgForm({ ...progForm, solution: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">แนบรูปภาพกิจกรรม</label>
+              <input type="file" accept="image/*" onChange={(e) => setProgImageFile(e.target.files?.[0] || null)} className="text-xs" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">แนบเอกสารประกอบ</label>
+              <input type="file" onChange={(e) => setProgDocFile(e.target.files?.[0] || null)} className="text-xs" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setProgModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+              ยกเลิก
+            </button>
+            <button type="submit" className="btn-pastel btn-teal px-5 py-2 text-sm">
+              บันทึกความก้าวหน้า
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(previewUrl && previewFile)}
+        onClose={() => {
+          if (previewUrl) URL.revokeObjectURL(previewUrl);
+          setPreviewUrl(null);
+          setPreviewFile(null);
+        }}
+        title={previewFile?.originalName || 'ตัวอย่างเอกสาร'}
+        maxWidth="max-w-4xl"
+      >
+        {previewUrl && previewFile && (
+          <div className="space-y-4">
+            {previewFile.mimeType.startsWith('image/') ? (
+              <img src={previewUrl} alt={previewFile.originalName} className="max-h-[68vh] mx-auto rounded-2xl object-contain" />
+            ) : previewFile.mimeType === 'application/pdf' ? (
+              <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[68vh] rounded-xl border border-[#ECECEC]" />
+            ) : (
+              <div className="text-center py-10 space-y-3">
+                <p className="text-sm text-[#777777]">ไม่สามารถแสดงตัวอย่างไฟล์ประเภทนี้ในเบราว์เซอร์ได้โดยตรง</p>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadFile(previewFile)}
+                  className="btn-pastel btn-primary px-5 py-2.5 text-sm"
+                >
+                  <Download className="w-4 h-4" />
+                  ดาวน์โหลดไฟล์
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmationModal
+        open={Boolean(deleteActTarget)}
+        onClose={() => setDeleteActTarget(null)}
+        onConfirm={handleDeleteActivity}
+        title="ยืนยันการลบกิจกรรม"
+        message={`ต้องการลบกิจกรรม "${deleteActTarget?.name || ''}" ใช่หรือไม่?`}
+        confirmLabel="ลบกิจกรรม"
+      />
+
+      <ConfirmationModal
+        open={Boolean(deleteExpTarget)}
+        onClose={() => setDeleteExpTarget(null)}
+        onConfirm={handleDeleteExpense}
+        title="ยืนยันการลบรายการเบิกจ่าย"
+        message={`ต้องการลบรายการ "${deleteExpTarget?.description || ''}" จำนวน ${formatCurrency(deleteExpTarget?.amount)} บาท ใช่หรือไม่? ระบบจะคำนวณยอดคงเหลือใหม่อัตโนมัติ`}
+        confirmLabel="ลบรายการเบิกจ่าย"
+      />
+
+      <ConfirmationModal
+        open={Boolean(deleteFileTarget)}
+        onClose={() => setDeleteFileTarget(null)}
+        onConfirm={handleDeleteFile}
+        title="ยืนยันการลบไฟล์"
+        message={`ต้องการลบไฟล์ "${deleteFileTarget?.originalName || ''}" ออกจากระบบจัดเก็บใช่หรือไม่?`}
+        confirmLabel="ลบไฟล์"
+      />
+    </div>
+  );
+}

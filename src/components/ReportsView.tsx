@@ -1,0 +1,439 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, FileText, Printer } from 'lucide-react';
+import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate } from '../lib/api';
+import type {
+  ActivityRecord,
+  ExpenseRecord,
+  FileRecord,
+  ProjectRecord,
+  PublicSettings,
+  ReportRecord,
+  UserRecord,
+} from '../types';
+import { SkeletonTable } from './UiKit';
+
+interface ReportProjectDetail {
+  project: ProjectRecord;
+  activities: ActivityRecord[];
+  expenses: ExpenseRecord[];
+  files: FileRecord[];
+  reports: ReportRecord[];
+}
+
+export function ReportsView({
+  initialProjectId,
+  user,
+  settings,
+  notify,
+}: {
+  initialProjectId?: string | null;
+  user: UserRecord;
+  settings: PublicSettings;
+  notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
+}) {
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '');
+  const [detail, setDetail] = useState<ReportProjectDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
+
+  const [form, setForm] = useState({
+    reportId: '',
+    title: '',
+    docNumber: '',
+    summary: '',
+    kpiResult: '',
+    problems: '',
+    recommendations: '',
+    preparedBy: user.fullName,
+    approvedBy: settings.executiveName,
+    status: 'ฉบับร่าง' as ReportRecord['status'],
+  });
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      const res = await apiFetch<ProjectRecord[]>('/api/projects');
+      if (res.success && res.data) {
+        setProjects(res.data);
+        if (initialProjectId) setSelectedProjectId(initialProjectId);
+        else if (res.data[0]) setSelectedProjectId(res.data[0].projectId);
+      }
+      setLoading(false);
+    })();
+  }, [initialProjectId]);
+
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setDetail(null);
+      return;
+    }
+    let active = true;
+    (async () => {
+      const res = await apiFetch<ReportProjectDetail>(`/api/projects/${selectedProjectId}`);
+      if (!active) return;
+      if (res.success && res.data) {
+        setDetail(res.data);
+        const existing = res.data.reports[0];
+        if (existing) {
+          setForm({
+            reportId: existing.reportId,
+            title: existing.title,
+            docNumber: existing.docNumber,
+            summary: existing.summary,
+            kpiResult: existing.kpiResult,
+            problems: existing.problems,
+            recommendations: existing.recommendations,
+            preparedBy: existing.preparedBy,
+            approvedBy: existing.approvedBy,
+            status: existing.status,
+          });
+        } else {
+          setForm({
+            reportId: '',
+            title: `รายงานผลการดำเนินงาน ${res.data.project.name}`,
+            docNumber: `ศธ 04000/${res.data.project.projectCode}`,
+            summary: '',
+            kpiResult: res.data.project.kpi || '',
+            problems: '',
+            recommendations: '',
+            preparedBy: res.data.project.responsibleName || user.fullName,
+            approvedBy: settings.executiveName,
+            status: 'ฉบับร่าง',
+          });
+        }
+
+        const imgs = res.data.files.filter((f) => f.mimeType.startsWith('image/')).slice(0, 4);
+        const loaded: { fileId: string; name: string; url: string }[] = [];
+        for (const f of imgs) {
+          try {
+            const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
+            loaded.push({ fileId: f.fileId, name: f.originalName, url: URL.createObjectURL(blob) });
+          } catch {
+            // skip
+          }
+        }
+        if (active) setImageUrls(loaded);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId, settings.executiveName, user.fullName]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    const res = await apiFetch('/api/reports', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...form,
+        projectId: detail.project.projectId,
+        activityImageIds: detail.files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
+        attachmentFileIds: detail.files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
+      }),
+    });
+    if (!res.success) {
+      notify('error', 'บันทึกรายงานไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'บันทึกรายงานผลโครงการสำเร็จ');
+  };
+
+  return (
+    <div className="space-y-6 animate-content-in">
+      {/* Control Toolbar (hidden during print) */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl grad-pink flex items-center justify-center text-white">
+            <FileText className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="font-mitr font-semibold text-xl text-[#262626]">รายงานผลการดำเนินงานโครงการ (A4)</h2>
+            <p className="text-xs text-[#777777]">จัดทำรายงานราชการอย่างเป็นทางการ พร้อมสั่งพิมพ์หรือบันทึกเป็น PDF</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <select
+            value={selectedProjectId}
+            onChange={(e) => setSelectedProjectId(e.target.value)}
+            className="px-4 py-2.5 rounded-[12px] border border-[#ECECEC] bg-white text-sm max-w-[320px]"
+          >
+            <option value="">เลือกโครงการ</option>
+            {projects.map((p) => (
+              <option key={p.projectId} value={p.projectId}>
+                {p.projectCode} · {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!detail}
+            onClick={() => window.print()}
+            className="btn-pastel btn-danger px-5 py-2.5 text-sm"
+          >
+            <Printer className="w-4 h-4" />
+            พิมพ์ / บันทึกเป็น PDF (A4)
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <SkeletonTable rows={6} />
+      ) : !detail ? (
+        <div className="pastel-card p-10 text-center text-sm text-[#777777]">
+          ยังไม่มีโครงการสำหรับออกรายงาน
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Left Edit Panel (hidden during print) */}
+          <form onSubmit={handleSave} className="no-print xl:col-span-5 pastel-card p-6 space-y-4">
+            <h3 className="font-mitr font-medium text-base text-[#262626]">ข้อมูลประกอบรายงานผล</h3>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อรายงาน</label>
+              <input
+                type="text"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">เลขที่หนังสือ</label>
+                <input
+                  type="text"
+                  value={form.docNumber}
+                  onChange={(e) => setForm({ ...form, docNumber: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">สถานะรายงาน</label>
+                <select
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value as ReportRecord['status'] })}
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                >
+                  <option value="ฉบับร่าง">ฉบับร่าง</option>
+                  <option value="เสนอรายงาน">เสนอรายงาน</option>
+                  <option value="อนุมัติแล้ว">อนุมัติแล้ว</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สรุปผลการดำเนินงาน</label>
+              <textarea
+                rows={3}
+                value={form.summary}
+                onChange={(e) => setForm({ ...form, summary: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผลตามตัวชี้วัดความสำเร็จ</label>
+              <textarea
+                rows={2}
+                value={form.kpiResult}
+                onChange={(e) => setForm({ ...form, kpiResult: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ปัญหา / อุปสรรค</label>
+              <textarea
+                rows={2}
+                value={form.problems}
+                onChange={(e) => setForm({ ...form, problems: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ข้อเสนอแนะ</label>
+              <textarea
+                rows={2}
+                value={form.recommendations}
+                onChange={(e) => setForm({ ...form, recommendations: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รายงาน</label>
+                <input
+                  type="text"
+                  value={form.preparedBy}
+                  onChange={(e) => setForm({ ...form, preparedBy: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้บริหาร / ผู้อนุมัติ</label>
+                <input
+                  type="text"
+                  value={form.approvedBy}
+                  onChange={(e) => setForm({ ...form, approvedBy: e.target.value })}
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                />
+              </div>
+            </div>
+            <button type="submit" className="btn-pastel btn-success w-full py-2.5 text-sm">
+              <CheckCircle2 className="w-4 h-4" />
+              บันทึกรายงานผลโครงการ
+            </button>
+          </form>
+
+          {/* Right Official A4 Thai Government Document Preview */}
+          <div className="xl:col-span-7 print-only-sheet bg-white border border-[#ECECEC] rounded-[22px] shadow-sm p-8 sm:p-10 text-[#1a1a1a] font-sarabun text-[14px] leading-relaxed">
+            <div className="flex items-start gap-4 border-b-2 border-[#262626] pb-4 mb-5">
+              {settings.logoUrl && (
+                <img
+                  src={settings.logoUrl}
+                  alt={settings.schoolName}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 object-contain shrink-0"
+                />
+              )}
+              <div className="flex-1">
+                <p className="text-xs text-[#555]">{settings.affiliation}</p>
+                <h3 className="font-mitr font-semibold text-lg text-[#111]">{settings.schoolName}</h3>
+                <p className="text-xs text-[#555]">{settings.address}</p>
+              </div>
+              <div className="text-right text-xs tabular-nums">
+                <p className="font-semibold">ที่ {form.docNumber || '-'}</p>
+                <p>ปีงบประมาณ {detail.project.fiscalYear}</p>
+              </div>
+            </div>
+
+            <div className="text-center mb-5">
+              <h4 className="font-mitr font-semibold text-base">{form.title}</h4>
+              <p className="text-xs text-[#555]">
+                รหัสโครงการ: {detail.project.projectCode} · ฝ่ายงาน: {detail.project.departmentName}
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <p className="font-semibold">1. ข้อมูลทั่วไปของโครงการ</p>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 pl-4 mt-1 text-[13px]">
+                  <p>แผนงาน: {detail.project.planName || '-'}</p>
+                  <p>ผู้รับผิดชอบ: {detail.project.responsibleName}</p>
+                  <p>ระยะเวลา: {formatThaiDate(detail.project.startDate)} – {formatThaiDate(detail.project.endDate)}</p>
+                  <p>สถานที่: {detail.project.location || settings.schoolName}</p>
+                  <p>กลุ่มเป้าหมาย: {detail.project.targetGroup || '-'}</p>
+                  <p>แหล่งงบประมาณ: {detail.project.budgetSource || '-'}</p>
+                </div>
+              </div>
+
+              <div>
+                <p className="font-semibold">2. วัตถุประสงค์และเป้าหมาย</p>
+                <p className="pl-4 whitespace-pre-line">{detail.project.objectives || '-'}</p>
+                <p className="pl-4 mt-1 text-[13px]">
+                  เป้าหมายเชิงปริมาณ: {detail.project.quantitativeTarget || '-'} | เชิงคุณภาพ: {detail.project.qualitativeTarget || '-'}
+                </p>
+              </div>
+
+              <div>
+                <p className="font-semibold">3. กิจกรรมที่ดำเนินการ ({detail.activities.length} กิจกรรม)</p>
+                {detail.activities.length === 0 ? (
+                  <p className="pl-4 text-[#555]">- ไม่มีกิจกรรมย่อย -</p>
+                ) : (
+                  <table className="w-full border-collapse border border-[#999] mt-1.5 text-[12px]">
+                    <thead>
+                      <tr className="bg-[#F4F4F2]">
+                        <th className="border border-[#999] px-2 py-1 text-left">กิจกรรม</th>
+                        <th className="border border-[#999] px-2 py-1 text-right">งบประมาณ</th>
+                        <th className="border border-[#999] px-2 py-1 text-center">สำเร็จ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detail.activities.map((a) => (
+                        <tr key={a.activityId}>
+                          <td className="border border-[#999] px-2 py-1">{a.name}</td>
+                          <td className="border border-[#999] px-2 py-1 text-right tabular-nums">{formatCurrency(a.budget)}</td>
+                          <td className="border border-[#999] px-2 py-1 text-center tabular-nums">{a.progressPercent}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <div>
+                <p className="font-semibold">4. สรุปงบประมาณและการเบิกจ่าย</p>
+                <div className="grid grid-cols-3 gap-2 pl-4 mt-1 text-[13px] tabular-nums">
+                  <p>งบได้รับ: <strong>{formatCurrency(detail.project.budget)}</strong> บ.</p>
+                  <p>ใช้จริง: <strong>{formatCurrency(detail.project.spentAmount)}</strong> บ.</p>
+                  <p>คงเหลือ: <strong>{formatCurrency(detail.project.remainingBudget)}</strong> บ. ({detail.project.spentPercent}%)</p>
+                </div>
+              </div>
+
+              <div>
+                <p className="font-semibold">5. ผลการดำเนินงานและผลตามตัวชี้วัด</p>
+                <p className="pl-4 whitespace-pre-line">{form.summary || '-'}</p>
+                <p className="pl-4 mt-1 text-[13px]">ผลตัวชี้วัด: {form.kpiResult || detail.project.kpi || '-'}</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="font-semibold">6. ปัญหาและอุปสรรค</p>
+                  <p className="pl-4 whitespace-pre-line">{form.problems || 'ไม่มี'}</p>
+                </div>
+                <div>
+                  <p className="font-semibold">7. ข้อเสนอแนะ</p>
+                  <p className="pl-4 whitespace-pre-line">{form.recommendations || '-'}</p>
+                </div>
+              </div>
+
+              {imageUrls.length > 0 && (
+                <div>
+                  <p className="font-semibold mb-2">8. ภาพประกอบกิจกรรม</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {imageUrls.map((img) => (
+                      <div key={img.fileId} className="border border-[#DDD] rounded-lg overflow-hidden">
+                        <img src={img.url} alt={img.name} className="w-full h-32 object-cover" />
+                        <p className="text-[11px] text-center py-1 px-2 truncate">{img.name}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {detail.files.filter((f) => !f.mimeType.startsWith('image/')).length > 0 && (
+                <div>
+                  <p className="font-semibold">เอกสารประกอบรายงาน</p>
+                  <ul className="list-disc pl-8 text-[12px]">
+                    {detail.files
+                      .filter((f) => !f.mimeType.startsWith('image/'))
+                      .map((f) => (
+                        <li key={f.fileId}>{f.originalName}</li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-8 mt-10 pt-6 text-center text-[13px]">
+              <div className="space-y-6">
+                <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
+                <div>
+                  <p>({form.preparedBy})</p>
+                  <p className="text-xs text-[#555]">ผู้รับผิดชอบโครงการ</p>
+                </div>
+              </div>
+              <div className="space-y-6">
+                <p>ลงชื่อ ...................................................... ผู้อนุมัติ</p>
+                <div>
+                  <p>({form.approvedBy || settings.executiveName})</p>
+                  <p className="text-xs text-[#555]">{settings.schoolName}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
