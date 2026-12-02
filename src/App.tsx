@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   Receipt,
+  RefreshCw,
   Settings as SettingsIcon,
   TrendingUp,
   Users,
@@ -21,15 +22,18 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, setAuthToken } from './lib/api';
+import { initGoogleAuth, subscribeGoogleAuth, googleSignIn } from './lib/googleAuth';
+import type { GoogleAuthSnapshot } from './lib/googleAuth';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
 import { DepartmentsView, LogsView, SettingsView, UsersView } from './components/AdminViews';
 import { DashboardView } from './components/DashboardView';
+import { GoogleSignInButton } from './components/GoogleWorkspacePanel';
 import { LoginView } from './components/LoginView';
 import { ActivitiesView, BudgetsView, ExpensesView, FilesView, ProgressView } from './components/OperationsViews';
 import { ProjectDetailView } from './components/ProjectDetailView';
 import { ProjectsView } from './components/ProjectsView';
 import { ReportsView } from './components/ReportsView';
-import { LoadingOverlay, ToastContainer } from './components/UiKit';
+import { ConfirmationModal, LoadingOverlay, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
 type ActiveView =
@@ -186,6 +190,14 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [googleAuth, setGoogleAuth] = useState<GoogleAuthSnapshot>({
+    connected: false,
+    user: null,
+    accessToken: null,
+  });
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
+  const [googleSyncing, setGoogleSyncing] = useState(false);
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -229,6 +241,15 @@ export default function App() {
     loadBootstrap();
   }, [loadBootstrap]);
 
+  useEffect(() => {
+    const unsubAuth = initGoogleAuth();
+    const unsubSnap = subscribeGoogleAuth(setGoogleAuth);
+    return () => {
+      unsubAuth();
+      unsubSnap();
+    };
+  }, []);
+
   const loadPostLoginContext = useCallback(async () => {
     const [dRes, uRes, dashRes] = await Promise.all([
       apiFetch<DepartmentRecord[]>('/api/departments'),
@@ -255,6 +276,47 @@ export default function App() {
     setNotifOpen(false);
     setActiveView('dashboard');
     notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
+  };
+
+  const handleHeaderGoogleSignIn = async () => {
+    setGoogleSigningIn(true);
+    try {
+      await googleSignIn();
+      notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ');
+      if (!settings?.googleSheetId || !settings?.googleDriveFolderId) {
+        setGoogleConfirmMode('provision');
+      }
+    } catch (err) {
+      notify(
+        'error',
+        'เชื่อมต่อบัญชี Google ไม่สำเร็จ',
+        err instanceof Error ? err.message : 'กรุณาอนุญาตการเปิดหน้าต่างป๊อปอัปและลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setGoogleSigningIn(false);
+    }
+  };
+
+  const executeHeaderGoogleAction = async () => {
+    const mode = googleConfirmMode;
+    setGoogleConfirmMode(null);
+    if (!mode) return;
+    setGoogleSyncing(true);
+    try {
+      const endpoint = mode === 'provision' ? '/api/google/provision' : '/api/google/sync';
+      const res = await apiFetch<{ settings: PublicSettings }>(endpoint, {
+        method: 'POST',
+        body: mode === 'provision' ? JSON.stringify({}) : undefined,
+      });
+      if (!res.success || !res.data) {
+        notify('error', 'ดำเนินการ Google Sheets & Drive ไม่สำเร็จ', res.message);
+        return;
+      }
+      setSettings(res.data.settings);
+      notify('success', 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ', res.message);
+    } finally {
+      setGoogleSyncing(false);
+    }
   };
 
   const openProjectDetail = (projectId: string) => {
@@ -472,6 +534,38 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
+              {/* Google Sheets & Drive Quick Connect / Sync */}
+              <div className="hidden md:flex items-center">
+                {!googleAuth.connected ? (
+                  <GoogleSignInButton
+                    onClick={handleHeaderGoogleSignIn}
+                    disabled={googleSigningIn}
+                    label={googleSigningIn ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Google'}
+                  />
+                ) : !settings.googleSheetId || !settings.googleDriveFolderId ? (
+                  <button
+                    type="button"
+                    disabled={googleSyncing}
+                    onClick={() => setGoogleConfirmMode('provision')}
+                    className="btn-pastel btn-success px-3.5 py-2 text-xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${googleSyncing ? 'animate-spin' : ''}`} />
+                    {googleSyncing ? 'กำลังสร้าง...' : 'สร้าง Sheet & Drive'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={googleSyncing}
+                    onClick={() => setGoogleConfirmMode('sync')}
+                    className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+                    title={googleAuth.user?.email || 'ซิงค์ข้อมูลไปยัง Google Sheets & Drive'}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#26B96E] ${googleSyncing ? 'animate-spin' : ''}`} />
+                    {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
+                  </button>
+                )}
+              </div>
+
               {/* Notification Bell */}
               <div className="relative">
                 <button
@@ -628,7 +722,7 @@ export default function App() {
               notify={notify}
             />
           )}
-          {activeView === 'files' && <FilesView notify={notify} />}
+          {activeView === 'files' && <FilesView settings={settings} notify={notify} />}
           {activeView === 'users' && currentUser.role === 'admin' && (
             <UsersView
               departments={departments}
@@ -644,13 +738,33 @@ export default function App() {
           )}
           {activeView === 'settings' && currentUser.role === 'admin' && (
             <SettingsView
+              user={currentUser}
               settings={settings}
+              googleAuth={googleAuth}
               onSettingsSaved={(updated) => setSettings(updated)}
               notify={notify}
             />
           )}
           {activeView === 'logs' && currentUser.role === 'admin' && <LogsView />}
         </main>
+
+        <ConfirmationModal
+          open={Boolean(googleConfirmMode)}
+          onClose={() => setGoogleConfirmMode(null)}
+          onConfirm={executeHeaderGoogleAction}
+          title={
+            googleConfirmMode === 'provision'
+              ? 'สร้าง Google Sheet และ Google Drive อัตโนมัติ'
+              : 'ซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive'
+          }
+          message={
+            googleConfirmMode === 'provision'
+              ? 'ระบบจะสร้างไฟล์ Google Sheets (10 แท็บ) และโฟลเดอร์ Google Drive (ฝ่ายงาน > ปีงบประมาณ > โครงการ) ในบัญชี Google ของท่าน พร้อมนำข้อมูลและไฟล์เอกสารทั้งหมดเข้าไปจัดเก็บอัตโนมัติ ต้องการดำเนินการหรือไม่?'
+              : 'ระบบจะอัปเดตข้อมูลทั้ง 10 แท็บใน Google Sheets ให้ตรงกับข้อมูลล่าสุด และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?'
+          }
+          confirmLabel={googleConfirmMode === 'provision' ? 'สร้างและซิงค์ข้อมูล' : 'ยืนยันซิงค์ข้อมูล'}
+          tone="primary"
+        />
 
         {/* Clean Footer */}
         <footer className="no-print px-6 py-4 text-center text-xs text-[#777777] border-t border-[#ECECEC] bg-white/60">

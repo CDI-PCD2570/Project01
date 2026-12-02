@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,18 @@ import type {
   UserRecord,
   UserRole,
 } from '../src/types.ts';
+import {
+  createDatabaseSpreadsheet,
+  downloadFileFromDrive,
+  ensureDriveFolder,
+  ensureProjectDriveHierarchy,
+  syncDatabaseToSheets,
+  trashDriveFile,
+  uploadFileToDrive,
+  verifyDriveFolder,
+  verifySpreadsheet,
+} from './googleWorkspace.ts';
+import type { SyncableDbView } from './googleWorkspace.ts';
 
 dotenv.config();
 
@@ -74,6 +87,12 @@ interface InternalSettings {
   expenseCategories: string[];
   projectStatuses: string[];
   adminPasswordHash: string;
+  googleSheetId?: string;
+  googleSheetUrl?: string;
+  googleDriveFolderId?: string;
+  googleDriveFolderUrl?: string;
+  googleLastSyncedAt?: string;
+  googleDisconnected?: boolean;
   updatedAt: string;
 }
 
@@ -320,6 +339,16 @@ function createDefaultDb(): DatabaseSchema {
       expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
       projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
       adminPasswordHash: envAdminPass ? hashPassword(envAdminPass) : '',
+      googleSheetId: isLikelyGoogleId(process.env.SHEET_ID) ? (process.env.SHEET_ID || '').trim() : '',
+      googleSheetUrl: isLikelyGoogleId(process.env.SHEET_ID)
+        ? `https://docs.google.com/spreadsheets/d/${(process.env.SHEET_ID || '').trim()}/edit`
+        : '',
+      googleDriveFolderId: isLikelyGoogleId(process.env.FOLDER_ID) ? (process.env.FOLDER_ID || '').trim() : '',
+      googleDriveFolderUrl: isLikelyGoogleId(process.env.FOLDER_ID)
+        ? `https://drive.google.com/drive/folders/${(process.env.FOLDER_ID || '').trim()}`
+        : '',
+      googleLastSyncedAt: '',
+      googleDisconnected: false,
       updatedAt: createdAt,
     },
     users: [defaultAdmin],
@@ -367,7 +396,83 @@ export function loadDb(): DatabaseSchema {
   }
 }
 
-async function saveDb(db: DatabaseSchema): Promise<void> {
+const googleTokenAls = new AsyncLocalStorage<string>();
+
+function getRequestGoogleToken(req?: Request): string {
+  if (req) {
+    const raw = req.headers['x-google-access-token'];
+    const val = Array.isArray(raw) ? raw[0] : raw;
+    if (val) {
+      return val.startsWith('Bearer ') ? val.slice(7).trim() : val.trim();
+    }
+  }
+  return googleTokenAls.getStore() || '';
+}
+
+function isLikelyGoogleId(id: string | undefined): boolean {
+  const trimmed = String(id || '').trim();
+  return /^[a-zA-Z0-9_-]{12,}$/.test(trimmed);
+}
+
+function getEffectiveGoogleSheetId(settings: InternalSettings): string {
+  if (settings.googleDisconnected) return '';
+  const stored = (settings.googleSheetId || '').trim();
+  if (isLikelyGoogleId(stored)) return stored;
+  const envVal = (process.env.SHEET_ID || '').trim();
+  return isLikelyGoogleId(envVal) ? envVal : '';
+}
+
+function getEffectiveGoogleFolderId(settings: InternalSettings): string {
+  if (settings.googleDisconnected) return '';
+  const stored = (settings.googleDriveFolderId || '').trim();
+  if (isLikelyGoogleId(stored)) return stored;
+  const envVal = (process.env.FOLDER_ID || '').trim();
+  return isLikelyGoogleId(envVal) ? envVal : '';
+}
+
+function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
+  return {
+    settings: {
+      systemName: db.settings.systemName,
+      schoolName: db.settings.schoolName,
+      address: db.settings.address,
+      affiliation: db.settings.affiliation,
+      logoUrl: db.settings.logoUrl,
+      bannerUrl: db.settings.bannerUrl,
+      executiveName: db.settings.executiveName,
+      defaultFiscalYear: db.settings.defaultFiscalYear,
+      footerText: db.settings.footerText,
+      fiscalYears: db.settings.fiscalYears,
+      budgetTypes: db.settings.budgetTypes,
+      expenseCategories: db.settings.expenseCategories,
+      projectStatuses: db.settings.projectStatuses,
+      googleSheetId: getEffectiveGoogleSheetId(db.settings),
+      googleDriveFolderId: getEffectiveGoogleFolderId(db.settings),
+      updatedAt: db.settings.updatedAt,
+    },
+    users: db.users.map((u) => sanitizeUser(u, db.departments)),
+    departments: db.departments,
+    projects: db.projects.map((p) => computeProjectMetrics(p, db)),
+    activities: db.activities,
+    expenses: db.expenses,
+    progress: db.progress,
+    reports: db.reports,
+    files: db.files,
+    logs: db.logs,
+  };
+}
+
+async function saveDb(db: DatabaseSchema, options?: { skipAutoGoogleSync?: boolean }): Promise<void> {
+  const googleToken = options?.skipAutoGoogleSync ? '' : getRequestGoogleToken();
+  const sheetId = getEffectiveGoogleSheetId(db.settings);
+  if (googleToken && sheetId) {
+    try {
+      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+      db.settings.googleLastSyncedAt = nowIso();
+    } catch {
+      // Do not fail primary save if Google OAuth token expired; user can re-sync after reconnecting
+    }
+  }
   cachedDb = db;
   writeDbLocal(db);
   if (HAS_KV) {
@@ -458,7 +563,7 @@ export async function initStorage(): Promise<void> {
   await storageInitPromise;
 }
 
-async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
+async function resolveFileBuffer(file: FileRecord, googleToken?: string): Promise<Buffer | null> {
   try {
     const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) {
@@ -472,6 +577,13 @@ async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
         fs.writeFileSync(absPath, buf);
         return buf;
       }
+    }
+    const token = googleToken || getRequestGoogleToken();
+    if (file.driveFileId && token) {
+      const buf = await downloadFileFromDrive(token, file.driveFileId);
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, buf);
+      return buf;
     }
     return null;
   } catch {
@@ -501,6 +613,8 @@ function sanitizeUser(u: InternalUser, departments: DepartmentRecord[]): UserRec
 function toPublicSettings(db: DatabaseSchema): PublicSettings {
   const s = db.settings;
   const hasAdminPassword = Boolean(s.adminPasswordHash || getEnvAdminPassword());
+  const sheetId = getEffectiveGoogleSheetId(s);
+  const folderId = getEffectiveGoogleFolderId(s);
   return {
     systemName: s.systemName,
     schoolName: s.schoolName,
@@ -518,6 +632,11 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     hasAdminPassword,
     needsAdminSetup: !hasAdminPassword,
     isEphemeralServerless: IS_VERCEL && !HAS_KV,
+    googleSheetId: sheetId,
+    googleSheetUrl: sheetId ? s.googleSheetUrl || `https://docs.google.com/spreadsheets/d/${sheetId}/edit` : '',
+    googleDriveFolderId: folderId,
+    googleDriveFolderUrl: folderId ? s.googleDriveFolderUrl || `https://drive.google.com/drive/folders/${folderId}` : '',
+    googleLastSyncedAt: s.googleLastSyncedAt || '',
     updatedAt: s.updatedAt,
   };
 }
@@ -620,13 +739,14 @@ function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 
-app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
+app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
   try {
     await initStorage();
     if (HAS_KV) {
       await syncDbFromKv();
     }
-    next();
+    const gToken = getRequestGoogleToken(req);
+    googleTokenAls.run(gToken, () => next());
   } catch {
     res.status(500).json({ success: false, message: 'ไม่สามารถเริ่มต้นระบบจัดเก็บข้อมูลได้' });
   }
@@ -2312,8 +2432,25 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
       fs.renameSync(uploaded.path, destPath);
 
+      const fileBuffer = fs.readFileSync(destPath);
       if (HAS_KV && uploaded.size <= KV_MAX_FILE_BYTES) {
-        await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fs.readFileSync(destPath).toString('base64'));
+        await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fileBuffer.toString('base64'));
+      }
+
+      let driveFileId = '';
+      let driveWebViewLink = '';
+      let driveFolderId = '';
+      const googleToken = getRequestGoogleToken(req);
+      const rootFolderId = getEffectiveGoogleFolderId(db.settings);
+      if (googleToken && rootFolderId) {
+        try {
+          driveFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, folderPath);
+          const uploadedDrive = await uploadFileToDrive(googleToken, driveFolderId, originalName, uploaded.mimetype, fileBuffer);
+          driveFileId = uploadedDrive.id;
+          driveWebViewLink = uploadedDrive.webViewLink;
+        } catch {
+          // continue with local/KV storage if Drive upload fails
+        }
       }
 
       const rec: FileRecord = {
@@ -2328,6 +2465,9 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
         category: 'branding',
         uploadedBy: user.userId,
         uploadedByName: user.fullName,
+        driveFileId,
+        driveWebViewLink,
+        driveFolderId,
         createdAt: nowIso(),
       };
       db.files.unshift(rec);
@@ -2365,8 +2505,25 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     fs.renameSync(uploaded.path, destPath);
 
+    const fileBuffer = fs.readFileSync(destPath);
     if (HAS_KV && uploaded.size <= KV_MAX_FILE_BYTES) {
-      await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fs.readFileSync(destPath).toString('base64'));
+      await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fileBuffer.toString('base64'));
+    }
+
+    let driveFileId = '';
+    let driveWebViewLink = '';
+    let driveFolderId = '';
+    const googleToken = getRequestGoogleToken(req);
+    const rootFolderId = getEffectiveGoogleFolderId(db.settings);
+    if (googleToken && rootFolderId) {
+      try {
+        driveFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, folderPath);
+        const uploadedDrive = await uploadFileToDrive(googleToken, driveFolderId, originalName, uploaded.mimetype, fileBuffer);
+        driveFileId = uploadedDrive.id;
+        driveWebViewLink = uploadedDrive.webViewLink;
+      } catch {
+        // continue with local/KV storage if Drive upload fails
+      }
     }
 
     const record: FileRecord = {
@@ -2381,16 +2538,27 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
       category: ['document', 'image', 'expense', 'progress', 'report'].includes(category) ? category : 'document',
       uploadedBy: user.userId,
       uploadedByName: user.fullName,
+      driveFileId,
+      driveWebViewLink,
+      driveFolderId,
       createdAt: nowIso(),
     };
 
     db.files.unshift(record);
-    addAuditLog(db, user, 'Upload File', `อัปโหลดไฟล์ "${originalName}" ในโฟลเดอร์ ${folderPath}`, fileId);
+    addAuditLog(
+      db,
+      user,
+      'Upload File',
+      driveFileId
+        ? `อัปโหลดไฟล์ "${originalName}" ไปยัง Google Drive (${folderPath})`
+        : `อัปโหลดไฟล์ "${originalName}" ในโฟลเดอร์ ${folderPath}`,
+      fileId
+    );
     await saveDb(db);
 
     res.json({
       success: true,
-      message: 'อัปโหลดไฟล์สำเร็จ',
+      message: driveFileId ? 'อัปโหลดไฟล์ไปยัง Google Drive และระบบสำเร็จ' : 'อัปโหลดไฟล์สำเร็จ',
       data: {
         ...record,
         projectName: project.name,
@@ -2477,6 +2645,10 @@ app.delete('/api/files/:id', requireAuth, async (req: AuthenticatedRequest, res:
     const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
     if (HAS_KV) await kvDelKey(`${KV_FILE_PREFIX}${file.fileId}`);
+    const googleToken = getRequestGoogleToken(req);
+    if (file.driveFileId && googleToken) {
+      await trashDriveFile(googleToken, file.driveFileId);
+    }
   } catch {
     // ignore missing
   }
@@ -2623,6 +2795,228 @@ app.get('/api/backup/download', requireAuth, requireRole('admin'), async (req: A
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="project_backup_${stamp}.zip"`);
   res.send(buffer);
+});
+
+// ============================================================================
+// GOOGLE SHEETS & GOOGLE DRIVE AUTO-PROVISIONING AND FULL SYNC
+// ============================================================================
+async function syncPendingFilesToDrive(db: DatabaseSchema, googleToken: string, rootFolderId: string): Promise<number> {
+  let uploadedCount = 0;
+  for (const file of db.files) {
+    if (file.driveFileId) continue;
+    const buf = await resolveFileBuffer(file, googleToken);
+    if (!buf) continue;
+    const targetFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, file.folderPath || 'ทั่วไป');
+    const uploaded = await uploadFileToDrive(googleToken, targetFolderId, file.originalName, file.mimeType, buf);
+    file.driveFolderId = targetFolderId;
+    file.driveFileId = uploaded.id;
+    file.driveWebViewLink = uploaded.webViewLink;
+    uploadedCount += 1;
+  }
+  return uploadedCount;
+}
+
+app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const googleToken = getRequestGoogleToken(req);
+  if (!googleToken) {
+    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนดำเนินการ' });
+    return;
+  }
+
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = (req.body || {}) as { forceCreate?: boolean; sheetId?: string; folderId?: string };
+
+  try {
+    let createdFolder = false;
+    let createdSheet = false;
+
+    const manualFolderId = String(b.folderId || '').trim();
+    const existingFolderId = !b.forceCreate ? getEffectiveGoogleFolderId(db.settings) : '';
+    let folderId = '';
+    let folderUrl = '';
+
+    if (manualFolderId) {
+      const verifiedFolder = await verifyDriveFolder(googleToken, manualFolderId);
+      folderId = verifiedFolder.id;
+      folderUrl = verifiedFolder.webViewLink;
+    } else if (existingFolderId) {
+      try {
+        const verifiedFolder = await verifyDriveFolder(googleToken, existingFolderId);
+        folderId = verifiedFolder.id;
+        folderUrl = verifiedFolder.webViewLink;
+      } catch {
+        // Stale or inaccessible folder ID: create a fresh root folder automatically
+      }
+    }
+
+    if (!folderId) {
+      const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
+      const folder = await ensureDriveFolder(googleToken, rootName);
+      folderId = folder.id;
+      folderUrl = folder.webViewLink;
+      createdFolder = true;
+    }
+
+    const manualSheetId = String(b.sheetId || '').trim();
+    const existingSheetId = !b.forceCreate ? getEffectiveGoogleSheetId(db.settings) : '';
+    let sheetId = '';
+    let sheetUrl = '';
+
+    if (manualSheetId) {
+      const verifiedSheet = await verifySpreadsheet(googleToken, manualSheetId);
+      sheetId = verifiedSheet.spreadsheetId;
+      sheetUrl = verifiedSheet.spreadsheetUrl;
+    } else if (existingSheetId) {
+      try {
+        const verifiedSheet = await verifySpreadsheet(googleToken, existingSheetId);
+        sheetId = verifiedSheet.spreadsheetId;
+        sheetUrl = verifiedSheet.spreadsheetUrl;
+      } catch {
+        // Stale or inaccessible spreadsheet ID: create a fresh 10-tab spreadsheet automatically
+      }
+    }
+
+    if (!sheetId) {
+      const sheetTitle = `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`;
+      const created = await createDatabaseSpreadsheet(googleToken, sheetTitle, folderId);
+      sheetId = created.spreadsheetId;
+      sheetUrl = created.spreadsheetUrl;
+      createdSheet = true;
+    }
+
+    db.settings.googleDisconnected = false;
+    db.settings.googleDriveFolderId = folderId;
+    db.settings.googleDriveFolderUrl = folderUrl;
+    db.settings.googleSheetId = sheetId;
+    db.settings.googleSheetUrl = sheetUrl;
+    db.settings.updatedAt = nowIso();
+
+    const syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
+    await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+    db.settings.googleLastSyncedAt = nowIso();
+
+    addAuditLog(
+      db,
+      user,
+      'เชื่อมต่อ Google Sheets & Drive',
+      `สร้าง/ซิงค์ฐานข้อมูล Google Sheets (${sheetId}) และโฟลเดอร์ Google Drive (${folderId}) เรียบร้อย`,
+      sheetId
+    );
+    await saveDb(db, { skipAutoGoogleSync: true });
+
+    res.json({
+      success: true,
+      message: createdSheet || createdFolder
+        ? 'สร้าง Google Sheet และโฟลเดอร์ Google Drive พร้อมนำข้อมูลทั้งหมดเข้าเรียบร้อยแล้ว'
+        : 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive เรียบร้อยแล้ว',
+      data: {
+        settings: toPublicSettings(db),
+        createdSheet,
+        createdFolder,
+        syncedFilesCount,
+      },
+    });
+  } catch (err) {
+    res.status(400).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'ไม่สามารถสร้างหรือซิงค์ Google Sheets และ Google Drive ได้',
+    });
+  }
+});
+
+app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const googleToken = getRequestGoogleToken(req);
+  if (!googleToken) {
+    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนซิงค์ข้อมูล' });
+    return;
+  }
+
+  const db = loadDb();
+  const user = req.authUser!;
+
+  try {
+    let folderId = getEffectiveGoogleFolderId(db.settings);
+    let folderUrl = db.settings.googleDriveFolderUrl || '';
+    if (folderId) {
+      try {
+        const verified = await verifyDriveFolder(googleToken, folderId);
+        folderId = verified.id;
+        folderUrl = verified.webViewLink;
+      } catch {
+        folderId = '';
+      }
+    }
+    if (!folderId) {
+      const folder = await ensureDriveFolder(googleToken, `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`);
+      folderId = folder.id;
+      folderUrl = folder.webViewLink;
+    }
+
+    let sheetId = getEffectiveGoogleSheetId(db.settings);
+    let sheetUrl = db.settings.googleSheetUrl || '';
+    if (sheetId) {
+      try {
+        const verified = await verifySpreadsheet(googleToken, sheetId);
+        sheetId = verified.spreadsheetId;
+        sheetUrl = verified.spreadsheetUrl;
+      } catch {
+        sheetId = '';
+      }
+    }
+    if (!sheetId) {
+      const created = await createDatabaseSpreadsheet(
+        googleToken,
+        `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`,
+        folderId
+      );
+      sheetId = created.spreadsheetId;
+      sheetUrl = created.spreadsheetUrl;
+    }
+
+    db.settings.googleDisconnected = false;
+    db.settings.googleDriveFolderId = folderId;
+    db.settings.googleDriveFolderUrl = folderUrl;
+    db.settings.googleSheetId = sheetId;
+    db.settings.googleSheetUrl = sheetUrl;
+
+    const syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
+    await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+    db.settings.googleLastSyncedAt = nowIso();
+    db.settings.updatedAt = nowIso();
+
+    addAuditLog(db, user, 'ซิงค์ Google Workspace', `ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และอัปโหลดไฟล์เพิ่ม ${syncedFilesCount} ไฟล์`, sheetId);
+    await saveDb(db, { skipAutoGoogleSync: true });
+
+    res.json({
+      success: true,
+      message: 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive สำเร็จ',
+      data: {
+        settings: toPublicSettings(db),
+        syncedFilesCount,
+      },
+    });
+  } catch (err) {
+    res.status(400).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'ไม่สามารถซิงค์ข้อมูลไปยัง Google Sheets / Drive ได้',
+    });
+  }
+});
+
+app.post('/api/google/disconnect', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  db.settings.googleDisconnected = true;
+  db.settings.googleSheetId = '';
+  db.settings.googleSheetUrl = '';
+  db.settings.googleDriveFolderId = '';
+  db.settings.googleDriveFolderUrl = '';
+  db.settings.googleLastSyncedAt = '';
+  db.settings.updatedAt = nowIso();
+  addAuditLog(db, user, 'ยกเลิกการเชื่อม Google Sheet/Drive', 'ยกเลิกการผูก Google Sheet และ Google Drive ออกจากระบบ', 'SETTINGS');
+  await saveDb(db, { skipAutoGoogleSync: true });
+  res.json({ success: true, message: 'ยกเลิกการเชื่อมต่อฐานข้อมูล Google Sheet และ Drive เรียบร้อยแล้ว', data: toPublicSettings(db) });
 });
 
 app.use('/api', (_req: Request, res: Response) => {

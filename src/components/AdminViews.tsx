@@ -22,6 +22,7 @@ import {
   formatThaiDateTime,
   triggerBlobDownload,
 } from '../lib/api';
+import type { GoogleAuthSnapshot } from '../lib/googleAuth';
 import type {
   DepartmentRecord,
   LogRecord,
@@ -29,6 +30,7 @@ import type {
   UserRecord,
   UserRole,
 } from '../types';
+import { GoogleWorkspacePanel } from './GoogleWorkspacePanel';
 import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator } from './UiKit';
 
 // ============================================================================
@@ -583,11 +585,15 @@ export function DepartmentsView({
 // 3. SETTINGS & BACKUP VIEW (Admin only — Purple / Gray Accent)
 // ============================================================================
 export function SettingsView({
+  user,
   settings,
+  googleAuth,
   onSettingsSaved,
   notify,
 }: {
+  user: UserRecord;
   settings: PublicSettings;
+  googleAuth: GoogleAuthSnapshot;
   onSettingsSaved: (updated: PublicSettings) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
@@ -701,6 +707,14 @@ export function SettingsView({
           {backingUp ? 'กำลังสร้างไฟล์ ZIP สำรองข้อมูล...' : 'สำรองข้อมูลทั้งระบบ (.ZIP)'}
         </button>
       </div>
+
+      <GoogleWorkspacePanel
+        user={user}
+        settings={settings}
+        googleAuth={googleAuth}
+        onSettingsSaved={onSettingsSaved}
+        notify={notify}
+      />
 
       <form onSubmit={handleSave} className="pastel-card p-6 space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
