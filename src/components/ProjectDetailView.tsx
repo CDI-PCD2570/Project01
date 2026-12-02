@@ -32,6 +32,7 @@ import {
 import type {
   ActivityRecord,
   ApprovalStatus,
+  DepartmentRecord,
   ExpenseRecord,
   FileRecord,
   ProgressRecord,
@@ -55,6 +56,8 @@ export function ProjectDetailView({
   projectId,
   user,
   settings,
+  departments = [],
+  users = [],
   onBack,
   onOpenReportPrint,
   notify,
@@ -62,6 +65,8 @@ export function ProjectDetailView({
   projectId: string;
   user: UserRecord;
   settings: PublicSettings;
+  departments?: DepartmentRecord[];
+  users?: UserRecord[];
   onBack: () => void;
   onOpenReportPrint: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
@@ -69,6 +74,35 @@ export function ProjectDetailView({
   const [bundle, setBundle] = useState<ProjectDetailBundle | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report'>('info');
+
+  // Edit Project Modal state
+  const [editProjModalOpen, setEditProjModalOpen] = useState(false);
+  const [savingProject, setSavingProject] = useState(false);
+  const [projForm, setProjForm] = useState({
+    projectCode: '',
+    name: '',
+    fiscalYear: '',
+    planName: '',
+    departmentId: '',
+    responsibleUserId: '',
+    responsibleName: '',
+    coResponsible: '',
+    rationale: '',
+    objectives: '',
+    quantitativeTarget: '',
+    qualitativeTarget: '',
+    targetGroup: '',
+    location: '',
+    startDate: '',
+    endDate: '',
+    budget: '0',
+    budgetSource: '',
+    kpi: '',
+    expectedOutcome: '',
+    status: '',
+    progressPercent: '0',
+    notes: '',
+  });
 
   // Review state (Head / Admin)
   const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('รอตรวจสอบ');
@@ -114,6 +148,9 @@ export function ProjectDetailView({
 
   // Progress Modal
   const [progModalOpen, setProgModalOpen] = useState(false);
+  const [editingProg, setEditingProg] = useState<ProgressRecord | null>(null);
+  const [savingProg, setSavingProg] = useState(false);
+  const [deleteProgTarget, setDeleteProgTarget] = useState<ProgressRecord | null>(null);
   const [progForm, setProgForm] = useState({
     reportDate: new Date().toISOString().slice(0, 10),
     detail: '',
@@ -132,6 +169,7 @@ export function ProjectDetailView({
   const [deleteFileTarget, setDeleteFileTarget] = useState<FileRecord | null>(null);
 
   // Report Form
+  const [savingReport, setSavingReport] = useState(false);
   const [reportForm, setReportForm] = useState({
     reportId: '',
     title: '',
@@ -213,6 +251,74 @@ export function ProjectDetailView({
 
   const canReview =
     user.role === 'admin' || (user.role === 'head' && project.departmentId === user.departmentId);
+
+  const openEditProjectModal = () => {
+    setProjForm({
+      projectCode: project.projectCode,
+      name: project.name,
+      fiscalYear: project.fiscalYear,
+      planName: project.planName,
+      departmentId: project.departmentId,
+      responsibleUserId: project.responsibleUserId,
+      responsibleName: project.responsibleName,
+      coResponsible: project.coResponsible,
+      rationale: project.rationale,
+      objectives: project.objectives,
+      quantitativeTarget: project.quantitativeTarget,
+      qualitativeTarget: project.qualitativeTarget,
+      targetGroup: project.targetGroup,
+      location: project.location,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      budget: String(project.budget),
+      budgetSource: project.budgetSource,
+      kpi: project.kpi,
+      expectedOutcome: project.expectedOutcome,
+      status: project.status,
+      progressPercent: String(project.progressPercent),
+      notes: project.notes,
+    });
+    setEditProjModalOpen(true);
+  };
+
+  const handleSaveProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const budgetNum = Number(projForm.budget);
+    const progNum = Number(projForm.progressPercent);
+    if (!projForm.projectCode.trim() || !projForm.name.trim() || !projForm.departmentId || !projForm.startDate || !projForm.endDate) {
+      notify('warning', 'ข้อมูลไม่ครบถ้วน', 'กรุณากรอกรหัส ชื่อโครงการ ฝ่ายงาน และระยะเวลาดำเนินการ');
+      return;
+    }
+    if (Number.isNaN(budgetNum) || budgetNum < 0) {
+      notify('warning', 'งบประมาณไม่ถูกต้อง', 'งบประมาณต้องเป็นตัวเลขและไม่ติดลบ');
+      return;
+    }
+    if (projForm.endDate < projForm.startDate) {
+      notify('warning', 'วันที่ไม่ถูกต้อง', 'วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น');
+      return;
+    }
+    if (Number.isNaN(progNum) || progNum < 0 || progNum > 100) {
+      notify('warning', 'ความก้าวหน้าไม่ถูกต้อง', 'ร้อยละความก้าวหน้าต้องอยู่ระหว่าง 0-100');
+      return;
+    }
+
+    setSavingProject(true);
+    try {
+      const res = await apiFetch<ProjectRecord>(`/api/projects/${project.projectId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...projForm, budget: budgetNum, progressPercent: progNum }),
+      });
+      if (!res.success) {
+        notify('error', 'แก้ไขโครงการไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', 'แก้ไขข้อมูลโครงการเรียบร้อยแล้ว');
+      setEditProjModalOpen(false);
+      await loadDetail();
+    } finally {
+      setSavingProject(false);
+    }
+  };
 
   const handleSaveReview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -365,34 +471,56 @@ export function ProjectDetailView({
   // Progress handler
   const handleSaveProgress = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSavingProg(true);
     try {
       const imageFileIds: string[] = [];
       const attachmentFileIds: string[] = [];
       if (progImageFile) imageFileIds.push(await uploadSingleFile(progImageFile, 'image'));
       if (progDocFile) attachmentFileIds.push(await uploadSingleFile(progDocFile, 'progress'));
 
-      const res = await apiFetch('/api/progress', {
-        method: 'POST',
-        body: JSON.stringify({
-          projectId: project.projectId,
-          ...progForm,
-          progressPercent: Number(progForm.progressPercent),
-          imageFileIds,
-          attachmentFileIds,
-        }),
-      });
+      const payload = {
+        projectId: project.projectId,
+        ...progForm,
+        progressPercent: Number(progForm.progressPercent),
+        imageFileIds,
+        attachmentFileIds,
+      };
+      const res = editingProg
+        ? await apiFetch(`/api/progress/${editingProg.progressId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          })
+        : await apiFetch('/api/progress', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
       if (!res.success) {
         notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', 'บันทึกความก้าวหน้าสำเร็จ');
+      notify('success', editingProg ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
       setProgModalOpen(false);
+      setEditingProg(null);
       setProgImageFile(null);
       setProgDocFile(null);
       await loadDetail();
     } catch (err) {
       notify('error', 'เกิดข้อผิดพลาด', err instanceof Error ? err.message : 'อัปโหลดไฟล์ไม่สำเร็จ');
+    } finally {
+      setSavingProg(false);
     }
+  };
+
+  const handleDeleteProgress = async () => {
+    if (!deleteProgTarget) return;
+    const res = await apiFetch(`/api/progress/${deleteProgTarget.progressId}`, { method: 'DELETE' });
+    if (!res.success) {
+      notify('error', 'ลบรายการความก้าวหน้าไม่สำเร็จ', res.message);
+      return;
+    }
+    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    setDeleteProgTarget(null);
+    await loadDetail();
   };
 
   // File handlers
@@ -447,21 +575,29 @@ export function ProjectDetailView({
   // Report handler
   const handleSaveReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch('/api/reports', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...reportForm,
-        projectId: project.projectId,
-        activityImageIds: files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
-        attachmentFileIds: files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
-      }),
-    });
-    if (!res.success) {
-      notify('error', 'บันทึกรายงานผลไม่สำเร็จ', res.message);
-      return;
+    setSavingReport(true);
+    try {
+      const res = await apiFetch<ReportRecord>('/api/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...reportForm,
+          projectId: project.projectId,
+          activityImageIds: files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
+          attachmentFileIds: files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
+        }),
+      });
+      if (!res.success) {
+        notify('error', 'บันทึกรายงานผลไม่สำเร็จ', res.message);
+        return;
+      }
+      if (res.data?.reportId) {
+        setReportForm((prev) => ({ ...prev, reportId: res.data!.reportId }));
+      }
+      notify('success', 'บันทึกรายงานผลโครงการเรียบร้อยแล้ว');
+      await loadDetail();
+    } finally {
+      setSavingReport(false);
     }
-    notify('success', 'บันทึกรายงานผลโครงการเรียบร้อยแล้ว');
-    await loadDetail();
   };
 
   const tabItems: { id: typeof tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -538,7 +674,19 @@ export function ProjectDetailView({
       {tab === 'info' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-8 pastel-card p-6 space-y-5">
-            <h3 className="font-mitr font-medium text-base text-[#262626]">รายละเอียดโครงการ</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-mitr font-medium text-base text-[#262626]">รายละเอียดโครงการ</h3>
+              {canMutate && (
+                <button
+                  type="button"
+                  onClick={openEditProjectModal}
+                  className="btn-pastel btn-warning px-3.5 py-2 text-xs"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  แก้ไขข้อมูลโครงการ
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-xs text-[#777777]">แผนงาน</p>
@@ -914,6 +1062,7 @@ export function ProjectDetailView({
               <button
                 type="button"
                 onClick={() => {
+                  setEditingProg(null);
                   setProgForm({
                     reportDate: new Date().toISOString().slice(0, 10),
                     detail: '',
@@ -922,6 +1071,8 @@ export function ProjectDetailView({
                     solution: '',
                     progressPercent: String(project.progressPercent),
                   });
+                  setProgImageFile(null);
+                  setProgDocFile(null);
                   setProgModalOpen(true);
                 }}
                 className="btn-pastel btn-teal px-4 py-2 text-xs"
@@ -944,9 +1095,44 @@ export function ProjectDetailView({
                       <span className="font-medium text-[#262626] tabular-nums">{formatThaiDate(pr.reportDate)}</span>
                       <span>· โดย {pr.recordedByName}</span>
                     </div>
-                    <span className="font-mitr font-semibold text-sm text-[#20BFC1] tabular-nums">
-                      ความก้าวหน้า {pr.progressPercent}%
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mitr font-semibold text-sm text-[#20BFC1] tabular-nums">
+                        ความก้าวหน้า {pr.progressPercent}%
+                      </span>
+                      {canMutate && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProg(pr);
+                              setProgForm({
+                                reportDate: pr.reportDate,
+                                detail: pr.detail,
+                                achievement: pr.achievement || '',
+                                problem: pr.problem || '',
+                                solution: pr.solution || '',
+                                progressPercent: String(pr.progressPercent),
+                              });
+                              setProgImageFile(null);
+                              setProgDocFile(null);
+                              setProgModalOpen(true);
+                            }}
+                            className="btn-pastel btn-warning p-1.5"
+                            title="แก้ไขความก้าวหน้า"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteProgTarget(pr)}
+                            className="btn-pastel btn-danger p-1.5"
+                            title="ลบความก้าวหน้า"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   <p className="text-sm text-[#262626] font-medium">{pr.detail}</p>
                   {pr.achievement && <p className="text-xs text-[#262626]">ผลงานที่เกิดขึ้น: {pr.achievement}</p>}
@@ -1160,9 +1346,9 @@ export function ProjectDetailView({
 
             {canMutate && (
               <div className="flex justify-end pt-2">
-                <button type="submit" className="btn-pastel btn-success px-6 py-2.5 text-sm">
+                <button type="submit" disabled={savingReport} className="btn-pastel btn-success px-6 py-2.5 text-sm">
                   <CheckCircle2 className="w-4 h-4" />
-                  บันทึกรายงานผลโครงการ
+                  {savingReport ? 'กำลังบันทึก...' : 'บันทึกรายงานผลโครงการ'}
                 </button>
               </div>
             )}
@@ -1421,8 +1607,11 @@ export function ProjectDetailView({
 
       <Modal
         open={progModalOpen}
-        onClose={() => setProgModalOpen(false)}
-        title="บันทึกความก้าวหน้าโครงการ"
+        onClose={() => {
+          setProgModalOpen(false);
+          setEditingProg(null);
+        }}
+        title={editingProg ? 'แก้ไขความก้าวหน้าโครงการ' : 'บันทึกความก้าวหน้าโครงการ'}
       >
         <form onSubmit={handleSaveProgress} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1499,11 +1688,320 @@ export function ProjectDetailView({
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setProgModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setProgModalOpen(false);
+                setEditingProg(null);
+              }}
+              className="btn-pastel btn-secondary px-4 py-2 text-sm"
+            >
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-teal px-5 py-2 text-sm">
-              บันทึกความก้าวหน้า
+            <button type="submit" disabled={savingProg} className="btn-pastel btn-teal px-5 py-2 text-sm">
+              {savingProg ? 'กำลังบันทึก...' : editingProg ? 'บันทึกการแก้ไข' : 'บันทึกความก้าวหน้า'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={editProjModalOpen}
+        onClose={() => setEditProjModalOpen(false)}
+        title="แก้ไขข้อมูลโครงการ"
+        subtitle="ปรับปรุงรายละเอียด งบประมาณ ระยะเวลา และสถานะโครงการ"
+        maxWidth="max-w-4xl"
+      >
+        <form onSubmit={handleSaveProject} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">รหัสโครงการ *</label>
+              <input
+                type="text"
+                value={projForm.projectCode}
+                onChange={(e) => setProjForm({ ...projForm, projectCode: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อโครงการ *</label>
+              <input
+                type="text"
+                value={projForm.name}
+                onChange={(e) => setProjForm({ ...projForm, name: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ปีงบประมาณ *</label>
+              <select
+                value={projForm.fiscalYear}
+                onChange={(e) => setProjForm({ ...projForm, fiscalYear: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                {!settings.fiscalYears.includes(projForm.fiscalYear) && projForm.fiscalYear && (
+                  <option value={projForm.fiscalYear}>{projForm.fiscalYear}</option>
+                )}
+                {settings.fiscalYears.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {fy}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ฝ่ายงาน *</label>
+              <select
+                value={projForm.departmentId}
+                disabled={user.role !== 'admin'}
+                onChange={(e) => setProjForm({ ...projForm, departmentId: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm disabled:opacity-65"
+              >
+                {!departments.some((d) => d.departmentId === projForm.departmentId) && projForm.departmentId && (
+                  <option value={projForm.departmentId}>{project.departmentName || projForm.departmentId}</option>
+                )}
+                {departments.map((d) => (
+                  <option key={d.departmentId} value={d.departmentId}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">แผนงาน / ยุทธศาสตร์</label>
+              <input
+                type="text"
+                value={projForm.planName}
+                onChange={(e) => setProjForm({ ...projForm, planName: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รับผิดชอบโครงการ *</label>
+              {user.role === 'user' || users.length === 0 ? (
+                <input
+                  type="text"
+                  value={projForm.responsibleName}
+                  onChange={(e) => setProjForm({ ...projForm, responsibleName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  required
+                />
+              ) : (
+                <select
+                  value={projForm.responsibleUserId}
+                  onChange={(e) => {
+                    const picked = users.find((u) => u.userId === e.target.value);
+                    setProjForm({
+                      ...projForm,
+                      responsibleUserId: e.target.value,
+                      responsibleName: picked?.fullName || projForm.responsibleName,
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                >
+                  {!users.some((u) => u.userId === projForm.responsibleUserId) && projForm.responsibleUserId && (
+                    <option value={projForm.responsibleUserId}>{projForm.responsibleName || projForm.responsibleUserId}</option>
+                  )}
+                  {users.map((u) => (
+                    <option key={u.userId} value={u.userId}>
+                      {u.fullName} ({u.departmentName})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้ร่วมรับผิดชอบ</label>
+              <input
+                type="text"
+                value={projForm.coResponsible}
+                onChange={(e) => setProjForm({ ...projForm, coResponsible: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">หลักการและเหตุผล</label>
+              <textarea
+                rows={2}
+                value={projForm.rationale}
+                onChange={(e) => setProjForm({ ...projForm, rationale: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วัตถุประสงค์</label>
+              <textarea
+                rows={2}
+                value={projForm.objectives}
+                onChange={(e) => setProjForm({ ...projForm, objectives: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">เป้าหมายเชิงปริมาณ</label>
+              <input
+                type="text"
+                value={projForm.quantitativeTarget}
+                onChange={(e) => setProjForm({ ...projForm, quantitativeTarget: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">เป้าหมายเชิงคุณภาพ</label>
+              <input
+                type="text"
+                value={projForm.qualitativeTarget}
+                onChange={(e) => setProjForm({ ...projForm, qualitativeTarget: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">กลุ่มเป้าหมาย</label>
+              <input
+                type="text"
+                value={projForm.targetGroup}
+                onChange={(e) => setProjForm({ ...projForm, targetGroup: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สถานที่ดำเนินการ</label>
+              <input
+                type="text"
+                value={projForm.location}
+                onChange={(e) => setProjForm({ ...projForm, location: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันเริ่มต้น *</label>
+              <input
+                type="date"
+                value={projForm.startDate}
+                onChange={(e) => setProjForm({ ...projForm, startDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">วันสิ้นสุด *</label>
+              <input
+                type="date"
+                value={projForm.endDate}
+                onChange={(e) => setProjForm({ ...projForm, endDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">งบประมาณ (บาท) *</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={projForm.budget}
+                onChange={(e) => setProjForm({ ...projForm, budget: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">แหล่งงบประมาณ</label>
+              <select
+                value={projForm.budgetSource}
+                onChange={(e) => setProjForm({ ...projForm, budgetSource: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                {!settings.budgetTypes.includes(projForm.budgetSource) && projForm.budgetSource && (
+                  <option value={projForm.budgetSource}>{projForm.budgetSource}</option>
+                )}
+                {settings.budgetTypes.map((bt) => (
+                  <option key={bt} value={bt}>
+                    {bt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ตัวชี้วัดความสำเร็จ (KPI)</label>
+              <textarea
+                rows={2}
+                value={projForm.kpi}
+                onChange={(e) => setProjForm({ ...projForm, kpi: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผลที่คาดว่าจะได้รับ</label>
+              <textarea
+                rows={2}
+                value={projForm.expectedOutcome}
+                onChange={(e) => setProjForm({ ...projForm, expectedOutcome: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">สถานะโครงการ</label>
+              <select
+                value={projForm.status}
+                onChange={(e) => setProjForm({ ...projForm, status: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              >
+                {!settings.projectStatuses.includes(projForm.status) && projForm.status && (
+                  <option value={projForm.status}>{projForm.status}</option>
+                )}
+                {settings.projectStatuses.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ร้อยละความก้าวหน้า (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={projForm.progressPercent}
+                onChange={(e) => setProjForm({ ...projForm, progressPercent: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">หมายเหตุ</label>
+              <input
+                type="text"
+                value={projForm.notes}
+                onChange={(e) => setProjForm({ ...projForm, notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-[#ECECEC]">
+            <button type="button" onClick={() => setEditProjModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+              ยกเลิก
+            </button>
+            <button type="submit" disabled={savingProject} className="btn-pastel btn-success px-5 py-2 text-sm">
+              {savingProject ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
             </button>
           </div>
         </form>
@@ -1558,6 +2056,15 @@ export function ProjectDetailView({
         title="ยืนยันการลบรายการเบิกจ่าย"
         message={`ต้องการลบรายการ "${deleteExpTarget?.description || ''}" จำนวน ${formatCurrency(deleteExpTarget?.amount)} บาท ใช่หรือไม่? ระบบจะคำนวณยอดคงเหลือใหม่อัตโนมัติ`}
         confirmLabel="ลบรายการเบิกจ่าย"
+      />
+
+      <ConfirmationModal
+        open={Boolean(deleteProgTarget)}
+        onClose={() => setDeleteProgTarget(null)}
+        onConfirm={handleDeleteProgress}
+        title="ยืนยันการลบรายการความก้าวหน้า"
+        message={`ต้องการลบรายงานความก้าวหน้าวันที่ ${formatThaiDate(deleteProgTarget?.reportDate)} ใช่หรือไม่?`}
+        confirmLabel="ลบรายการ"
       />
 
       <ConfirmationModal

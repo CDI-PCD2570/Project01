@@ -677,6 +677,8 @@ export default function App() {
               projectId={selectedProjectId}
               user={currentUser}
               settings={settings}
+              departments={departments}
+              users={users}
               onBack={() => navigateTo('projects')}
               onOpenReportPrint={openReportForProject}
               notify={notify}
@@ -722,7 +724,7 @@ export default function App() {
               notify={notify}
             />
           )}
-          {activeView === 'files' && <FilesView settings={settings} notify={notify} />}
+          {activeView === 'files' && <FilesView user={currentUser} settings={settings} notify={notify} />}
           {activeView === 'users' && currentUser.role === 'admin' && (
             <UsersView
               departments={departments}

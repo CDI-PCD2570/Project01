@@ -35,6 +35,7 @@ export function ReportsView({
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '');
   const [detail, setDetail] = useState<ReportProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
 
   const [form, setForm] = useState({
@@ -122,23 +123,40 @@ export function ReportsView({
     };
   }, [selectedProjectId, settings.executiveName, user.fullName]);
 
+  const canMutate = Boolean(
+    detail &&
+      (user.role === 'admin' ||
+        (user.role === 'head' && detail.project.departmentId === user.departmentId) ||
+        detail.project.responsibleUserId === user.userId ||
+        detail.project.createdBy === user.userId ||
+        (detail.project.coResponsible || '').includes(user.fullName))
+  );
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!detail) return;
-    const res = await apiFetch('/api/reports', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...form,
-        projectId: detail.project.projectId,
-        activityImageIds: detail.files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
-        attachmentFileIds: detail.files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
-      }),
-    });
-    if (!res.success) {
-      notify('error', 'บันทึกรายงานไม่สำเร็จ', res.message);
-      return;
+    if (!detail || !canMutate) return;
+    setSaving(true);
+    try {
+      const res = await apiFetch<ReportRecord>('/api/reports', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...form,
+          projectId: detail.project.projectId,
+          activityImageIds: detail.files.filter((f) => f.mimeType.startsWith('image/')).map((f) => f.fileId),
+          attachmentFileIds: detail.files.filter((f) => !f.mimeType.startsWith('image/')).map((f) => f.fileId),
+        }),
+      });
+      if (!res.success) {
+        notify('error', 'บันทึกรายงานไม่สำเร็จ', res.message);
+        return;
+      }
+      if (res.data?.reportId) {
+        setForm((prev) => ({ ...prev, reportId: res.data!.reportId }));
+      }
+      notify('success', 'บันทึกรายงานผลโครงการสำเร็จ');
+    } finally {
+      setSaving(false);
     }
-    notify('success', 'บันทึกรายงานผลโครงการสำเร็จ');
   };
 
   return (
@@ -192,12 +210,13 @@ export function ReportsView({
           <form onSubmit={handleSave} className="no-print xl:col-span-5 pastel-card p-6 space-y-4">
             <h3 className="font-mitr font-medium text-base text-[#262626]">ข้อมูลประกอบรายงานผล</h3>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อรายงาน</label>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อรายงาน *</label>
               <input
                 type="text"
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
                 className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -279,10 +298,16 @@ export function ReportsView({
                 />
               </div>
             </div>
-            <button type="submit" className="btn-pastel btn-success w-full py-2.5 text-sm">
-              <CheckCircle2 className="w-4 h-4" />
-              บันทึกรายงานผลโครงการ
-            </button>
+            {canMutate ? (
+              <button type="submit" disabled={saving} className="btn-pastel btn-success w-full py-2.5 text-sm">
+                <CheckCircle2 className="w-4 h-4" />
+                {saving ? 'กำลังบันทึก...' : 'บันทึกรายงานผลโครงการ'}
+              </button>
+            ) : (
+              <p className="text-xs text-[#777777] text-center py-2 bg-[#F8F8F6] rounded-xl">
+                เฉพาะผู้รับผิดชอบโครงการ หัวหน้าฝ่าย หรือผู้ดูแลระบบเท่านั้นที่สามารถบันทึกรายงานได้
+              </p>
+            )}
           </form>
 
           {/* Right Official A4 Thai Government Document Preview */}

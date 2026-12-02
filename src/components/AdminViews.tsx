@@ -220,7 +220,7 @@ export function UsersView({
                             password: '',
                             fullName: u.fullName,
                             position: u.position,
-                            departmentId: u.departmentId,
+                            departmentId: u.departmentId || departments[0]?.departmentId || '',
                             role: u.role,
                             status: u.status,
                           });
@@ -307,6 +307,9 @@ export function UsersView({
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
                 className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               >
+                {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
+                  <option value={form.departmentId}>{editing?.departmentName || form.departmentId}</option>
+                )}
                 {departments.map((d) => (
                   <option key={d.departmentId} value={d.departmentId}>
                     {d.name}
@@ -616,6 +619,25 @@ export function SettingsView({
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
 
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      systemName: settings.systemName,
+      schoolName: settings.schoolName,
+      address: settings.address,
+      affiliation: settings.affiliation,
+      logoUrl: settings.logoUrl,
+      bannerUrl: settings.bannerUrl,
+      executiveName: settings.executiveName,
+      defaultFiscalYear: settings.defaultFiscalYear,
+      footerText: settings.footerText,
+      fiscalYearsText: settings.fiscalYears.join(', '),
+      budgetTypesText: settings.budgetTypes.join(', '),
+      expenseCategoriesText: settings.expenseCategories.join(', '),
+      projectStatusesText: settings.projectStatuses.join(', '),
+    }));
+  }, [settings]);
+
   const handleUploadBranding = async (field: 'logoUrl' | 'bannerUrl', file: File | undefined) => {
     if (!file) return;
     const fd = new FormData();
@@ -897,6 +919,7 @@ export function SettingsView({
             </label>
             <input
               type="password"
+              autoComplete="new-password"
               value={form.newAdminPassword}
               onChange={(e) => setForm({ ...form, newAdminPassword: e.target.value })}
               placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)"

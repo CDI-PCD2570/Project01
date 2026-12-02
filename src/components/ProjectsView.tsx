@@ -142,7 +142,7 @@ export function ProjectsView({
 
   const canEditProject = (p: ProjectRecord) => {
     if (user.role === 'admin') return true;
-    if (user.role === 'head') return p.departmentId === user.departmentId;
+    if (user.role === 'head' && p.departmentId === user.departmentId) return true;
     return (
       p.responsibleUserId === user.userId ||
       p.createdBy === user.userId ||
@@ -692,6 +692,9 @@ export function ProjectsView({
                 onChange={(e) => setForm({ ...form, fiscalYear: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
               >
+                {!settings.fiscalYears.includes(form.fiscalYear) && form.fiscalYear && (
+                  <option value={form.fiscalYear}>{form.fiscalYear}</option>
+                )}
                 {settings.fiscalYears.map((fy) => (
                   <option key={fy} value={fy}>
                     {fy}
@@ -707,6 +710,9 @@ export function ProjectsView({
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none disabled:opacity-65"
               >
+                {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
+                  <option value={form.departmentId}>{editingProject?.departmentName || form.departmentId}</option>
+                )}
                 {departments.map((d) => (
                   <option key={d.departmentId} value={d.departmentId}>
                     {d.name}
@@ -750,6 +756,9 @@ export function ProjectsView({
                   }}
                   className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
                 >
+                  {!users.some((u) => u.userId === form.responsibleUserId) && form.responsibleUserId && (
+                    <option value={form.responsibleUserId}>{form.responsibleName || form.responsibleUserId}</option>
+                  )}
                   {users.map((u) => (
                     <option key={u.userId} value={u.userId}>
                       {u.fullName} ({u.departmentName})
@@ -873,6 +882,9 @@ export function ProjectsView({
                 onChange={(e) => setForm({ ...form, budgetSource: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
               >
+                {!settings.budgetTypes.includes(form.budgetSource) && form.budgetSource && (
+                  <option value={form.budgetSource}>{form.budgetSource}</option>
+                )}
                 {settings.budgetTypes.map((bt) => (
                   <option key={bt} value={bt}>
                     {bt}
@@ -911,6 +923,9 @@ export function ProjectsView({
                 onChange={(e) => setForm({ ...form, status: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
               >
+                {!settings.projectStatuses.includes(form.status) && form.status && (
+                  <option value={form.status}>{form.status}</option>
+                )}
                 {settings.projectStatuses.map((st) => (
                   <option key={st} value={st}>
                     {st}

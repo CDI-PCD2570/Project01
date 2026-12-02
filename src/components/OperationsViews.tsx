@@ -38,6 +38,17 @@ import type {
 } from '../types';
 import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator } from './UiKit';
 
+function canEditProject(user: UserRecord | undefined, p: ProjectRecord | undefined): boolean {
+  if (!user || !p) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'head' && p.departmentId === user.departmentId) return true;
+  return (
+    p.responsibleUserId === user.userId ||
+    p.createdBy === user.userId ||
+    (p.coResponsible || '').includes(user.fullName)
+  );
+}
+
 // ============================================================================
 // 1. ACTIVITIES VIEW (Orange Accent)
 // ============================================================================
@@ -62,6 +73,7 @@ export function ActivitiesView({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ActivityRecord | null>(null);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     projectId: '',
     activityCode: '',
@@ -71,8 +83,10 @@ export function ActivitiesView({
     startDate: new Date().toISOString().slice(0, 10),
     endDate: new Date().toISOString().slice(0, 10),
     budget: '0',
+    result: '',
     progressPercent: '0',
     status: 'กำลังดำเนินงาน',
+    notes: '',
   });
   const [deleteTarget, setDeleteTarget] = useState<ActivityRecord | null>(null);
 
@@ -94,6 +108,9 @@ export function ActivitiesView({
     loadData();
   }, []);
 
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
+  const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activities.filter((a) => {
@@ -112,17 +129,22 @@ export function ActivitiesView({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const payload = { ...form, budget: Number(form.budget), progressPercent: Number(form.progressPercent) };
-    const res = editing
-      ? await apiFetch(`/api/activities/${editing.activityId}`, { method: 'PUT', body: JSON.stringify(payload) })
-      : await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(payload) });
-    if (!res.success) {
-      notify('error', 'บันทึกกิจกรรมไม่สำเร็จ', res.message);
-      return;
+    setSaving(true);
+    try {
+      const payload = { ...form, budget: Number(form.budget), progressPercent: Number(form.progressPercent) };
+      const res = editing
+        ? await apiFetch(`/api/activities/${editing.activityId}`, { method: 'PUT', body: JSON.stringify(payload) })
+        : await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(payload) });
+      if (!res.success) {
+        notify('error', 'บันทึกกิจกรรมไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', editing ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมสำเร็จ');
+      setModalOpen(false);
+      await loadData();
+    } finally {
+      setSaving(false);
     }
-    notify('success', editing ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมสำเร็จ');
-    setModalOpen(false);
-    await loadData();
   };
 
   const handleDelete = async () => {
@@ -152,9 +174,13 @@ export function ActivitiesView({
         <button
           type="button"
           onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนเพิ่มกิจกรรมย่อย');
+              return;
+            }
             setEditing(null);
             setForm({
-              projectId: projects[0]?.projectId || '',
+              projectId: editableProjects[0]?.projectId || '',
               activityCode: '',
               name: '',
               description: '',
@@ -162,8 +188,10 @@ export function ActivitiesView({
               startDate: new Date().toISOString().slice(0, 10),
               endDate: new Date().toISOString().slice(0, 10),
               budget: '0',
+              result: '',
               progressPercent: '0',
               status: 'กำลังดำเนินงาน',
+              notes: '',
             });
             setModalOpen(true);
           }}
@@ -254,62 +282,71 @@ export function ActivitiesView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECECEC] text-sm">
-                  {paged.map((act) => (
-                    <tr key={act.activityId} className="hover:bg-[#F8F8F6]/70">
-                      <td className="py-3 px-2">
-                        <p className="font-medium text-[#262626]">{act.name}</p>
-                        <button
-                          type="button"
-                          onClick={() => onOpenProject(act.projectId)}
-                          className="text-xs text-[#FF8A24] hover:underline cursor-pointer"
-                        >
-                          {act.activityCode} · {act.projectName}
-                        </button>
-                      </td>
-                      <td className="py-3 px-2 text-xs">{act.responsibleName}</td>
-                      <td className="py-3 px-2 text-xs text-[#777777] tabular-nums">
-                        {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums font-medium">{formatCurrency(act.budget)}</td>
-                      <td className="py-3 px-2 text-xs font-mitr text-[#20BFC1] tabular-nums">{act.progressPercent}%</td>
-                      <td className="py-3 px-2">
-                        <StatusIndicator status={act.status} />
-                      </td>
-                      <td className="py-3 px-2">
-                        <div className="flex justify-end gap-1.5">
+                  {paged.map((act) => {
+                    const editable = canEditProject(user, projectMap.get(act.projectId));
+                    return (
+                      <tr key={act.activityId} className="hover:bg-[#F8F8F6]/70">
+                        <td className="py-3 px-2">
+                          <p className="font-medium text-[#262626]">{act.name}</p>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditing(act);
-                              setForm({
-                                projectId: act.projectId,
-                                activityCode: act.activityCode,
-                                name: act.name,
-                                description: act.description,
-                                responsibleName: act.responsibleName,
-                                startDate: act.startDate,
-                                endDate: act.endDate,
-                                budget: String(act.budget),
-                                progressPercent: String(act.progressPercent),
-                                status: act.status,
-                              });
-                              setModalOpen(true);
-                            }}
-                            className="btn-pastel btn-warning p-1.5"
+                            onClick={() => onOpenProject(act.projectId)}
+                            className="text-xs text-[#FF8A24] hover:underline cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            {act.activityCode} · {act.projectName}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(act)}
-                            className="btn-pastel btn-danger p-1.5"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-3 px-2 text-xs">{act.responsibleName}</td>
+                        <td className="py-3 px-2 text-xs text-[#777777] tabular-nums">
+                          {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                        </td>
+                        <td className="py-3 px-2 text-right tabular-nums font-medium">{formatCurrency(act.budget)}</td>
+                        <td className="py-3 px-2 text-xs font-mitr text-[#20BFC1] tabular-nums">{act.progressPercent}%</td>
+                        <td className="py-3 px-2">
+                          <StatusIndicator status={act.status} />
+                        </td>
+                        <td className="py-3 px-2">
+                          {editable ? (
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing(act);
+                                  setForm({
+                                    projectId: act.projectId,
+                                    activityCode: act.activityCode,
+                                    name: act.name,
+                                    description: act.description,
+                                    responsibleName: act.responsibleName,
+                                    startDate: act.startDate,
+                                    endDate: act.endDate,
+                                    budget: String(act.budget),
+                                    result: act.result || '',
+                                    progressPercent: String(act.progressPercent),
+                                    status: act.status,
+                                    notes: act.notes || '',
+                                  });
+                                  setModalOpen(true);
+                                }}
+                                className="btn-pastel btn-warning p-1.5"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(act)}
+                                className="btn-pastel btn-danger p-1.5"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="block text-right text-[11px] text-[#777777]">ดูอย่างเดียว</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -330,7 +367,7 @@ export function ActivitiesView({
               required
             >
               <option value="">เลือกโครงการ</option>
-              {projects.map((p) => (
+              {(editing ? projects : editableProjects).map((p) => (
                 <option key={p.projectId} value={p.projectId}>
                   {p.projectCode} · {p.name}
                 </option>
@@ -427,12 +464,41 @@ export function ActivitiesView({
               </select>
             </div>
           </div>
+          <div>
+            <label className="block text-xs font-medium text-[#262626] mb-1">รายละเอียดกิจกรรม</label>
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผลที่ได้รับ</label>
+              <input
+                type="text"
+                value={form.result}
+                onChange={(e) => setForm({ ...form, result: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">หมายเหตุ</label>
+              <input
+                type="text"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
-              บันทึกกิจกรรม
+            <button type="submit" disabled={saving} className="btn-pastel btn-success px-5 py-2 text-sm">
+              {saving ? 'กำลังบันทึก...' : 'บันทึกกิจกรรม'}
             </button>
           </div>
         </form>
@@ -631,6 +697,7 @@ export function ExpensesView({
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ExpenseRecord | null>(null);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     projectId: '',
     activityId: '',
@@ -667,6 +734,9 @@ export function ExpensesView({
     loadData();
   }, []);
 
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
+  const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return expenses.filter((e) => {
@@ -688,8 +758,9 @@ export function ExpensesView({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
-      let attachmentFileId = editing?.attachmentFileId || '';
+      let attachmentFileId = editing?.attachmentFileId ?? '';
       if (uploadFile && form.projectId) {
         const fd = new FormData();
         fd.append('file', uploadFile);
@@ -716,6 +787,8 @@ export function ExpensesView({
       await loadData();
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลได้');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -749,9 +822,13 @@ export function ExpensesView({
         <button
           type="button"
           onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกรายการเบิกจ่าย');
+              return;
+            }
             setEditing(null);
             setForm({
-              projectId: projects[0]?.projectId || '',
+              projectId: editableProjects[0]?.projectId || '',
               activityId: '',
               itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
               date: new Date().toISOString().slice(0, 10),
@@ -862,64 +939,71 @@ export function ExpensesView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECECEC] text-sm">
-                  {paged.map((exp) => (
-                    <tr key={exp.expenseId} className="hover:bg-[#F8F8F6]/70">
-                      <td className="py-3 px-2 text-xs tabular-nums">
-                        <p className="font-medium text-[#377BEA]">{exp.itemNo}</p>
-                        <p className="text-[#777777]">{formatThaiDate(exp.date)}</p>
-                      </td>
-                      <td className="py-3 px-2">
-                        <p className="font-medium text-[#262626]">{exp.description}</p>
-                        <button
-                          type="button"
-                          onClick={() => onOpenProject(exp.projectId)}
-                          className="text-xs text-[#377BEA] hover:underline cursor-pointer"
-                        >
-                          {exp.projectName}
-                        </button>
-                      </td>
-                      <td className="py-3 px-2 text-xs text-[#262626]">{exp.category}</td>
-                      <td className="py-3 px-2 text-right tabular-nums font-semibold">{formatCurrency(exp.amount)}</td>
-                      <td className="py-3 px-2 text-xs">{exp.requester}</td>
-                      <td className="py-3 px-2">
-                        <StatusIndicator status={exp.status} />
-                      </td>
-                      <td className="py-3 px-2">
-                        <div className="flex justify-end gap-1.5">
+                  {paged.map((exp) => {
+                    const editable = canEditProject(user, projectMap.get(exp.projectId));
+                    return (
+                      <tr key={exp.expenseId} className="hover:bg-[#F8F8F6]/70">
+                        <td className="py-3 px-2 text-xs tabular-nums">
+                          <p className="font-medium text-[#377BEA]">{exp.itemNo}</p>
+                          <p className="text-[#777777]">{formatThaiDate(exp.date)}</p>
+                        </td>
+                        <td className="py-3 px-2">
+                          <p className="font-medium text-[#262626]">{exp.description}</p>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditing(exp);
-                              setForm({
-                                projectId: exp.projectId,
-                                activityId: exp.activityId,
-                                itemNo: exp.itemNo,
-                                date: exp.date,
-                                description: exp.description,
-                                category: exp.category,
-                                amount: String(exp.amount),
-                                docNo: exp.docNo,
-                                requester: exp.requester,
-                                status: exp.status,
-                                notes: exp.notes,
-                              });
-                              setModalOpen(true);
-                            }}
-                            className="btn-pastel btn-warning p-1.5"
+                            onClick={() => onOpenProject(exp.projectId)}
+                            className="text-xs text-[#377BEA] hover:underline cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            {exp.projectName}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(exp)}
-                            className="btn-pastel btn-danger p-1.5"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-3 px-2 text-xs text-[#262626]">{exp.category}</td>
+                        <td className="py-3 px-2 text-right tabular-nums font-semibold">{formatCurrency(exp.amount)}</td>
+                        <td className="py-3 px-2 text-xs">{exp.requester}</td>
+                        <td className="py-3 px-2">
+                          <StatusIndicator status={exp.status} />
+                        </td>
+                        <td className="py-3 px-2">
+                          {editable ? (
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditing(exp);
+                                  setForm({
+                                    projectId: exp.projectId,
+                                    activityId: exp.activityId,
+                                    itemNo: exp.itemNo,
+                                    date: exp.date,
+                                    description: exp.description,
+                                    category: exp.category,
+                                    amount: String(exp.amount),
+                                    docNo: exp.docNo,
+                                    requester: exp.requester,
+                                    status: exp.status,
+                                    notes: exp.notes || '',
+                                  });
+                                  setModalOpen(true);
+                                }}
+                                className="btn-pastel btn-warning p-1.5"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(exp)}
+                                className="btn-pastel btn-danger p-1.5"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="block text-right text-[11px] text-[#777777]">ดูอย่างเดียว</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -946,7 +1030,7 @@ export function ExpensesView({
                 required
               >
                 <option value="">เลือกโครงการ</option>
-                {projects.map((p) => (
+                {(editing ? projects : editableProjects).map((p) => (
                   <option key={p.projectId} value={p.projectId}>
                     {p.name} (คงเหลือ {formatCurrency(p.remainingBudget)})
                   </option>
@@ -1049,6 +1133,26 @@ export function ExpensesView({
               </select>
             </div>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้ขอเบิก</label>
+              <input
+                type="text"
+                value={form.requester}
+                onChange={(e) => setForm({ ...form, requester: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#262626] mb-1">หมายเหตุ</label>
+              <input
+                type="text"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              />
+            </div>
+          </div>
           <div>
             <label className="block text-xs font-medium text-[#262626] mb-1">แนบหลักฐานการเบิกจ่าย</label>
             <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="text-xs" />
@@ -1057,8 +1161,8 @@ export function ExpensesView({
             <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
-              บันทึกรายการ
+            <button type="submit" disabled={saving} className="btn-pastel btn-success px-5 py-2 text-sm">
+              {saving ? 'กำลังบันทึก...' : 'บันทึกรายการ'}
             </button>
           </div>
         </form>
@@ -1092,6 +1196,8 @@ export function ProgressView({
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingProgress, setEditingProgress] = useState<ProgressRecord | null>(null);
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     projectId: '',
     reportDate: new Date().toISOString().slice(0, 10),
@@ -1101,6 +1207,7 @@ export function ProgressView({
     solution: '',
     progressPercent: '0',
   });
+  const [deleteTarget, setDeleteTarget] = useState<ProgressRecord | null>(null);
   const [commentTarget, setCommentTarget] = useState<ProgressRecord | null>(null);
   const [commentText, setCommentText] = useState('');
 
@@ -1122,18 +1229,45 @@ export function ProgressView({
     loadData();
   }, []);
 
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
+  const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await apiFetch('/api/progress', {
-      method: 'POST',
-      body: JSON.stringify({ ...form, progressPercent: Number(form.progressPercent) }),
-    });
+    setSaving(true);
+    try {
+      const payload = { ...form, progressPercent: Number(form.progressPercent) };
+      const res = editingProgress
+        ? await apiFetch(`/api/progress/${editingProgress.progressId}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          })
+        : await apiFetch('/api/progress', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+      if (!res.success) {
+        notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
+        return;
+      }
+      notify('success', editingProgress ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
+      setModalOpen(false);
+      setEditingProgress(null);
+      await loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await apiFetch(`/api/progress/${deleteTarget.progressId}`, { method: 'DELETE' });
     if (!res.success) {
-      notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
+      notify('error', 'ลบรายการความก้าวหน้าไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'บันทึกความก้าวหน้าสำเร็จ');
-    setModalOpen(false);
+    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    setDeleteTarget(null);
     await loadData();
   };
 
@@ -1168,14 +1302,19 @@ export function ProgressView({
         <button
           type="button"
           onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกความก้าวหน้า');
+              return;
+            }
+            setEditingProgress(null);
             setForm({
-              projectId: projects[0]?.projectId || '',
+              projectId: editableProjects[0]?.projectId || '',
               reportDate: new Date().toISOString().slice(0, 10),
               detail: '',
               achievement: '',
               problem: '',
               solution: '',
-              progressPercent: '0',
+              progressPercent: String(editableProjects[0]?.progressPercent ?? 0),
             });
             setModalOpen(true);
           }}
@@ -1193,67 +1332,110 @@ export function ProgressView({
           {items.length === 0 ? (
             <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีรายการบันทึกความก้าวหน้า</p>
           ) : (
-            items.map((pr) => (
-              <div key={pr.progressId} className="p-5 rounded-[20px] bg-[#F8F8F6] border border-[#ECECEC] space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenProject(pr.projectId)}
-                      className="font-mitr font-medium text-sm text-[#262626] hover:text-[#20BFC1] cursor-pointer"
-                    >
-                      {pr.projectName}
-                    </button>
-                    <p className="text-xs text-[#777777] tabular-nums">
-                      รายงานเมื่อ {formatThaiDate(pr.reportDate)} · โดย {pr.recordedByName}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mitr font-semibold text-sm text-[#20BFC1] tabular-nums">
-                      {pr.progressPercent}%
-                    </span>
-                    {(user.role === 'head' || user.role === 'admin') && (
+            items.map((pr) => {
+              const editable = canEditProject(user, projectMap.get(pr.projectId));
+              return (
+                <div key={pr.progressId} className="p-5 rounded-[20px] bg-[#F8F8F6] border border-[#ECECEC] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setCommentTarget(pr);
-                          setCommentText(pr.reviewComment || '');
-                        }}
-                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                        onClick={() => onOpenProject(pr.projectId)}
+                        className="font-mitr font-medium text-sm text-[#262626] hover:text-[#20BFC1] cursor-pointer"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        ให้ความเห็น
+                        {pr.projectName}
                       </button>
-                    )}
+                      <p className="text-xs text-[#777777] tabular-nums">
+                        รายงานเมื่อ {formatThaiDate(pr.reportDate)} · โดย {pr.recordedByName}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mitr font-semibold text-sm text-[#20BFC1] tabular-nums">
+                        {pr.progressPercent}%
+                      </span>
+                      {editable && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProgress(pr);
+                              setForm({
+                                projectId: pr.projectId,
+                                reportDate: pr.reportDate,
+                                detail: pr.detail,
+                                achievement: pr.achievement || '',
+                                problem: pr.problem || '',
+                                solution: pr.solution || '',
+                                progressPercent: String(pr.progressPercent),
+                              });
+                              setModalOpen(true);
+                            }}
+                            className="btn-pastel btn-warning p-1.5"
+                            title="แก้ไขความก้าวหน้า"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(pr)}
+                            className="btn-pastel btn-danger p-1.5"
+                            title="ลบรายการความก้าวหน้า"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      {(user.role === 'head' || user.role === 'admin') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCommentTarget(pr);
+                            setCommentText(pr.reviewComment || '');
+                          }}
+                          className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          ให้ความเห็น
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  <p className="text-sm text-[#262626]">{pr.detail}</p>
+                  {pr.achievement && <p className="text-xs text-[#262626]">ผลงาน: {pr.achievement}</p>}
+                  {pr.problem && <p className="text-xs text-[#D12E73]">ปัญหา/อุปสรรค: {pr.problem}</p>}
+                  {pr.solution && <p className="text-xs text-[#1E9658]">แนวทางแก้ไข: {pr.solution}</p>}
+                  {pr.reviewComment && (
+                    <p className="text-xs text-[#377BEA] pt-2 border-t border-[#ECECEC]">
+                      ความเห็นหัวหน้าฝ่าย/ผู้ตรวจ: {pr.reviewComment}
+                    </p>
+                  )}
                 </div>
-                <p className="text-sm text-[#262626]">{pr.detail}</p>
-                {pr.achievement && <p className="text-xs text-[#262626]">ผลงาน: {pr.achievement}</p>}
-                {pr.problem && <p className="text-xs text-[#D12E73]">ปัญหา/อุปสรรค: {pr.problem}</p>}
-                {pr.solution && <p className="text-xs text-[#1E9658]">แนวทางแก้ไข: {pr.solution}</p>}
-                {pr.reviewComment && (
-                  <p className="text-xs text-[#377BEA] pt-2 border-t border-[#ECECEC]">
-                    ความเห็นหัวหน้าฝ่าย/ผู้ตรวจ: {pr.reviewComment}
-                  </p>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="บันทึกความก้าวหน้าโครงการ">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingProgress(null);
+        }}
+        title={editingProgress ? 'แก้ไขความก้าวหน้าโครงการ' : 'บันทึกความก้าวหน้าโครงการ'}
+      >
         <form onSubmit={handleSave} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-[#262626] mb-1">โครงการ *</label>
             <select
               value={form.projectId}
+              disabled={Boolean(editingProgress)}
               onChange={(e) => setForm({ ...form, projectId: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               required
             >
               <option value="">เลือกโครงการ</option>
-              {projects.map((p) => (
+              {(editingProgress ? projects : editableProjects).map((p) => (
                 <option key={p.projectId} value={p.projectId}>
                   {p.projectCode} · {p.name}
                 </option>
@@ -1323,11 +1505,18 @@ export function ProgressView({
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setModalOpen(false);
+                setEditingProgress(null);
+              }}
+              className="btn-pastel btn-secondary px-4 py-2 text-sm"
+            >
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-teal px-5 py-2 text-sm">
-              บันทึกความก้าวหน้า
+            <button type="submit" disabled={saving} className="btn-pastel btn-teal px-5 py-2 text-sm">
+              {saving ? 'กำลังบันทึก...' : editingProgress ? 'บันทึกการแก้ไข' : 'บันทึกความก้าวหน้า'}
             </button>
           </div>
         </form>
@@ -1352,6 +1541,15 @@ export function ProgressView({
           </div>
         </form>
       </Modal>
+
+      <ConfirmationModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="ยืนยันการลบรายการความก้าวหน้า"
+        message={`ต้องการลบรายงานความก้าวหน้าวันที่ ${formatThaiDate(deleteTarget?.reportDate)} ของโครงการ "${deleteTarget?.projectName || ''}" ใช่หรือไม่?`}
+        confirmLabel="ลบรายการ"
+      />
     </div>
   );
 }
@@ -1360,9 +1558,11 @@ export function ProgressView({
 // 5. FILES VIEW (Cyan / Teal Accent)
 // ============================================================================
 export function FilesView({
+  user,
   settings,
   notify,
 }: {
+  user?: UserRecord;
   settings?: PublicSettings;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
@@ -1375,6 +1575,12 @@ export function FilesView({
   const [previewFile, setPreviewFile] = useState<FileRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileRecord | null>(null);
 
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
+  const editableProjects = useMemo(
+    () => (user ? projects.filter((p) => canEditProject(user, p)) : projects),
+    [projects, user]
+  );
+
   const loadData = async () => {
     setLoading(true);
     try {
@@ -1385,7 +1591,8 @@ export function FilesView({
       if (fRes.success && fRes.data) setFiles(fRes.data);
       if (pRes.success && pRes.data) {
         setProjects(pRes.data);
-        if (!selectedProjectId && pRes.data[0]) setSelectedProjectId(pRes.data[0].projectId);
+        const editable = user ? pRes.data.filter((p) => canEditProject(user, p)) : pRes.data;
+        if (!selectedProjectId && editable[0]) setSelectedProjectId(editable[0].projectId);
       }
     } finally {
       setLoading(false);
@@ -1485,7 +1692,7 @@ export function FilesView({
             className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-white text-sm max-w-[280px]"
           >
             <option value="">เลือกโครงการเพื่ออัปโหลด</option>
-            {projects.map((p) => (
+            {editableProjects.map((p) => (
               <option key={p.projectId} value={p.projectId}>
                 {p.projectCode} · {p.name}
               </option>
@@ -1507,40 +1714,45 @@ export function FilesView({
             <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีเอกสารในคลังไฟล์</p>
           ) : (
             <div className="divide-y divide-[#ECECEC]">
-              {files.map((f) => (
-                <div key={f.fileId} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium text-sm text-[#262626] truncate">{f.originalName}</p>
-                    <p className="text-xs text-[#777777] mt-0.5 truncate">
-                      โฟลเดอร์: {f.folderPath} · {formatBytes(f.size)} · โดย {f.uploadedByName} · {formatThaiDateTime(f.createdAt)}
-                    </p>
+              {files.map((f) => {
+                const canDelete = !user || (f.projectId ? canEditProject(user, projectMap.get(f.projectId)) : user.role === 'admin');
+                return (
+                  <div key={f.fileId} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-medium text-sm text-[#262626] truncate">{f.originalName}</p>
+                      <p className="text-xs text-[#777777] mt-0.5 truncate">
+                        โฟลเดอร์: {f.folderPath} · {formatBytes(f.size)} · โดย {f.uploadedByName} · {formatThaiDateTime(f.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {f.driveWebViewLink && (
+                        <a
+                          href={f.driveWebViewLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                        >
+                          เปิดใน Drive
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      <button type="button" onClick={() => handleView(f)} className="btn-pastel btn-secondary px-3 py-1.5 text-xs">
+                        <Eye className="w-3.5 h-3.5" />
+                        เปิดไฟล์
+                      </button>
+                      <button type="button" onClick={() => handleDownload(f)} className="btn-pastel btn-primary px-3 py-1.5 text-xs">
+                        <Download className="w-3.5 h-3.5" />
+                        ดาวน์โหลด
+                      </button>
+                      {canDelete && (
+                        <button type="button" onClick={() => setDeleteTarget(f)} className="btn-pastel btn-danger p-1.5">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {f.driveWebViewLink && (
-                      <a
-                        href={f.driveWebViewLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                      >
-                        เปิดใน Drive
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                    <button type="button" onClick={() => handleView(f)} className="btn-pastel btn-secondary px-3 py-1.5 text-xs">
-                      <Eye className="w-3.5 h-3.5" />
-                      เปิดไฟล์
-                    </button>
-                    <button type="button" onClick={() => handleDownload(f)} className="btn-pastel btn-primary px-3 py-1.5 text-xs">
-                      <Download className="w-3.5 h-3.5" />
-                      ดาวน์โหลด
-                    </button>
-                    <button type="button" onClick={() => setDeleteTarget(f)} className="btn-pastel btn-danger p-1.5">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

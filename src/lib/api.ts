@@ -82,15 +82,47 @@ export async function apiUpload<T = unknown>(
   if (googleToken) {
     headers.set('X-Google-Access-Token', googleToken);
   }
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: formData,
-  });
-  return (await res.json().catch(() => ({
-    success: false,
-    message: 'อัปโหลดไฟล์ไม่สำเร็จ',
-  }))) as ApiResponse<T>;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 60000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json: ApiResponse<T>;
+    try {
+      json = JSON.parse(text) as ApiResponse<T>;
+    } catch {
+      return {
+        success: false,
+        message: res.ok
+          ? 'รูปแบบข้อมูลจากเซิร์ฟเวอร์ไม่ถูกต้อง'
+          : `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})`,
+      };
+    }
+
+    if (!res.ok && json.success !== false) {
+      return {
+        success: false,
+        message: json.message || `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})`,
+      };
+    }
+    return json;
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      success: false,
+      message: isAbort
+        ? 'การอัปโหลดไฟล์ใช้เวลานานเกินไป'
+        : 'ไม่สามารถติดต่อเซิร์ฟเวอร์เพื่ออัปโหลดไฟล์ได้',
+    };
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 export async function fetchProtectedBlob(url: string): Promise<{ blob: Blob; filename?: string }> {

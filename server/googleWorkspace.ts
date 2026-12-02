@@ -77,6 +77,9 @@ async function googleFetchJson<T>(url: string, accessToken: string, init: Reques
     parsed = { raw: text };
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('สิทธิ์เข้าถึง Google หมดอายุ กรุณากดเชื่อมต่อบัญชี Google ใหม่อีกครั้ง');
+    }
     const errObj = parsed as { error?: { message?: string } };
     const message = errObj?.error?.message || `Google API error (${res.status})`;
     throw new Error(message);
@@ -204,6 +207,9 @@ export async function uploadFileToDrive(
   );
   const json = (await res.json()) as { id?: string; webViewLink?: string; error?: { message?: string } };
   if (!res.ok || !json.id) {
+    if (res.status === 401) {
+      throw new Error('สิทธิ์เข้าถึง Google หมดอายุ กรุณากดเชื่อมต่อบัญชี Google ใหม่อีกครั้ง');
+    }
     throw new Error(json?.error?.message || 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
   }
   return {
@@ -221,6 +227,9 @@ export async function downloadFileFromDrive(accessToken: string, driveFileId: st
     }
   );
   if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('สิทธิ์เข้าถึง Google หมดอายุ กรุณากดเชื่อมต่อบัญชี Google ใหม่อีกครั้ง');
+    }
     throw new Error(`ไม่สามารถดึงไฟล์จาก Google Drive (${res.status})`);
   }
   const ab = await res.arrayBuffer();
