@@ -2355,8 +2355,12 @@ app.get('/api/backup/download', requireAuth, requireRole('admin'), async (req: A
 });
 
 // ============================================================================
-// VITE / STATIC SERVING
+// API 404 & VITE / STATIC SERVING
 // ============================================================================
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ success: false, message: 'ไม่พบ API Endpoint ที่ร้องขอ' });
+});
+
 async function startServer() {
   ensureDirectories();
   loadDb();

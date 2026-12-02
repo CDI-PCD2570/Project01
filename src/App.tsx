@@ -174,6 +174,7 @@ export default function App() {
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [currentUser, setCurrentUser] = useState<UserRecord | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -198,15 +199,30 @@ export default function App() {
   );
 
   const loadBootstrap = useCallback(async () => {
-    try {
-      const res = await apiFetch<{ settings: PublicSettings; departments: DepartmentRecord[] }>('/api/bootstrap');
-      if (res.success && res.data) {
-        setSettings(res.data.settings);
-        setDepartments(res.data.departments);
+    setBootLoading(true);
+    setBootError(null);
+    let lastError = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้';
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await apiFetch<{ settings: PublicSettings; departments: DepartmentRecord[] }>('/api/bootstrap');
+        if (res.success && res.data) {
+          setSettings(res.data.settings);
+          setDepartments(res.data.departments);
+          setBootLoading(false);
+          return;
+        }
+        lastError = res.message || lastError;
+      } catch {
+        lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
       }
-    } finally {
-      setBootLoading(false);
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
     }
+
+    setBootError(lastError);
+    setBootLoading(false);
   }, []);
 
   useEffect(() => {
@@ -261,10 +277,33 @@ export default function App() {
     setProfileOpen(false);
   };
 
-  if (bootLoading || !settings) {
+  if (bootLoading) {
     return (
       <div className="min-h-screen bg-[#F8F8F6]">
         <LoadingOverlay visible={true} label="กำลังเชื่อมต่อระบบบริหารจัดการโครงการ..." />
+      </div>
+    );
+  }
+
+  if (bootError || !settings) {
+    return (
+      <div className="min-h-screen bg-[#F8F8F6] flex items-center justify-center p-4">
+        <div className="pastel-card max-w-md w-full p-7 text-center space-y-4 animate-modal-in">
+          <div className="w-14 h-14 rounded-2xl grad-pink text-white flex items-center justify-center mx-auto">
+            <Building2 className="w-7 h-7" />
+          </div>
+          <h2 className="font-mitr font-semibold text-lg text-[#262626]">ไม่สามารถเชื่อมต่อระบบได้ชั่วคราว</h2>
+          <p className="text-sm text-[#777777] leading-relaxed">
+            {bootError || 'เซิร์ฟเวอร์กำลังเริ่มต้นหรือยังไม่พร้อมให้บริการในขณะนี้'}
+          </p>
+          <button
+            type="button"
+            onClick={() => loadBootstrap()}
+            className="btn-pastel btn-primary px-6 py-3 text-sm w-full"
+          >
+            ลองเชื่อมต่ออีกครั้ง
+          </button>
+        </div>
       </div>
     );
   }

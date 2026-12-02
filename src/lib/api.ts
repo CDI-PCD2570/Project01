@@ -23,19 +23,46 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...options, headers });
-  const json = (await res.json().catch(() => ({
-    success: false,
-    message: 'ไม่สามารถติดต่อเซิร์ฟเวอร์ได้',
-  }))) as ApiResponse<T>;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 15000);
 
-  if (!res.ok && json.success !== false) {
+  try {
+    const res = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller.signal,
+    });
+    const text = await res.text();
+    let json: ApiResponse<T>;
+    try {
+      json = JSON.parse(text) as ApiResponse<T>;
+    } catch {
+      return {
+        success: false,
+        message: res.ok
+          ? 'รูปแบบข้อมูลจากเซิร์ฟเวอร์ไม่ถูกต้อง'
+          : `เซิร์ฟเวอร์ตอบกลับผิดปกติ (${res.status})`,
+      };
+    }
+
+    if (!res.ok && json.success !== false) {
+      return {
+        success: false,
+        message: json.message || `เกิดข้อผิดพลาด (${res.status})`,
+      };
+    }
+    return json;
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
     return {
       success: false,
-      message: json.message || `เกิดข้อผิดพลาด (${res.status})`,
+      message: isAbort
+        ? 'การเชื่อมต่อเซิร์ฟเวอร์ใช้เวลานานเกินไป'
+        : 'ไม่สามารถติดต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการเชื่อมต่อ',
     };
+  } finally {
+    window.clearTimeout(timeoutId);
   }
-  return json;
 }
 
 export async function apiUpload<T = unknown>(
