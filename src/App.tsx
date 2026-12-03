@@ -519,110 +519,123 @@ export default function App() {
     );
   }
 
-  const SidebarContent = (isMobile: boolean) => (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between gap-2 px-4 py-5 border-b border-[#ECECEC]">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#F8F8F6] border border-[#ECECEC] overflow-hidden shrink-0 flex items-center justify-center">
-            {settings.logoUrl ? (
-              <img
-                src={settings.logoUrl}
-                alt={settings.schoolName}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <Building2 className="w-5 h-5 text-[#745CE9]" />
-            )}
-          </div>
-          {(!sidebarCollapsed || isMobile) && (
-            <div className="min-w-0">
-              <p className="font-mitr font-semibold text-sm text-[#262626] truncate">{settings.systemName}</p>
-              <p className="text-[11px] text-[#777777] truncate">ปีงบประมาณ {settings.defaultFiscalYear}</p>
+  const SidebarContent = (isMobile: boolean) => {
+    const isCollapsed = sidebarCollapsed && !isMobile;
+    return (
+      <div className="flex flex-col h-full">
+        <div
+          className={`flex items-center border-b border-[#ECECEC] ${
+            isCollapsed ? 'justify-center px-3 py-4' : 'justify-between gap-2.5 px-4 py-4'
+          }`}
+        >
+          {!isCollapsed && (
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#F8F8F6] border border-[#ECECEC] overflow-hidden shrink-0 flex items-center justify-center">
+                {settings.logoUrl ? (
+                  <img
+                    src={settings.logoUrl}
+                    alt={settings.schoolName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Building2 className="w-5 h-5 text-[#745CE9]" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="font-mitr font-semibold text-sm text-[#262626] truncate">{settings.systemName}</p>
+                <p className="text-[11px] text-[#777777] truncate">ปีงบประมาณ {settings.defaultFiscalYear}</p>
+              </div>
+            </div>
+          )}
+          {isMobile ? (
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-8 h-8 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] border border-[#ECECEC] text-[#777777] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              aria-label="ปิดเมนู"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              className={`hidden md:flex items-center justify-center shrink-0 border border-[#ECECEC] transition-colors cursor-pointer ${
+                isCollapsed
+                  ? 'w-11 h-11 rounded-[14px] bg-[#F8F8F6] hover:bg-[#EFEBFD] text-[#745CE9]'
+                  : 'w-8 h-8 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] text-[#777777] hover:text-[#262626]'
+              }`}
+              title={isCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
+              aria-label={isCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
+            >
+              {isCollapsed ? <ChevronRight className="w-4.5 h-4.5" /> : <ChevronLeft className="w-4 h-4" />}
+            </button>
+          )}
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+          {MENU_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              activeView === item.id || (activeView === 'project-detail' && item.id === 'projects');
+            const showLock = item.protectedByCode && !protectedUnlocked;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                onMouseEnter={() => preloadViewAssets(item.id, protectedUnlocked)}
+                onFocus={() => preloadViewAssets(item.id, protectedUnlocked)}
+                title={isCollapsed ? item.label : undefined}
+                className={`sidebar-item w-full flex items-center rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
+                  isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3.5 py-2.5'
+                } ${isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`}`}
+              >
+                <span className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'gap-3'}`}>
+                  <Icon className={`sidebar-icon w-5 h-5 shrink-0 ${isActive ? 'text-white' : item.accentText}`} />
+                  {!isCollapsed && (
+                    <span className="sidebar-label truncate text-left">{item.label}</span>
+                  )}
+                </span>
+                {showLock && !isCollapsed && (
+                  <Lock className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#777777]'}`} />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Live Real-Time Date, Time & Thai Year */}
+        <div className="p-3 border-t border-[#ECECEC]">
+          {!isCollapsed ? (
+            <div className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] px-3.5 py-2.5 space-y-1">
+              <div className="flex items-center gap-2 text-[#745CE9]">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span className="font-mitr font-semibold text-sm text-[#262626] tabular-nums">
+                  {timeText} น.
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#777777] leading-snug">
+                <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#FF8A24]" />
+                <span className="truncate">{dateText}</span>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] py-2 px-1 flex flex-col items-center justify-center text-center"
+              title={`${dateText} · ${timeText} น.`}
+            >
+              <Clock className="w-4 h-4 text-[#745CE9] mb-0.5" />
+              <span className="text-[11px] font-mitr font-semibold text-[#262626] tabular-nums">
+                {timeText.slice(0, 5)}
+              </span>
             </div>
           )}
         </div>
-        {isMobile ? (
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="p-1.5 rounded-xl bg-[#F8F8F6] text-[#777777] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            className="hidden lg:flex p-1.5 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] text-[#777777] cursor-pointer"
-            title={sidebarCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
-          >
-            {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </button>
-        )}
       </div>
-
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-        {MENU_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive =
-            activeView === item.id || (activeView === 'project-detail' && item.id === 'projects');
-          const showLock = item.protectedByCode && !protectedUnlocked;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => navigateTo(item.id)}
-              onMouseEnter={() => preloadViewAssets(item.id, protectedUnlocked)}
-              onFocus={() => preloadViewAssets(item.id, protectedUnlocked)}
-              title={sidebarCollapsed && !isMobile ? item.label : undefined}
-              className={`sidebar-item w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
-                isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`
-              }`}
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <Icon className={`sidebar-icon w-5 h-5 shrink-0 ${isActive ? 'text-white' : item.accentText}`} />
-                {(!sidebarCollapsed || isMobile) && (
-                  <span className="sidebar-label truncate text-left">{item.label}</span>
-                )}
-              </span>
-              {showLock && (!sidebarCollapsed || isMobile) && (
-                <Lock className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#777777]'}`} />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Live Real-Time Date, Time & Thai Year */}
-      <div className="p-3 border-t border-[#ECECEC]">
-        {!sidebarCollapsed || isMobile ? (
-          <div className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] px-3.5 py-2.5 space-y-1">
-            <div className="flex items-center gap-2 text-[#745CE9]">
-              <Clock className="w-4 h-4 shrink-0" />
-              <span className="font-mitr font-semibold text-sm text-[#262626] tabular-nums">
-                {timeText} น.
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[#777777] leading-snug">
-              <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#FF8A24]" />
-              <span className="truncate">{dateText}</span>
-            </div>
-          </div>
-        ) : (
-          <div
-            className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] py-2 px-1 flex flex-col items-center justify-center text-center"
-            title={`${dateText} · ${timeText} น.`}
-          >
-            <Clock className="w-4 h-4 text-[#745CE9] mb-0.5" />
-            <span className="text-[11px] font-mitr font-semibold text-[#262626] tabular-nums">
-              {timeText.slice(0, 5)}
-            </span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#F8F8F6] flex">
