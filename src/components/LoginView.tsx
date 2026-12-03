@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
-  Building2,
   Eye,
   EyeOff,
   Info,
@@ -129,69 +128,9 @@ export function LoginView({
 
   return (
     <div className="min-h-screen bg-[#F8F8F6] flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch animate-content-in">
-        {/* Left Institutional Overview Panel */}
-        <div className="lg:col-span-5 pastel-card p-7 sm:p-8 flex flex-col justify-between relative overflow-hidden">
-          <div className="space-y-6">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-[#F8F8F6] border border-[#ECECEC] overflow-hidden flex items-center justify-center shrink-0">
-                {settings.logoUrl ? (
-                  <img
-                    src={settings.logoUrl}
-                    alt={settings.schoolName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Building2 className="w-8 h-8 text-[#745CE9]" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs text-[#777777] font-medium truncate">{settings.affiliation}</p>
-                <h2 className="font-mitr font-semibold text-base text-[#262626] leading-snug mt-0.5">
-                  {settings.schoolName}
-                </h2>
-              </div>
-            </div>
-
-            <div className="rounded-[20px] overflow-hidden border border-[#ECECEC] aspect-[16/9] relative bg-[#F8F8F6]">
-              {settings.bannerUrl ? (
-                <img
-                  src={settings.bannerUrl}
-                  alt={settings.schoolName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full grad-purple opacity-80" />
-              )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-transparent flex items-end p-4">
-                <div className="text-white">
-                  <p className="text-xs opacity-90">ปีงบประมาณปัจจุบัน {settings.defaultFiscalYear}</p>
-                  <p className="font-mitr font-medium text-lg leading-tight mt-0.5">{settings.systemName}</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 text-sm text-[#777777] leading-relaxed">
-              <p className="text-[#262626] font-medium font-mitr text-base">
-                บริหารโครงการภาครัฐอย่างโปร่งใส ตรวจสอบได้
-              </p>
-              <p>
-                ครอบคลุมการจัดทำโครงการ กิจกรรมย่อย ควบคุมงบประมาณและเบิกจ่าย ติดตามความก้าวหน้า
-                จัดเก็บเอกสารเป็นหมวดหมู่ และออกรายงานราชการขนาด A4
-              </p>
-            </div>
-          </div>
-
-          <div className="pt-6 mt-6 border-t border-[#ECECEC] text-xs text-[#777777] leading-relaxed">
-            <p>{settings.address}</p>
-            <p className="mt-1">{settings.footerText}</p>
-          </div>
-        </div>
-
-        {/* Right Login / First-run Setup Card */}
-        <div className="lg:col-span-7 pastel-card p-7 sm:p-9 flex flex-col justify-center">
+      <div className="w-full max-w-xl animate-content-in">
+        {/* Login / First-run Setup Card */}
+        <div className="pastel-card p-7 sm:p-9 flex flex-col justify-center">
           {settings.isEphemeralServerless && (
             <div className="mb-5 rounded-[16px] border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
               <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />

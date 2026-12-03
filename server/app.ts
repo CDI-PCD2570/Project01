@@ -747,7 +747,11 @@ export async function initStorage(): Promise<void> {
               db.settings.googleSheetUrl = info.sheetUrl;
               db.settings.googleDriveFolderId = info.folderId;
               db.settings.googleDriveFolderUrl = info.folderUrl;
-              await saveDb(db, { skipAutoGoogleSync: true });
+              if (!info.sheetSchoolName) {
+                await syncDbToGoogleServer(db);
+              } else {
+                await saveDb(db, { skipAutoGoogleSync: true });
+              }
             }
           } else if (mode === 'service-account') {
             const saToken = await getServiceAccountAccessToken();
