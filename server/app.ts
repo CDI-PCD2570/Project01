@@ -290,14 +290,47 @@ function createDefaultDb(): DatabaseSchema {
   const createdAt = nowIso();
   const defaultDepts: DepartmentRecord[] = [
     {
+      departmentId: 'DEPT-01',
+      name: 'บริหารวิชาการ',
+      description: 'งานพัฒนาหลักสูตร การจัดการเรียนการสอน และงานวิจัยพัฒนาคุณภาพผู้เรียน',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-02',
+      name: 'บริหารงบประมาณ',
+      description: 'งานแผนงาน งบประมาณ การเงิน บัญชี และพัสดุ',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-03',
+      name: 'บริหารงานบุคคล',
+      description: 'งานอัตรากำลัง การพัฒนาบุคลากร และสวัสดิการข้าราชการครูและบุคลากร',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    {
+      departmentId: 'DEPT-04',
+      name: 'บริหารทั่วไป',
+      description: 'งานอาคารสถานที่ ธุรการ เทคโนโลยีสารสนเทศ และกิจการนักเรียน',
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    },
+  ];
+
   const envAdminPass = getEnvAdminPassword();
   const defaultAdmin: InternalUser = {
     userId: 'USR-ADMIN',
     username: 'admin',
     passwordHash: envAdminPass ? hashPassword(envAdminPass) : '',
     fullName: 'ผู้ดูแลระบบกลาง',
-    position: 'ผู้ดูแลระบบ',
-    departmentId: '    ',
+    position: 'นักวิชาการคอมพิวเตอร์ / ผู้ดูแลระบบ',
+    departmentId: 'DEPT-04',
     role: 'admin',
     status: 'active',
     createdAt,
@@ -306,16 +339,17 @@ function createDefaultDb(): DatabaseSchema {
 
   return {
     settings: {
-      systemName: 'CDI PCD',
-      AgencylName: 'สถาบันการพัฒนาชุมชน',
-      affiliation: 'กรมการพัฒนาชุมชน กระทรวงมหาดไทย',
-      logoUrl: '            ',
-      bannerUrl: '        ',
-      executiveName: '        ',
-      defaultFiscalYear: '        ',
-      footerText: 'สถาบันการพัฒาชุมชน · กลุ่มงานประสานแผนและยุทธศาสตร์',
-      fiscalYears: ['2569', '2570', '2571'],
-      budgetTypes: ['เงินงบประมาณ',งบลงทุน,'เงินบริจาค/อื่น ๆ'],
+      systemName: 'ระบบบริหารจัดการโครงการ',
+      schoolName: 'โรงเรียนตัวอย่างราชการไทย',
+      address: '99 ถนนราชดำเนิน แขวงบวรนิเวศ เขตพระนคร กรุงเทพมหานคร 10200',
+      affiliation: 'สำนักงานคณะกรรมการการศึกษาขั้นพื้นฐาน',
+      logoUrl: '/src/assets/images/gov_emblem_logo_1796219211606.jpg',
+      bannerUrl: '/src/assets/images/gov_school_banner_1796219210864.jpg',
+      executiveName: 'ดร.สมชาย พัฒนากิจ',
+      defaultFiscalYear: '2569',
+      footerText: 'กลุ่มงานนโยบายและแผน · ระบบบริหารจัดการโครงการภาครัฐและสถานศึกษา',
+      fiscalYears: ['2568', '2569', '2570'],
+      budgetTypes: ['เงินงบประมาณแผ่นดิน', 'เงินอุดหนุนรายหัว', 'เงินรายได้สถานศึกษา', 'เงินบริจาค/อื่น ๆ'],
       expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
       projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
       adminPasswordHash: envAdminPass ? hashPassword(envAdminPass) : '',
