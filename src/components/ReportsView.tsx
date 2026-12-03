@@ -226,8 +226,8 @@ export function ReportsView({
             <FileText className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#262626]">รายงานผลการดำเนินงานโครงการ (A4)</h2>
-            <p className="text-xs text-[#777777]">จัดทำรายงานราชการอย่างเป็นทางการ พร้อมสั่งพิมพ์หรือบันทึกเป็น PDF</p>
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">รายงานผลการดำเนินงานโครงการ (A4)</h2>
+            <p className="text-xs text-[#515D7D]">จัดทำรายงานราชการอย่างเป็นทางการ พร้อมสั่งพิมพ์หรือบันทึกเป็น PDF</p>
           </div>
         </div>
 
@@ -235,7 +235,7 @@ export function ReportsView({
           <select
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="px-4 py-2.5 rounded-[12px] border border-[#ECECEC] bg-white text-sm max-w-[320px]"
+            className="px-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-white text-sm max-w-[320px]"
           >
             <option value="">เลือกโครงการ</option>
             {projects.map((p) => (
@@ -259,40 +259,40 @@ export function ReportsView({
       {loading ? (
         <SkeletonTable rows={6} />
       ) : !detail ? (
-        <div className="pastel-card p-10 text-center text-sm text-[#777777]">
+        <div className="pastel-card p-10 text-center text-sm text-[#515D7D]">
           ยังไม่มีโครงการสำหรับออกรายงาน
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Left Edit Panel (hidden during print) */}
           <form onSubmit={handleSave} className="no-print xl:col-span-5 pastel-card p-6 space-y-4">
-            <h3 className="font-mitr font-medium text-base text-[#262626]">ข้อมูลประกอบรายงานผล</h3>
+            <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">ข้อมูลประกอบรายงานผล</h3>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อรายงาน *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อรายงาน *</label>
               <input
                 type="text"
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 required
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[#262626] mb-1">เลขที่หนังสือ</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เลขที่หนังสือ</label>
                 <input
                   type="text"
                   value={form.docNumber}
                   onChange={(e) => setForm({ ...form, docNumber: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#262626] mb-1">สถานะรายงาน</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะรายงาน</label>
                 <select
                   value={form.status}
                   onChange={(e) => setForm({ ...form, status: e.target.value as ReportRecord['status'] })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 >
                   <option value="ฉบับร่าง">ฉบับร่าง</option>
                   <option value="เสนอรายงาน">เสนอรายงาน</option>
@@ -301,58 +301,58 @@ export function ReportsView({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">สรุปผลการดำเนินงาน</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สรุปผลการดำเนินงาน</label>
               <textarea
                 rows={3}
                 value={form.summary}
                 onChange={(e) => setForm({ ...form, summary: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ผลตามตัวชี้วัดความสำเร็จ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผลตามตัวชี้วัดความสำเร็จ</label>
               <textarea
                 rows={2}
                 value={form.kpiResult}
                 onChange={(e) => setForm({ ...form, kpiResult: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ปัญหา / อุปสรรค</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปัญหา / อุปสรรค</label>
               <textarea
                 rows={2}
                 value={form.problems}
                 onChange={(e) => setForm({ ...form, problems: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ข้อเสนอแนะ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ข้อเสนอแนะ</label>
               <textarea
                 rows={2}
                 value={form.recommendations}
                 onChange={(e) => setForm({ ...form, recommendations: e.target.value })}
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รายงาน</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รายงาน</label>
                 <input
                   type="text"
                   value={form.preparedBy}
                   onChange={(e) => setForm({ ...form, preparedBy: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#262626] mb-1">ผู้บริหาร / ผู้อนุมัติ</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้บริหาร / ผู้อนุมัติ</label>
                 <input
                   type="text"
                   value={form.approvedBy}
                   onChange={(e) => setForm({ ...form, approvedBy: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 />
               </div>
             </div>
@@ -362,15 +362,15 @@ export function ReportsView({
                 {saving ? 'กำลังบันทึก...' : 'บันทึกรายงานผลโครงการ'}
               </button>
             ) : (
-              <p className="text-xs text-[#777777] text-center py-2 bg-[#F8F8F6] rounded-xl">
+              <p className="text-xs text-[#515D7D] text-center py-2 bg-[#FAF8F2] rounded-xl">
                 เฉพาะผู้รับผิดชอบโครงการ หัวหน้าฝ่าย หรือผู้ดูแลระบบเท่านั้นที่สามารถบันทึกรายงานได้
               </p>
             )}
           </form>
 
           {/* Right Official A4 Thai Government Document Preview */}
-          <div className="xl:col-span-7 print-only-sheet bg-white border border-[#ECECEC] rounded-[22px] shadow-sm p-8 sm:p-10 text-[#1a1a1a] font-sarabun text-[14px] leading-relaxed">
-            <div className="flex items-start gap-4 border-b-2 border-[#262626] pb-4 mb-5">
+          <div className="xl:col-span-7 print-only-sheet bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-8 sm:p-10 text-[#1a1a1a] font-sarabun text-[14px] leading-relaxed">
+            <div className="flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-4 mb-5">
               {settings.logoUrl && (
                 <img
                   src={settings.logoUrl}

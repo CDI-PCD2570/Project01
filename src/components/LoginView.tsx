@@ -77,21 +77,21 @@ export function PasscodeUnlockPanel({
 
       <form onSubmit={handleUnlock} className="space-y-4">
         <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-2xl grad-purple flex items-center justify-center text-white shrink-0">
-            <Lock className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-2xl bg-[#1C2B4F] flex items-center justify-center text-[#F3F0E6] shrink-0">
+            <Lock className="w-5 h-5 text-[#F26B1D]" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-lg text-[#262626]">
+            <h2 className="font-mitr font-semibold text-lg text-[#1C2B4F]">
               {sectionLabel ? `เข้าใช้งานส่วน${sectionLabel}` : 'กรุณากรอกรหัสผ่านเข้าใช้งาน'}
             </h2>
-            <p className="text-xs text-[#777777] mt-0.5 leading-relaxed">
+            <p className="text-xs text-[#515D7D] mt-0.5 leading-relaxed">
               ส่วนงานฝ่ายงาน / กลุ่มงาน, ตั้งค่า &amp; สำรองข้อมูล และ Audit Log ระบบ ต้องระบุรหัสผ่านก่อนเข้าใช้งาน
             </p>
           </div>
         </div>
 
         <div className="pt-1">
-          <label className="block text-xs font-medium text-[#262626] mb-1.5">รหัสผ่านเข้าใช้งาน</label>
+          <label className="block text-xs font-medium text-[#1C2B4F] mb-1.5">รหัสผ่านเข้าใช้งาน</label>
           <div className="relative">
             <input
               type={showPass ? 'text' : 'password'}
@@ -104,13 +104,13 @@ export function PasscodeUnlockPanel({
                 setUnlockError(null);
               }}
               placeholder="กรอกรหัสผ่าน 4 หลัก"
-              className="w-full pl-4 pr-11 py-3 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] focus:bg-white focus:border-[#745CE9] focus:outline-none text-sm tracking-widest"
+              className="w-full pl-4 pr-11 py-3 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-[#1C2B4F] focus:bg-white focus:border-[#F26B1D] focus:outline-none text-sm tracking-widest"
               required
             />
             <button
               type="button"
               onClick={() => setShowPass((v) => !v)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#777777] hover:text-[#262626] cursor-pointer"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
               aria-label="แสดงหรือซ่อนรหัสผ่าน"
             >
               {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -131,7 +131,7 @@ export function PasscodeUnlockPanel({
           <button
             type="submit"
             disabled={submitting}
-            className="btn-pastel btn-purple px-5 py-2.5 text-sm flex-1 sm:flex-none"
+            className="btn-pastel btn-primary px-5 py-2.5 text-sm flex-1 sm:flex-none"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4 btn-icon" />}
             ยืนยันรหัสผ่าน

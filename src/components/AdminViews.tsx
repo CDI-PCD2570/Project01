@@ -156,8 +156,8 @@ export function UsersView({
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#262626]">จัดการผู้ใช้งานและสิทธิ์</h2>
-            <p className="text-xs text-[#777777]">เพิ่ม แก้ไข ปิดใช้งาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ</p>
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการผู้ใช้งานและสิทธิ์</h2>
+            <p className="text-xs text-[#515D7D]">เพิ่ม แก้ไข ปิดใช้งาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ</p>
           </div>
         </div>
         <button
@@ -184,13 +184,13 @@ export function UsersView({
 
       <div className="pastel-card p-4">
         <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-[#777777] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#515D7D] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="ค้นหา Username ชื่อ-นามสกุล หรือฝ่ายงาน..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+            className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
           />
         </div>
       </div>
@@ -201,7 +201,7 @@ export function UsersView({
         <div className="pastel-card p-5 sm:p-6 overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>
-              <tr className="border-b border-[#ECECEC] text-xs text-[#777777]">
+              <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
                 <th className="py-3 px-2 font-medium">Username</th>
                 <th className="py-3 px-2 font-medium">ชื่อ-นามสกุล / ตำแหน่ง</th>
                 <th className="py-3 px-2 font-medium">ฝ่ายงาน</th>
@@ -210,16 +210,16 @@ export function UsersView({
                 <th className="py-3 px-2 font-medium text-right">จัดการ</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#ECECEC] text-sm">
+            <tbody className="divide-y divide-[#DFD9C8] text-sm">
               {filtered.map((u) => (
-                <tr key={u.userId} className="hover:bg-[#F8F8F6]/70">
-                  <td className="py-3 px-2 font-medium text-[#377BEA]">{u.username}</td>
+                <tr key={u.userId} className="hover:bg-[#FAF8F2]/70">
+                  <td className="py-3 px-2 font-medium text-[#1C2B4F]">{u.username}</td>
                   <td className="py-3 px-2">
-                    <p className="font-medium text-[#262626]">{u.fullName}</p>
-                    <p className="text-xs text-[#777777]">{u.position || '-'}</p>
+                    <p className="font-medium text-[#1C2B4F]">{u.fullName}</p>
+                    <p className="text-xs text-[#515D7D]">{u.position || '-'}</p>
                   </td>
-                  <td className="py-3 px-2 text-xs text-[#262626]">{u.departmentName}</td>
-                  <td className="py-3 px-2 text-xs font-medium text-[#745CE9]">{roleLabel(u.role)}</td>
+                  <td className="py-3 px-2 text-xs text-[#1C2B4F]">{u.departmentName}</td>
+                  <td className="py-3 px-2 text-xs font-medium text-[#1C2B4F]">{roleLabel(u.role)}</td>
                   <td className="py-3 px-2">
                     <StatusIndicator status={u.status} />
                   </td>
@@ -269,24 +269,24 @@ export function UsersView({
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">Username *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">Username *</label>
               <input
                 type="text"
                 disabled={Boolean(editing)}
                 value={form.username}
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm disabled:opacity-65"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm disabled:opacity-65"
                 required
               />
             </div>
             {!editing && (
               <div>
-                <label className="block text-xs font-medium text-[#262626] mb-1">รหัสผ่าน *</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสผ่าน *</label>
                 <input
                   type="password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                  className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                   required
                 />
               </div>
@@ -294,32 +294,32 @@ export function UsersView({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อ-นามสกุล *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อ-นามสกุล *</label>
               <input
                 type="text"
                 value={form.fullName}
                 onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ตำแหน่ง</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ตำแหน่ง</label>
               <input
                 type="text"
                 value={form.position}
                 onChange={(e) => setForm({ ...form, position: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ฝ่ายงาน *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ฝ่ายงาน *</label>
               <select
                 value={form.departmentId}
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               >
                 {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
                   <option value={form.departmentId}>{editing?.departmentName || form.departmentId}</option>
@@ -332,11 +332,11 @@ export function UsersView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ระดับสิทธิ์ (Role)</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ระดับสิทธิ์ (Role)</label>
               <select
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               >
                 <option value="user">ผู้ใช้งานทั่วไป</option>
                 <option value="head">หัวหน้าฝ่าย / ผอ.กลุ่ม</option>
@@ -344,11 +344,11 @@ export function UsersView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">สถานะบัญชี</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะบัญชี</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value as 'active' | 'inactive' })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               >
                 <option value="active">ใช้งานปกติ</option>
                 <option value="inactive">ปิดใช้งาน</option>
@@ -374,13 +374,13 @@ export function UsersView({
       >
         <form onSubmit={handleResetPassword} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">กำหนดรหัสผ่านใหม่ *</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กำหนดรหัสผ่านใหม่ *</label>
             <input
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="อย่างน้อย 4 ตัวอักษร"
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               required
             />
           </div>
@@ -488,8 +488,8 @@ export function DepartmentsView({
             <Building2 className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#262626]">จัดการฝ่ายงาน / กลุ่มงาน</h2>
-            <p className="text-xs text-[#777777]">จัดการโครงสร้างฝ่ายงานแบบไดนามิกจากฐานข้อมูล</p>
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการฝ่ายงาน / กลุ่มงาน</h2>
+            <p className="text-xs text-[#515D7D]">จัดการโครงสร้างฝ่ายงานแบบไดนามิกจากฐานข้อมูล</p>
           </div>
         </div>
         <button
@@ -515,14 +515,14 @@ export function DepartmentsView({
               <div className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs text-[#745CE9] font-medium tabular-nums">{d.departmentId}</p>
-                    <h3 className="font-mitr font-medium text-base text-[#262626]">{d.name}</h3>
+                    <p className="text-xs text-[#1C2B4F] font-medium tabular-nums">{d.departmentId}</p>
+                    <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">{d.name}</h3>
                   </div>
                   <StatusIndicator status={d.status} />
                 </div>
-                <p className="text-sm text-[#777777]">{d.description || '-'}</p>
+                <p className="text-sm text-[#515D7D]">{d.description || '-'}</p>
               </div>
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#ECECEC]">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[#DFD9C8]">
                 <button
                   type="button"
                   onClick={() => handleExport(d)}
@@ -560,30 +560,30 @@ export function DepartmentsView({
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'แก้ไขฝ่ายงาน' : 'เพิ่มฝ่ายงานใหม่'}>
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อฝ่ายงาน *</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อฝ่ายงาน *</label>
             <input
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               required
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">คำอธิบาย</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">คำอธิบาย</label>
             <textarea
               rows={3}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">สถานะ</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะ</label>
             <select
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value as 'active' | 'inactive' })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             >
               <option value="active">ใช้งานปกติ</option>
               <option value="inactive">ปิดใช้งาน</option>
@@ -749,8 +749,8 @@ export function SettingsView({
             <SettingsIcon className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#262626]">ตั้งค่าระบบและสำรองข้อมูล</h2>
-            <p className="text-xs text-[#777777]">ปรับแต่งข้อมูลหน่วยงาน โลโก้ แบนเนอร์ ตัวเลือกหลัก และสำรองข้อมูล</p>
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">ตั้งค่าระบบและสำรองข้อมูล</h2>
+            <p className="text-xs text-[#515D7D]">ปรับแต่งข้อมูลหน่วยงาน โลโก้ แบนเนอร์ ตัวเลือกหลัก และสำรองข้อมูล</p>
           </div>
         </div>
 
@@ -781,64 +781,64 @@ export function SettingsView({
       <form onSubmit={handleSave} className="pastel-card p-6 space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อระบบ *</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อระบบ *</label>
             <input
               type="text"
               value={form.systemName}
               onChange={(e) => updateFormField('systemName', e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               required
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อสถานศึกษา / หน่วยงาน *</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อสถานศึกษา / หน่วยงาน *</label>
             <input
               type="text"
               value={form.schoolName}
               onChange={(e) => updateFormField('schoolName', e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               required
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">สังกัด</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สังกัด</label>
             <input
               type="text"
               value={form.affiliation}
               onChange={(e) => updateFormField('affiliation', e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อผู้บริหาร / ผู้อำนวยการ</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อผู้บริหาร / ผู้อำนวยการ</label>
             <input
               type="text"
               value={form.executiveName}
               onChange={(e) => updateFormField('executiveName', e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#262626] mb-1">ที่อยู่หน่วยงาน</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ที่อยู่หน่วยงาน</label>
             <input
               type="text"
               value={form.address}
               onChange={(e) => updateFormField('address', e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
         </div>
 
         {/* Logo & Banner */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-[#ECECEC]">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-[#DFD9C8]">
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[#262626]">Logo หน่วยงาน (URL หรืออัปโหลดไฟล์)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F]">Logo หน่วยงาน (URL หรืออัปโหลดไฟล์)</label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={form.logoUrl}
                 onChange={(e) => updateFormField('logoUrl', e.target.value)}
-                className="flex-1 px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="flex-1 px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
               <label className="btn-pastel btn-secondary px-3 py-2 text-xs cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
@@ -856,19 +856,19 @@ export function SettingsView({
                 src={form.logoUrl}
                 alt="Logo Preview"
                 referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-2xl border border-[#ECECEC] object-cover"
+                className="w-16 h-16 rounded-2xl border border-[#DFD9C8] object-cover"
               />
             )}
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[#262626]">Banner (URL หรืออัปโหลดไฟล์)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F]">Banner (URL หรืออัปโหลดไฟล์)</label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={form.bannerUrl}
                 onChange={(e) => updateFormField('bannerUrl', e.target.value)}
-                className="flex-1 px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                className="flex-1 px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
               <label className="btn-pastel btn-secondary px-3 py-2 text-xs cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
@@ -886,66 +886,66 @@ export function SettingsView({
                 src={form.bannerUrl}
                 alt="Banner Preview"
                 referrerPolicy="no-referrer"
-                className="w-full h-24 rounded-2xl border border-[#ECECEC] object-cover"
+                className="w-full h-24 rounded-2xl border border-[#DFD9C8] object-cover"
               />
             )}
           </div>
         </div>
 
         {/* Master Data Lists */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#ECECEC]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#DFD9C8]">
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ปีงบประมาณเริ่มต้น</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปีงบประมาณเริ่มต้น</label>
             <input
               type="text"
               value={form.defaultFiscalYear}
               onChange={(e) => updateFormField('defaultFiscalYear', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">รายการปีงบประมาณ (คั่นด้วย ,)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รายการปีงบประมาณ (คั่นด้วย ,)</label>
             <input
               type="text"
               value={form.fiscalYearsText}
               onChange={(e) => updateFormField('fiscalYearsText', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ประเภท / แหล่งงบประมาณ (คั่นด้วย ,)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ประเภท / แหล่งงบประมาณ (คั่นด้วย ,)</label>
             <input
               type="text"
               value={form.budgetTypesText}
               onChange={(e) => updateFormField('budgetTypesText', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">หมวดค่าใช้จ่าย (คั่นด้วย ,)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">หมวดค่าใช้จ่าย (คั่นด้วย ,)</label>
             <input
               type="text"
               value={form.expenseCategoriesText}
               onChange={(e) => updateFormField('expenseCategoriesText', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">สถานะโครงการ (คั่นด้วย ,)</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะโครงการ (คั่นด้วย ,)</label>
             <input
               type="text"
               value={form.projectStatusesText}
               onChange={(e) => updateFormField('projectStatusesText', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#262626] mb-1">ข้อความ Footer</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ข้อความ Footer</label>
             <input
               type="text"
               value={form.footerText}
               onChange={(e) => updateFormField('footerText', e.target.value)}
-              className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+              className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
             />
           </div>
         </div>
@@ -1015,14 +1015,14 @@ export function LogsView() {
           <History className="w-6 h-6" />
         </div>
         <div>
-          <h2 className="font-mitr font-semibold text-xl text-[#262626]">บันทึกประวัติการใช้งานระบบ (Audit Log)</h2>
-          <p className="text-xs text-[#777777]">ตรวจสอบกิจกรรมสำคัญและการเปลี่ยนแปลงข้อมูลทั้งหมดในระบบ</p>
+          <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">บันทึกประวัติการใช้งานระบบ (Audit Log)</h2>
+          <p className="text-xs text-[#515D7D]">ตรวจสอบกิจกรรมสำคัญและการเปลี่ยนแปลงข้อมูลทั้งหมดในระบบ</p>
         </div>
       </div>
 
       <div className="pastel-card p-4">
         <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-[#777777] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#515D7D] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
@@ -1031,7 +1031,7 @@ export function LogsView() {
               setPage(1);
             }}
             placeholder="ค้นหา Action ผู้ใช้งาน หรือรายละเอียด..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+            className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
           />
         </div>
       </div>
@@ -1041,12 +1041,12 @@ export function LogsView() {
       ) : (
         <div className="pastel-card p-5 sm:p-6">
           {paged.length === 0 ? (
-            <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีประวัติการใช้งาน</p>
+            <p className="text-sm text-[#515D7D] py-10 text-center">ยังไม่มีประวัติการใช้งาน</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[760px]">
                 <thead>
-                  <tr className="border-b border-[#ECECEC] text-xs text-[#777777]">
+                  <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
                     <th className="py-3 px-2 font-medium">วัน-เวลา</th>
                     <th className="py-3 px-2 font-medium">ผู้ใช้งาน</th>
                     <th className="py-3 px-2 font-medium">กิจกรรม (Action)</th>
@@ -1054,19 +1054,19 @@ export function LogsView() {
                     <th className="py-3 px-2 font-medium">Record ID</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#ECECEC] text-sm">
+                <tbody className="divide-y divide-[#DFD9C8] text-sm">
                   {paged.map((l) => (
-                    <tr key={l.logId} className="hover:bg-[#F8F8F6]/70">
-                      <td className="py-3 px-2 text-xs text-[#777777] tabular-nums whitespace-nowrap">
+                    <tr key={l.logId} className="hover:bg-[#FAF8F2]/70">
+                      <td className="py-3 px-2 text-xs text-[#515D7D] tabular-nums whitespace-nowrap">
                         {formatThaiDateTime(l.timestamp)}
                       </td>
                       <td className="py-3 px-2 text-xs">
-                        <p className="font-medium text-[#262626]">{l.userFullName}</p>
-                        <p className="text-[#777777]">@{l.username}</p>
+                        <p className="font-medium text-[#1C2B4F]">{l.userFullName}</p>
+                        <p className="text-[#515D7D]">@{l.username}</p>
                       </td>
-                      <td className="py-3 px-2 text-xs font-medium text-[#745CE9]">{l.action}</td>
-                      <td className="py-3 px-2 text-xs text-[#262626]">{l.detail}</td>
-                      <td className="py-3 px-2 text-xs text-[#777777] tabular-nums">{l.recordId}</td>
+                      <td className="py-3 px-2 text-xs font-medium text-[#1C2B4F]">{l.action}</td>
+                      <td className="py-3 px-2 text-xs text-[#1C2B4F]">{l.detail}</td>
+                      <td className="py-3 px-2 text-xs text-[#515D7D] tabular-nums">{l.recordId}</td>
                     </tr>
                   ))}
                 </tbody>

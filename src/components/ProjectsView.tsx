@@ -363,8 +363,8 @@ export function ProjectsView({
             <FolderKanban className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#262626]">จัดการโครงการ</h2>
-            <p className="text-xs text-[#777777]">
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการโครงการ</h2>
+            <p className="text-xs text-[#515D7D]">
               เพิ่ม แก้ไข คัดลอก ตรวจสอบ และติดตามการดำเนินงานโครงการทั้งหมด
             </p>
           </div>
@@ -396,7 +396,7 @@ export function ProjectsView({
       <div className="pastel-card p-5 space-y-3.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#777777] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#515D7D] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
@@ -405,7 +405,7 @@ export function ProjectsView({
                 setPage(1);
               }}
               placeholder="ค้นหารหัส ชื่อโครงการ แผนงาน..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+              className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
             />
           </div>
 
@@ -415,7 +415,7 @@ export function ProjectsView({
               setFilterFiscalYear(e.target.value);
               setPage(1);
             }}
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           >
             <option value="">ทุกปีงบประมาณ</option>
             {settings.fiscalYears.map((fy) => (
@@ -432,7 +432,7 @@ export function ProjectsView({
               setFilterDept(e.target.value);
               setPage(1);
             }}
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none disabled:opacity-65"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none disabled:opacity-65"
           >
             <option value="">ทุกฝ่ายงาน</option>
             {departments.map((d) => (
@@ -448,7 +448,7 @@ export function ProjectsView({
               setFilterStatus(e.target.value);
               setPage(1);
             }}
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           >
             <option value="">ทุกสถานะ</option>
             {settings.projectStatuses.map((st) => (
@@ -466,7 +466,7 @@ export function ProjectsView({
               setFilterResponsible(e.target.value);
               setPage(1);
             }}
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           >
             <option value="">ผู้รับผิดชอบทั้งหมด</option>
             {responsibleOptions.map((r) => (
@@ -484,7 +484,7 @@ export function ProjectsView({
               setPage(1);
             }}
             aria-label="ตั้งแต่วันที่"
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           />
 
           <input
@@ -495,14 +495,14 @@ export function ProjectsView({
               setPage(1);
             }}
             aria-label="ถึงวันที่"
-            className="px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+            className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           />
 
           <div className="flex items-center gap-2">
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              className="flex-1 px-3 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+              className="flex-1 px-3 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
             >
               <option value="createdAt">เรียงตามวันที่สร้าง</option>
               <option value="name">เรียงตามชื่อโครงการ</option>
@@ -537,8 +537,8 @@ export function ProjectsView({
         <div className="pastel-card p-5 sm:p-6">
           {paged.length === 0 ? (
             <div className="text-center py-14 space-y-3">
-              <p className="font-mitr text-base text-[#262626]">ยังไม่มีรายการโครงการที่ตรงกับเงื่อนไข</p>
-              <p className="text-sm text-[#777777]">
+              <p className="font-mitr text-base text-[#1C2B4F]">ยังไม่มีรายการโครงการที่ตรงกับเงื่อนไข</p>
+              <p className="text-sm text-[#515D7D]">
                 คลิกปุ่ม “เพิ่มโครงการใหม่” เพื่อเริ่มต้นบันทึกโครงการแรกในระบบ
               </p>
               <button
@@ -554,7 +554,7 @@ export function ProjectsView({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[920px]">
                 <thead>
-                  <tr className="border-b border-[#ECECEC] text-xs text-[#777777]">
+                  <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
                     <th className="py-3 px-3 font-medium">รหัส / ชื่อโครงการ</th>
                     <th className="py-3 px-3 font-medium">ฝ่ายงาน · ปี</th>
                     <th className="py-3 px-3 font-medium">ผู้รับผิดชอบ</th>
@@ -565,44 +565,44 @@ export function ProjectsView({
                     <th className="py-3 px-3 font-medium text-right">จัดการ</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#ECECEC] text-sm">
+                <tbody className="divide-y divide-[#DFD9C8] text-sm">
                   {paged.map((p) => {
                     const editable = canEditProject(p);
                     return (
-                      <tr key={p.projectId} className="hover:bg-[#F8F8F6]/80 transition-colors">
+                      <tr key={p.projectId} className="hover:bg-[#FAF8F2]/80 transition-colors">
                         <td className="py-3.5 px-3 max-w-[260px]">
                           <button
                             type="button"
                             onClick={() => onOpenProject(p.projectId)}
                             className="text-left group cursor-pointer"
                           >
-                            <p className="text-xs text-[#745CE9] font-medium tabular-nums">
+                            <p className="text-xs text-[#1C2B4F] font-medium tabular-nums">
                               {p.projectCode}
                             </p>
-                            <p className="font-medium text-[#262626] group-hover:text-[#745CE9] transition-colors line-clamp-2">
+                            <p className="font-medium text-[#1C2B4F] group-hover:text-[#1C2B4F] transition-colors line-clamp-2">
                               {p.name}
                             </p>
                           </button>
                         </td>
-                        <td className="py-3.5 px-3 text-xs text-[#777777]">
-                          <p className="text-[#262626] font-medium">{p.departmentName}</p>
+                        <td className="py-3.5 px-3 text-xs text-[#515D7D]">
+                          <p className="text-[#1C2B4F] font-medium">{p.departmentName}</p>
                           <p className="tabular-nums mt-0.5">
                             ปี {p.fiscalYear} · {formatThaiDate(p.endDate)}
                           </p>
                         </td>
-                        <td className="py-3.5 px-3 text-xs text-[#262626]">{p.responsibleName}</td>
-                        <td className="py-3.5 px-3 text-right tabular-nums font-medium text-[#262626]">
+                        <td className="py-3.5 px-3 text-xs text-[#1C2B4F]">{p.responsibleName}</td>
+                        <td className="py-3.5 px-3 text-right tabular-nums font-medium text-[#1C2B4F]">
                           {formatCurrency(p.budget)}
                         </td>
-                        <td className="py-3.5 px-3 text-right tabular-nums text-[#377BEA] font-medium">
+                        <td className="py-3.5 px-3 text-right tabular-nums text-[#1C2B4F] font-medium">
                           {formatCurrency(p.spentAmount)}
                         </td>
                         <td className="py-3.5 px-3 w-36">
                           <div className="flex items-center justify-between text-xs mb-1 tabular-nums">
-                            <span className="text-[#777777]">สำเร็จ</span>
-                            <span className="font-mitr font-medium text-[#20BFC1]">{p.progressPercent}%</span>
+                            <span className="text-[#515D7D]">สำเร็จ</span>
+                            <span className="font-mitr font-medium text-[#F26B1D]">{p.progressPercent}%</span>
                           </div>
-                          <div className="h-2 rounded-full bg-[#ECECEC] overflow-hidden">
+                          <div className="h-2 rounded-full bg-[#DFD9C8] overflow-hidden">
                             <div
                               className="h-full rounded-full grad-teal"
                               style={{ width: `${p.progressPercent}%` }}
@@ -686,22 +686,22 @@ export function ProjectsView({
         <form onSubmit={handleSave} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">รหัสโครงการ *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสโครงการ *</label>
               <input
                 type="text"
                 value={form.projectCode}
                 onChange={(e) => setForm({ ...form, projectCode: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
                 required
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#262626] mb-1">ชื่อโครงการ *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อโครงการ *</label>
               <input
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#745CE9] focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
                 required
               />
             </div>
@@ -709,11 +709,11 @@ export function ProjectsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ปีงบประมาณ *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปีงบประมาณ *</label>
               <select
                 value={form.fiscalYear}
                 onChange={(e) => setForm({ ...form, fiscalYear: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               >
                 {!settings.fiscalYears.includes(form.fiscalYear) && form.fiscalYear && (
                   <option value={form.fiscalYear}>{form.fiscalYear}</option>
@@ -726,12 +726,12 @@ export function ProjectsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ฝ่ายงาน *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ฝ่ายงาน *</label>
               <select
                 value={form.departmentId}
                 disabled={!isOpenMode}
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none disabled:opacity-65"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none disabled:opacity-65"
               >
                 {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
                   <option value={form.departmentId}>{editingProject?.departmentName || form.departmentId}</option>
@@ -744,20 +744,20 @@ export function ProjectsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">แผนงาน / ยุทธศาสตร์</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">แผนงาน / ยุทธศาสตร์</label>
               <input
                 type="text"
                 value={form.planName}
                 onChange={(e) => setForm({ ...form, planName: e.target.value })}
                 placeholder="เช่น แผนพัฒนาคุณภาพผู้เรียน"
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รับผิดชอบโครงการ *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบโครงการ *</label>
               <input
                 type="text"
                 list="projects-staff-datalist"
@@ -772,7 +772,7 @@ export function ProjectsView({
                   });
                 }}
                 placeholder="เลือกจากรายชื่อหรือพิมพ์ชื่อผู้รับผิดชอบ"
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 required
               />
               <datalist id="projects-staff-datalist">
@@ -784,119 +784,119 @@ export function ProjectsView({
               </datalist>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ผู้ร่วมรับผิดชอบ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้ร่วมรับผิดชอบ</label>
               <input
                 type="text"
                 value={form.coResponsible}
                 onChange={(e) => setForm({ ...form, coResponsible: e.target.value })}
                 placeholder="ระบุรายชื่อผู้ร่วมรับผิดชอบ (คั่นด้วยจุลภาค)"
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">หลักการและเหตุผล</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">หลักการและเหตุผล</label>
               <textarea
                 rows={3}
                 value={form.rationale}
                 onChange={(e) => setForm({ ...form, rationale: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">วัตถุประสงค์</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วัตถุประสงค์</label>
               <textarea
                 rows={3}
                 value={form.objectives}
                 onChange={(e) => setForm({ ...form, objectives: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">เป้าหมายเชิงปริมาณ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เป้าหมายเชิงปริมาณ</label>
               <input
                 type="text"
                 value={form.quantitativeTarget}
                 onChange={(e) => setForm({ ...form, quantitativeTarget: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">เป้าหมายเชิงคุณภาพ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เป้าหมายเชิงคุณภาพ</label>
               <input
                 type="text"
                 value={form.qualitativeTarget}
                 onChange={(e) => setForm({ ...form, qualitativeTarget: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">กลุ่มเป้าหมาย</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กลุ่มเป้าหมาย</label>
               <input
                 type="text"
                 value={form.targetGroup}
                 onChange={(e) => setForm({ ...form, targetGroup: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">สถานที่ดำเนินการ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานที่ดำเนินการ</label>
               <input
                 type="text"
                 value={form.location}
                 onChange={(e) => setForm({ ...form, location: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">วันเริ่มต้น *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันเริ่มต้น *</label>
               <input
                 type="date"
                 value={form.startDate}
                 onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">วันสิ้นสุด *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันสิ้นสุด *</label>
               <input
                 type="date"
                 value={form.endDate}
                 onChange={(e) => setForm({ ...form, endDate: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">งบประมาณที่ได้รับ (บาท) *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">งบประมาณที่ได้รับ (บาท) *</label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={form.budget}
                 onChange={(e) => setForm({ ...form, budget: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none tabular-nums"
                 required
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">แหล่งงบประมาณ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">แหล่งงบประมาณ</label>
               <select
                 value={form.budgetSource}
                 onChange={(e) => setForm({ ...form, budgetSource: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               >
                 {!settings.budgetTypes.includes(form.budgetSource) && form.budgetSource && (
                   <option value={form.budgetSource}>{form.budgetSource}</option>
@@ -912,32 +912,32 @@ export function ProjectsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ตัวชี้วัดความสำเร็จ (KPI)</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ตัวชี้วัดความสำเร็จ (KPI)</label>
               <textarea
                 rows={2}
                 value={form.kpi}
                 onChange={(e) => setForm({ ...form, kpi: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ผลที่คาดว่าจะได้รับ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผลที่คาดว่าจะได้รับ</label>
               <textarea
                 rows={2}
                 value={form.expectedOutcome}
                 onChange={(e) => setForm({ ...form, expectedOutcome: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">สถานะโครงการ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะโครงการ</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               >
                 {!settings.projectStatuses.includes(form.status) && form.status && (
                   <option value={form.status}>{form.status}</option>
@@ -950,28 +950,28 @@ export function ProjectsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">ร้อยละความก้าวหน้า (%)</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ร้อยละความก้าวหน้า (%)</label>
               <input
                 type="number"
                 min="0"
                 max="100"
                 value={form.progressPercent}
                 onChange={(e) => setForm({ ...form, progressPercent: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#262626] mb-1">หมายเหตุ</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">หมายเหตุ</label>
               <input
                 type="text"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="sticky bottom-0 bg-white flex justify-end gap-3 pt-4 pb-1 border-t border-[#ECECEC]">
+          <div className="sticky bottom-0 bg-white flex justify-end gap-3 pt-4 pb-1 border-t border-[#DFD9C8]">
             <button
               type="button"
               onClick={() => setFormOpen(false)}

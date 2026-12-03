@@ -254,10 +254,10 @@ export function GoogleWorkspacePanel({
             <Database className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="font-mitr font-semibold text-base text-[#262626]">
+            <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
               ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive (เชื่อมต่ออัตโนมัติ)
             </h3>
-            <p className="text-xs text-[#777777] mt-0.5 leading-relaxed">
+            <p className="text-xs text-[#515D7D] mt-0.5 leading-relaxed">
               ยกเลิกการล็อกอิน Google Account บนหน้าเว็บแล้ว — ระบบซิงค์ข้อมูลอัตโนมัติระดับเซิร์ฟเวอร์ไปยัง Google Sheets (10 แท็บ) และ Google Drive
             </p>
           </div>
@@ -266,7 +266,7 @@ export function GoogleWorkspacePanel({
         <div className="flex flex-wrap items-center gap-2">
           {isConfigured ? (
             <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
-              <CheckCircle2 className="w-4 h-4 text-[#26B96E] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#1E7E62] shrink-0" />
               <span className="text-xs text-emerald-900 font-medium">
                 {syncMode === 'apps-script'
                   ? 'เชื่อมต่อ Google Apps Script แล้ว (ซิงค์อัตโนมัติ)'
@@ -284,14 +284,14 @@ export function GoogleWorkspacePanel({
 
       {/* Current Linked Google Sheet & Folder Status */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <div className="rounded-[16px] bg-[#F8F8F6] border border-[#ECECEC] p-4 flex items-center justify-between gap-3">
+        <div className="rounded-[16px] bg-[#FAF8F2] border border-[#DFD9C8] p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/12 text-emerald-600 flex items-center justify-center shrink-0">
               <Table2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-[#262626]">Google Sheets (ฐานข้อมูล 10 แท็บ)</p>
-              <p className="text-[11px] text-[#777777] truncate">
+              <p className="text-xs font-medium text-[#1C2B4F]">Google Sheets (ฐานข้อมูล 10 แท็บ)</p>
+              <p className="text-[11px] text-[#515D7D] truncate">
                 {settings.googleSheetId ? `ID: ${settings.googleSheetId}` : 'ยังไม่ได้สร้างหรือผูก Google Sheet'}
               </p>
             </div>
@@ -309,14 +309,14 @@ export function GoogleWorkspacePanel({
           )}
         </div>
 
-        <div className="rounded-[16px] bg-[#F8F8F6] border border-[#ECECEC] p-4 flex items-center justify-between gap-3">
+        <div className="rounded-[16px] bg-[#FAF8F2] border border-[#DFD9C8] p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-sky-500/12 text-sky-600 flex items-center justify-center shrink-0">
               <FolderOpen className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-[#262626]">Google Drive (คลังเอกสารโครงการ)</p>
-              <p className="text-[11px] text-[#777777] truncate">
+              <p className="text-xs font-medium text-[#1C2B4F]">Google Drive (คลังเอกสารโครงการ)</p>
+              <p className="text-[11px] text-[#515D7D] truncate">
                 {settings.googleDriveFolderId
                   ? `Folder ID: ${settings.googleDriveFolderId}`
                   : 'ยังไม่ได้สร้างหรือผูกโฟลเดอร์ Google Drive'}
@@ -339,7 +339,7 @@ export function GoogleWorkspacePanel({
 
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div className="text-xs text-[#777777]">
+        <div className="text-xs text-[#515D7D]">
           {settings.googleLastSyncedAt
             ? `ซิงค์ล่าสุด: ${formatThaiDateTime(settings.googleLastSyncedAt)}`
             : isConfigured
@@ -379,7 +379,7 @@ export function GoogleWorkspacePanel({
               onClick={() => setConfirmMode('import')}
               className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
             >
-              <DownloadCloud className="w-3.5 h-3.5 text-[#745CE9]" />
+              <DownloadCloud className="w-3.5 h-3.5 text-[#1C2B4F]" />
               ดึงข้อมูลจาก Sheet เข้าระบบ
             </button>
           )}
@@ -401,7 +401,7 @@ export function GoogleWorkspacePanel({
               onClick={() => setShowScriptGuide((v) => !v)}
               className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
             >
-              <Code2 className="w-3.5 h-3.5 text-[#745CE9]" />
+              <Code2 className="w-3.5 h-3.5 text-[#1C2B4F]" />
               {showScriptGuide ? 'ซ่อนสคริปต์สร้างอัตโนมัติ (Code.gs)' : 'ดูสคริปต์สร้าง Google Sheet อัตโนมัติ'}
             </button>
           )}
@@ -422,8 +422,8 @@ export function GoogleWorkspacePanel({
 
       {/* Optional Manual Sheet / Folder ID Form (Service Account mode only) */}
       {showManualIds && syncMode === 'service-account' && (
-        <div className="p-4 rounded-[16px] bg-[#F8F8F6] border border-[#ECECEC] space-y-3">
-          <p className="text-xs font-medium text-[#262626]">
+        <div className="p-4 rounded-[16px] bg-[#FAF8F2] border border-[#DFD9C8] space-y-3">
+          <p className="text-xs font-medium text-[#1C2B4F]">
             เชื่อมกับ Google Sheet ID หรือ Google Drive Folder ID ที่มีอยู่แล้ว
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -432,14 +432,14 @@ export function GoogleWorkspacePanel({
               value={manualSheetId}
               onChange={(e) => setManualSheetId(e.target.value)}
               placeholder="Google Sheet ID (เช่น 1BxiMVs0...)"
-              className="px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-white text-xs"
+              className="px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-white text-xs"
             />
             <input
               type="text"
               value={manualFolderId}
               onChange={(e) => setManualFolderId(e.target.value)}
               placeholder="Google Drive Folder ID (เช่น 1AbCdeF...)"
-              className="px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-white text-xs"
+              className="px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-white text-xs"
             />
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -475,13 +475,13 @@ export function GoogleWorkspacePanel({
 
       {/* Zero-Login Google Apps Script Auto-Creator Panel */}
       {showScriptGuide && user.role === 'admin' && (
-        <div className="rounded-[18px] bg-[#F8F8F6] border border-[#ECECEC] p-4 sm:p-5 space-y-3.5">
+        <div className="rounded-[18px] bg-[#FAF8F2] border border-[#DFD9C8] p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h4 className="font-mitr font-medium text-sm text-[#262626]">
+              <h4 className="font-mitr font-medium text-sm text-[#1C2B4F]">
                 สคริปต์สร้าง Google Sheet & Google Drive อัตโนมัติ (ไม่ต้องล็อกอิน Google Account)
               </h4>
-              <p className="text-xs text-[#777777] mt-0.5">
+              <p className="text-xs text-[#515D7D] mt-0.5">
                 ใช้ Google Apps Script สร้างไฟล์ Google Sheets ครบ 10 แท็บ และโฟลเดอร์ Google Drive ในบัญชีของท่านครั้งเดียว
               </p>
             </div>
@@ -516,14 +516,14 @@ export function GoogleWorkspacePanel({
             </div>
           </div>
 
-          <ol className="list-decimal list-inside space-y-1 text-xs text-[#444444] leading-relaxed">
+          <ol className="list-decimal list-inside space-y-1 text-xs text-[#424E6E] leading-relaxed">
             <li>
               กด <strong>เปิด script.google.com</strong> แล้วสร้าง <strong>New project</strong> จากนั้นคัดลอกโค้ด{' '}
-              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">Code.gs</code> ด้านล่างไปวางทับทั้งหมดแล้วกดบันทึก
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#DFD9C8]">Code.gs</code> ด้านล่างไปวางทับทั้งหมดแล้วกดบันทึก
             </li>
             <li>
               เลือกฟังก์ชัน{' '}
-              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">setupAutoSheetAndDrive</code>{' '}
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#DFD9C8]">setupAutoSheetAndDrive</code>{' '}
               ด้านบน แล้วกด <strong>Run</strong> (อนุญาตสิทธิ์ครั้งเดียว ระบบจะสร้าง Google Sheets 10 แท็บ และโฟลเดอร์ Google Drive ให้อัตโนมัติ)
             </li>
             <li>
@@ -531,8 +531,8 @@ export function GoogleWorkspacePanel({
             </li>
             <li>
               นำ <strong>Web app URL</strong> ที่ได้ไปตั้งค่าในตัวแปรสภาพแวดล้อมของเซิร์ฟเวอร์{' '}
-              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">GOOGLE_APPS_SCRIPT_URL</code>{' '}
-              (เช่นใน Environment Variables ของโฮสต์ / Vercel / <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">.env</code>)
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#DFD9C8]">GOOGLE_APPS_SCRIPT_URL</code>{' '}
+              (เช่นใน Environment Variables ของโฮสต์ / Vercel / <code className="px-1.5 py-0.5 rounded bg-white border border-[#DFD9C8]">.env</code>)
             </li>
           </ol>
 

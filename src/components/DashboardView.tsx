@@ -125,7 +125,7 @@ export function DashboardView({
           label: 'โครงการล่าช้า / เกินกำหนด',
           value: formatNumber(summary.delayedProjects),
           unit: 'โครงการ',
-          grad: 'grad-pink',
+          grad: 'bg-gradient-to-br from-[#DC2626] to-[#EF4444]',
           Icon: AlertTriangle,
           onClick: () => onNavigate('projects'),
         },
@@ -165,10 +165,10 @@ export function DashboardView({
     : [];
 
   const statusColors: Record<string, string> = {
-    'ยังไม่เริ่ม': '#9C75F6',
-    'กำลังดำเนินงาน': '#FF8A24',
-    'เสร็จสิ้น': '#26B96E',
-    'ระงับ/ชะลอ': '#ED438B',
+    'ยังไม่เริ่ม': '#64749A',
+    'กำลังดำเนินงาน': '#F26B1D',
+    'เสร็จสิ้น': '#1E7E62',
+    'ระงับ/ชะลอ': '#C83E2B',
   };
 
   return (
@@ -182,11 +182,11 @@ export function DashboardView({
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent flex flex-col justify-end p-5 sm:p-7">
-            <p className="text-xs text-white/85 font-medium">
+          <div className="absolute inset-0 bg-gradient-to-t from-[#1C2B4F]/90 via-[#1C2B4F]/40 to-transparent flex flex-col justify-end p-5 sm:p-7">
+            <p className="text-xs text-[#F3F0E6]/90 font-medium">
               {settings.affiliation} · ปีงบประมาณ {fiscalYear || settings.defaultFiscalYear}
             </p>
-            <h2 className="font-mitr font-semibold text-xl sm:text-2xl text-white mt-0.5">
+            <h2 className="font-mitr font-semibold text-xl sm:text-2xl text-[#F3F0E6] mt-0.5">
               {settings.schoolName}
             </h2>
           </div>
@@ -196,11 +196,11 @@ export function DashboardView({
       {/* Filter Bar */}
       <div className="pastel-card p-4 sm:p-5 flex flex-wrap items-end gap-3.5">
         <div className="flex-1 min-w-[160px]">
-          <label className="block text-xs font-medium text-[#777777] mb-1.5">ปีงบประมาณ</label>
+          <label className="block text-xs font-medium text-[#515D7D] mb-1.5">ปีงบประมาณ</label>
           <select
             value={fiscalYear}
             onChange={(e) => setFiscalYear(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#FF8A24] focus:outline-none"
+            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-[#1C2B4F] text-sm focus:bg-white focus:border-[#F26B1D] focus:outline-none"
           >
             <option value="">ทุกปีงบประมาณ</option>
             {settings.fiscalYears.map((fy) => (
@@ -212,12 +212,12 @@ export function DashboardView({
         </div>
 
         <div className="flex-1 min-w-[180px]">
-          <label className="block text-xs font-medium text-[#777777] mb-1.5">ฝ่ายงาน</label>
+          <label className="block text-xs font-medium text-[#515D7D] mb-1.5">ฝ่ายงาน</label>
           <select
             value={departmentId}
             disabled={user.role === 'head'}
             onChange={(e) => setDepartmentId(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#FF8A24] focus:outline-none disabled:opacity-65"
+            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-[#1C2B4F] text-sm focus:bg-white focus:border-[#F26B1D] focus:outline-none disabled:opacity-65"
           >
             <option value="">ทุกฝ่ายงาน</option>
             {departments.map((d) => (
@@ -229,11 +229,11 @@ export function DashboardView({
         </div>
 
         <div className="flex-1 min-w-[160px]">
-          <label className="block text-xs font-medium text-[#777777] mb-1.5">สถานะโครงการ</label>
+          <label className="block text-xs font-medium text-[#515D7D] mb-1.5">สถานะโครงการ</label>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:border-[#FF8A24] focus:outline-none"
+            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-[#1C2B4F] text-sm focus:bg-white focus:border-[#F26B1D] focus:outline-none"
           >
             <option value="">ทุกสถานะ</option>
             {settings.projectStatuses.map((st) => (
@@ -297,33 +297,33 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     จำนวนโครงการแยกตามฝ่าย
                   </h3>
-                  <p className="text-xs text-[#777777]">เปรียบเทียบปริมาณงานโครงการแต่ละฝ่าย</p>
+                  <p className="text-xs text-[#515D7D]">เปรียบเทียบปริมาณงานโครงการแต่ละฝ่าย</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-purple flex items-center justify-center text-white">
                   <Building2 className="w-4 h-4" />
                 </div>
               </div>
               {data.charts.byDepartment.length === 0 ? (
-                <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีข้อมูลฝ่ายงาน</p>
+                <p className="text-sm text-[#515D7D] py-10 text-center">ยังไม่มีข้อมูลฝ่ายงาน</p>
               ) : (
                 <div className="space-y-3.5">
                   {(() => {
                     const maxCount = Math.max(1, ...data.charts.byDepartment.map((d) => d.count));
                     return data.charts.byDepartment.map((d, idx) => {
                       const pct = Math.round((d.count / maxCount) * 100);
-                      const barGrads = ['grad-purple', 'grad-orange', 'grad-blue', 'grad-teal', 'grad-pink', 'grad-green'];
+                      const barGrads = ['grad-purple', 'grad-orange', 'grad-blue', 'grad-teal', 'grad-green'];
                       return (
                         <div key={d.departmentId} className="space-y-1.5">
                           <div className="flex justify-between text-xs">
-                            <span className="font-medium text-[#262626] truncate pr-2">{d.name}</span>
-                            <span className="font-mitr font-medium text-[#262626] tabular-nums shrink-0">
+                            <span className="font-medium text-[#1C2B4F] truncate pr-2">{d.name}</span>
+                            <span className="font-mitr font-medium text-[#1C2B4F] tabular-nums shrink-0">
                               {d.count} โครงการ
                             </span>
                           </div>
-                          <div className="h-3 rounded-full bg-[#F8F8F6] overflow-hidden">
+                          <div className="h-3 rounded-full bg-[#F3F0E6] overflow-hidden">
                             <div
                               className={`h-full rounded-full ${barGrads[idx % barGrads.length]} transition-all duration-500`}
                               style={{ width: `${Math.max(d.count > 0 ? 6 : 0, pct)}%` }}
@@ -341,10 +341,10 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     สัดส่วนโครงการแยกตามสถานะ
                   </h3>
-                  <p className="text-xs text-[#777777]">สถานะการดำเนินงานปัจจุบัน</p>
+                  <p className="text-xs text-[#515D7D]">สถานะการดำเนินงานปัจจุบัน</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-orange flex items-center justify-center text-white">
                   <PieChart className="w-4 h-4" />
@@ -360,7 +360,7 @@ export function DashboardView({
                   <div className="flex flex-col sm:flex-row items-center gap-6">
                     <div className="relative w-40 h-40 shrink-0">
                       <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
-                        <circle cx="70" cy="70" r={radius} fill="none" stroke="#F1F1EE" strokeWidth="18" />
+                        <circle cx="70" cy="70" r={radius} fill="none" stroke="#EAE5D7" strokeWidth="18" />
                         {total > 0 &&
                           data.charts.byStatus.map((item) => {
                             const frac = item.count / total;
@@ -372,7 +372,7 @@ export function DashboardView({
                                 cy="70"
                                 r={radius}
                                 fill="none"
-                                stroke={statusColors[item.status] || '#377BEA'}
+                                stroke={statusColors[item.status] || '#1C2B4F'}
                                 strokeWidth="18"
                                 strokeDasharray={`${dash} ${circumference - dash}`}
                                 strokeDashoffset={-offset}
@@ -384,10 +384,10 @@ export function DashboardView({
                           })}
                       </svg>
                       <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        <span className="font-mitr font-semibold text-2xl text-[#262626] tabular-nums">
+                        <span className="font-mitr font-semibold text-2xl text-[#1C2B4F] tabular-nums">
                           {total}
                         </span>
-                        <span className="text-[11px] text-[#777777]">โครงการ</span>
+                        <span className="text-[11px] text-[#515D7D]">โครงการ</span>
                       </div>
                     </div>
                     <div className="flex-1 w-full space-y-2.5">
@@ -398,11 +398,11 @@ export function DashboardView({
                             <div className="flex items-center gap-2.5">
                               <span
                                 className="w-3 h-3 rounded-sm shrink-0"
-                                style={{ backgroundColor: statusColors[item.status] || '#377BEA' }}
+                                style={{ backgroundColor: statusColors[item.status] || '#1C2B4F' }}
                               />
-                              <span className="text-[#262626]">{item.status}</span>
+                              <span className="text-[#1C2B4F]">{item.status}</span>
                             </div>
-                            <span className="font-mitr text-xs text-[#777777] tabular-nums">
+                            <span className="font-mitr text-xs text-[#515D7D] tabular-nums">
                               {item.count} ({pct}%)
                             </span>
                           </div>
@@ -418,10 +418,10 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     งบประมาณแยกตามฝ่ายงาน
                   </h3>
-                  <p className="text-xs text-[#777777]">งบได้รับเทียบกับยอดเบิกจ่ายจริงแต่ละฝ่าย</p>
+                  <p className="text-xs text-[#515D7D]">งบได้รับเทียบกับยอดเบิกจ่ายจริงแต่ละฝ่าย</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-green flex items-center justify-center text-white">
                   <Wallet className="w-4 h-4" />
@@ -436,18 +436,18 @@ export function DashboardView({
                     return (
                       <div key={d.departmentId} className="space-y-1.5">
                         <div className="flex justify-between text-xs gap-2">
-                          <span className="font-medium text-[#262626] truncate">{d.name}</span>
-                          <span className="text-[#777777] tabular-nums shrink-0">
+                          <span className="font-medium text-[#1C2B4F] truncate">{d.name}</span>
+                          <span className="text-[#515D7D] tabular-nums shrink-0">
                             ใช้จริง {formatCurrency(d.spent)} / {formatCurrency(d.budget)} บ.
                           </span>
                         </div>
-                        <div className="h-3 rounded-full bg-[#F8F8F6] relative overflow-hidden">
+                        <div className="h-3 rounded-full bg-[#F3F0E6] relative overflow-hidden">
                           <div
-                            className="absolute inset-y-0 left-0 rounded-full bg-[#377BEA]/25"
+                            className="absolute inset-y-0 left-0 rounded-full bg-[#1C2B4F]/20"
                             style={{ width: `${bPct}%` }}
                           />
                           <div
-                            className="absolute inset-y-0 left-0 rounded-full grad-green"
+                            className="absolute inset-y-0 left-0 rounded-full grad-orange"
                             style={{ width: `${sPct}%` }}
                           />
                         </div>
@@ -462,17 +462,17 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     งบประมาณที่ได้รับเทียบกับที่ใช้จริง (รายโครงการ)
                   </h3>
-                  <p className="text-xs text-[#777777]">เปรียบเทียบ 8 โครงการล่าสุด</p>
+                  <p className="text-xs text-[#515D7D]">เปรียบเทียบ 8 โครงการล่าสุด</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-blue flex items-center justify-center text-white">
                   <TrendingUp className="w-4 h-4" />
                 </div>
               </div>
               {data.charts.budgetVsActual.length === 0 ? (
-                <p className="text-sm text-[#777777] py-10 text-center">
+                <p className="text-sm text-[#515D7D] py-10 text-center">
                   ยังไม่มีโครงการในเงื่อนไขที่เลือก
                 </p>
               ) : (
@@ -485,15 +485,15 @@ export function DashboardView({
                           <button
                             type="button"
                             onClick={() => onOpenProject(item.projectId)}
-                            className="font-medium text-[#262626] hover:text-[#377BEA] truncate text-left cursor-pointer"
+                            className="font-medium text-[#1C2B4F] hover:text-[#F26B1D] truncate text-left cursor-pointer"
                           >
                             {item.name}
                           </button>
-                          <span className="tabular-nums text-[#777777] shrink-0">
+                          <span className="tabular-nums text-[#515D7D] shrink-0">
                             {ratio}% ({formatCurrency(item.spent)} / {formatCurrency(item.budget)})
                           </span>
                         </div>
-                        <div className="h-2.5 rounded-full bg-[#F8F8F6] overflow-hidden">
+                        <div className="h-2.5 rounded-full bg-[#F3F0E6] overflow-hidden">
                           <div
                             className="h-full rounded-full grad-blue transition-all duration-500"
                             style={{ width: `${ratio}%` }}
@@ -510,30 +510,30 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     ความก้าวหน้าโครงการ (%)
                   </h3>
-                  <p className="text-xs text-[#777777]">ระดับความสำเร็จของโครงการล่าสุด</p>
+                  <p className="text-xs text-[#515D7D]">ระดับความสำเร็จของโครงการล่าสุด</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-teal flex items-center justify-center text-white">
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
               </div>
               {data.charts.budgetVsActual.length === 0 ? (
-                <p className="text-sm text-[#777777] py-10 text-center">ยังไม่มีข้อมูลความก้าวหน้า</p>
+                <p className="text-sm text-[#515D7D] py-10 text-center">ยังไม่มีข้อมูลความก้าวหน้า</p>
               ) : (
                 <div className="space-y-3">
                   {data.charts.budgetVsActual.map((item) => (
                     <div key={item.projectId} className="space-y-1">
                       <div className="flex justify-between text-xs gap-2">
-                        <span className="font-medium text-[#262626] truncate">{item.name}</span>
-                        <span className="font-mitr font-medium text-[#20BFC1] tabular-nums shrink-0">
+                        <span className="font-medium text-[#1C2B4F] truncate">{item.name}</span>
+                        <span className="font-mitr font-medium text-[#F26B1D] tabular-nums shrink-0">
                           {item.progressPercent}%
                         </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-[#F8F8F6] overflow-hidden">
+                      <div className="h-2.5 rounded-full bg-[#F3F0E6] overflow-hidden">
                         <div
-                          className="h-full rounded-full grad-teal transition-all duration-500"
+                          className="h-full rounded-full grad-orange transition-all duration-500"
                           style={{ width: `${item.progressPercent}%` }}
                         />
                       </div>
@@ -547,12 +547,12 @@ export function DashboardView({
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
-                  <h3 className="font-mitr font-medium text-base text-[#262626]">
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     สรุปการเบิกจ่ายรายเดือน (ปีงบประมาณ ต.ค.–ก.ย.)
                   </h3>
-                  <p className="text-xs text-[#777777]">แนวโน้มการเบิกจ่ายงบประมาณตลอด 12 เดือน</p>
+                  <p className="text-xs text-[#515D7D]">แนวโน้มการเบิกจ่ายงบประมาณตลอด 12 เดือน</p>
                 </div>
-                <div className="w-9 h-9 rounded-xl grad-pink flex items-center justify-center text-white">
+                <div className="w-9 h-9 rounded-xl grad-orange flex items-center justify-center text-white">
                   <Receipt className="w-4 h-4" />
                 </div>
               </div>
@@ -572,15 +572,15 @@ export function DashboardView({
                             className="flex-1 flex flex-col items-center justify-end h-full relative"
                           >
                             {isHovered && (
-                              <div className="absolute -top-7 bg-[#262626] text-white text-[10px] px-2 py-1 rounded-lg whitespace-nowrap z-10 tabular-nums shadow-md">
+                              <div className="absolute -top-7 bg-[#1C2B4F] text-[#F3F0E6] text-[10px] px-2 py-1 rounded-lg whitespace-nowrap z-10 tabular-nums shadow-md">
                                 {formatCurrency(m.amount)} บ.
                               </div>
                             )}
                             <div
-                              className="w-full max-w-[26px] rounded-t-lg grad-pink transition-all duration-300"
+                              className="w-full max-w-[26px] rounded-t-lg grad-purple transition-all duration-300"
                               style={{ height: `${Math.max(m.amount > 0 ? 10 : 4, hPct)}%`, opacity: m.amount > 0 ? 1 : 0.25 }}
                             />
-                            <span className="text-[11px] text-[#777777] mt-2 font-medium">{m.month}</span>
+                            <span className="text-[11px] text-[#515D7D] mt-2 font-medium">{m.month}</span>
                           </div>
                         );
                       })}
@@ -596,29 +596,29 @@ export function DashboardView({
             {/* Recent Projects */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-mitr font-medium text-base text-[#262626]">โครงการล่าสุด</h3>
+                <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">โครงการล่าสุด</h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('projects')}
-                  className="text-xs font-medium text-[#745CE9] hover:underline cursor-pointer"
+                  className="text-xs font-medium text-[#F26B1D] hover:underline cursor-pointer"
                 >
                   ดูทั้งหมด
                 </button>
               </div>
               {data.lists.recentProjects.length === 0 ? (
-                <p className="text-sm text-[#777777] py-6 text-center">ยังไม่มีโครงการในระบบ</p>
+                <p className="text-sm text-[#515D7D] py-6 text-center">ยังไม่มีโครงการในระบบ</p>
               ) : (
-                <div className="divide-y divide-[#ECECEC]">
+                <div className="divide-y divide-[#DFD9C8]">
                   {data.lists.recentProjects.map((p) => (
                     <button
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
-                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#F8F8F6] px-2 rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-[#262626] truncate">{p.name}</p>
-                        <p className="text-xs text-[#777777] mt-0.5 truncate">
+                        <p className="font-medium text-sm text-[#1C2B4F] truncate">{p.name}</p>
+                        <p className="text-xs text-[#515D7D] mt-0.5 truncate">
                           {p.projectCode} · {p.departmentName} · งบ {formatCurrency(p.budget)} บ.
                         </p>
                       </div>
@@ -632,28 +632,28 @@ export function DashboardView({
             {/* Due Soon Projects */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-mitr font-medium text-base text-[#262626]">
+                <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                   โครงการใกล้ครบกำหนด (ภายใน 14 วัน)
                 </h3>
               </div>
               {data.lists.dueSoonProjects.length === 0 ? (
-                <p className="text-sm text-[#777777] py-6 text-center">ไม่มีโครงการใกล้ครบกำหนด</p>
+                <p className="text-sm text-[#515D7D] py-6 text-center">ไม่มีโครงการใกล้ครบกำหนด</p>
               ) : (
-                <div className="divide-y divide-[#ECECEC]">
+                <div className="divide-y divide-[#DFD9C8]">
                   {data.lists.dueSoonProjects.map((p) => (
                     <button
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
-                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#F8F8F6] px-2 rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-[#262626] truncate">{p.name}</p>
-                        <p className="text-xs text-[#777777] mt-0.5 tabular-nums">
+                        <p className="font-medium text-sm text-[#1C2B4F] truncate">{p.name}</p>
+                        <p className="text-xs text-[#515D7D] mt-0.5 tabular-nums">
                           สิ้นสุด {formatThaiDate(p.endDate)} · ความก้าวหน้า {p.progressPercent}%
                         </p>
                       </div>
-                      <span className="text-xs font-medium text-[#FF8A24] shrink-0">เร่งติดตาม</span>
+                      <span className="text-xs font-medium text-[#F26B1D] shrink-0">เร่งติดตาม</span>
                     </button>
                   ))}
                 </div>
@@ -663,22 +663,22 @@ export function DashboardView({
             {/* Delayed Projects */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-mitr font-medium text-base text-[#262626]">โครงการล่าช้า / เลยกำหนด</h3>
+                <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">โครงการล่าช้า / เลยกำหนด</h3>
               </div>
               {data.lists.delayedProjects.length === 0 ? (
-                <p className="text-sm text-[#777777] py-6 text-center">ไม่มีโครงการที่ล่าช้า</p>
+                <p className="text-sm text-[#515D7D] py-6 text-center">ไม่มีโครงการที่ล่าช้า</p>
               ) : (
-                <div className="divide-y divide-[#ECECEC]">
+                <div className="divide-y divide-[#DFD9C8]">
                   {data.lists.delayedProjects.map((p) => (
                     <button
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
-                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#F8F8F6] px-2 rounded-xl transition-colors text-left cursor-pointer"
+                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-[#262626] truncate">{p.name}</p>
-                        <p className="text-xs text-[#777777] mt-0.5 tabular-nums">
+                        <p className="font-medium text-sm text-[#1C2B4F] truncate">{p.name}</p>
+                        <p className="text-xs text-[#515D7D] mt-0.5 tabular-nums">
                           ครบกำหนด {formatThaiDate(p.endDate)} · {p.responsibleName}
                         </p>
                       </div>
@@ -692,28 +692,28 @@ export function DashboardView({
             {/* Recent Expenses */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-mitr font-medium text-base text-[#262626]">รายการเบิกจ่ายล่าสุด</h3>
+                <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">รายการเบิกจ่ายล่าสุด</h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('expenses')}
-                  className="text-xs font-medium text-[#377BEA] hover:underline cursor-pointer"
+                  className="text-xs font-medium text-[#1C2B4F] hover:text-[#F26B1D] hover:underline cursor-pointer"
                 >
                   ดูทั้งหมด
                 </button>
               </div>
               {data.lists.recentExpenses.length === 0 ? (
-                <p className="text-sm text-[#777777] py-6 text-center">ยังไม่มีรายการเบิกจ่าย</p>
+                <p className="text-sm text-[#515D7D] py-6 text-center">ยังไม่มีรายการเบิกจ่าย</p>
               ) : (
-                <div className="divide-y divide-[#ECECEC]">
+                <div className="divide-y divide-[#DFD9C8]">
                   {data.lists.recentExpenses.map((e) => (
                     <div key={e.expenseId} className="py-3 flex items-center justify-between gap-3 px-2">
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-[#262626] truncate">{e.description}</p>
-                        <p className="text-xs text-[#777777] mt-0.5 truncate">
+                        <p className="font-medium text-sm text-[#1C2B4F] truncate">{e.description}</p>
+                        <p className="text-xs text-[#515D7D] mt-0.5 truncate">
                           {e.projectName} · {formatThaiDate(e.date)} · {e.category}
                         </p>
                       </div>
-                      <span className="font-mitr font-medium text-sm text-[#377BEA] tabular-nums shrink-0">
+                      <span className="font-mitr font-medium text-sm text-[#1C2B4F] tabular-nums shrink-0">
                         {formatCurrency(e.amount)} บ.
                       </span>
                     </div>

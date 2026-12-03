@@ -490,7 +490,7 @@ export default function App() {
 
   if (bootLoading) {
     return (
-      <div className="min-h-screen bg-[#F8F8F6]">
+      <div className="min-h-screen bg-[#F3F0E6]">
         <LoadingOverlay visible={true} label="กำลังเชื่อมต่อระบบบริหารจัดการโครงการ..." />
       </div>
     );
@@ -498,13 +498,13 @@ export default function App() {
 
   if (bootError || !settings) {
     return (
-      <div className="min-h-screen bg-[#F8F8F6] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#F3F0E6] flex items-center justify-center p-4">
         <div className="pastel-card max-w-md w-full p-7 text-center space-y-4 animate-modal-in">
           <div className="w-14 h-14 rounded-2xl grad-pink text-white flex items-center justify-center mx-auto">
             <Building2 className="w-7 h-7" />
           </div>
-          <h2 className="font-mitr font-semibold text-lg text-[#262626]">ไม่สามารถเชื่อมต่อระบบได้ชั่วคราว</h2>
-          <p className="text-sm text-[#777777] leading-relaxed">
+          <h2 className="font-mitr font-semibold text-lg text-[#1C2B4F]">ไม่สามารถเชื่อมต่อระบบได้ชั่วคราว</h2>
+          <p className="text-sm text-[#515D7D] leading-relaxed">
             {bootError || 'เซิร์ฟเวอร์กำลังเริ่มต้นหรือยังไม่พร้อมให้บริการในขณะนี้'}
           </p>
           <button
@@ -524,13 +524,13 @@ export default function App() {
     return (
       <div className="flex flex-col h-full">
         <div
-          className={`flex items-center border-b border-[#ECECEC] ${
+          className={`flex items-center border-b border-white/12 ${
             isCollapsed ? 'justify-center px-3 py-4' : 'justify-between gap-2.5 px-4 py-4'
           }`}
         >
           {!isCollapsed && (
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#F8F8F6] border border-[#ECECEC] overflow-hidden shrink-0 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl border bg-[#F3F0E6] border-white/20 overflow-hidden shrink-0 flex items-center justify-center">
                 {settings.logoUrl ? (
                   <img
                     src={settings.logoUrl}
@@ -539,12 +539,16 @@ export default function App() {
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <Building2 className="w-5 h-5 text-[#745CE9]" />
+                  <Building2 className="w-5 h-5 text-[#1C2B4F]" />
                 )}
               </div>
               <div className="min-w-0">
-                <p className="font-mitr font-semibold text-sm text-[#262626] truncate">{settings.systemName}</p>
-                <p className="text-[11px] text-[#777777] truncate">ปีงบประมาณ {settings.defaultFiscalYear}</p>
+                <p className="font-mitr font-semibold text-sm truncate text-[#F3F0E6]">
+                  {settings.systemName}
+                </p>
+                <p className="text-[11px] truncate text-[#F3F0E6]/70">
+                  ปีงบประมาณ {settings.defaultFiscalYear}
+                </p>
               </div>
             </div>
           )}
@@ -552,7 +556,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="w-8 h-8 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] border border-[#ECECEC] text-[#777777] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors cursor-pointer bg-white/10 hover:bg-white/20 border-white/15 text-[#F3F0E6]"
               aria-label="ปิดเมนู"
             >
               <X className="w-4 h-4" />
@@ -561,10 +565,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSidebarCollapsed((c) => !c)}
-              className={`hidden md:flex items-center justify-center shrink-0 border border-[#ECECEC] transition-colors cursor-pointer ${
+              className={`hidden md:flex items-center justify-center shrink-0 border transition-colors cursor-pointer ${
                 isCollapsed
-                  ? 'w-11 h-11 rounded-[14px] bg-[#F8F8F6] hover:bg-[#EFEBFD] text-[#745CE9]'
-                  : 'w-8 h-8 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] text-[#777777] hover:text-[#262626]'
+                  ? 'w-11 h-11 rounded-[14px] bg-white/10 hover:bg-[#F26B1D] border-white/15 text-[#F3F0E6]'
+                  : 'w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 border-white/15 text-[#F3F0E6]'
               }`}
               title={isCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
               aria-label={isCollapsed ? 'ขยายเมนู' : 'ย่อเมนู'}
@@ -590,16 +594,28 @@ export default function App() {
                 title={isCollapsed ? item.label : undefined}
                 className={`sidebar-item w-full flex items-center rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                   isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3.5 py-2.5'
-                } ${isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`}`}
+                } ${
+                  isActive
+                    ? 'bg-[#F26B1D] text-white'
+                    : 'text-[#F3F0E6]/85 hover:bg-white/10 hover:text-white'
+                }`}
               >
                 <span className={`flex items-center min-w-0 ${isCollapsed ? 'justify-center' : 'gap-3'}`}>
-                  <Icon className={`sidebar-icon w-5 h-5 shrink-0 ${isActive ? 'text-white' : item.accentText}`} />
+                  <Icon
+                    className={`sidebar-icon w-5 h-5 shrink-0 ${
+                      isActive ? 'text-white' : 'text-[#F3F0E6]/80'
+                    }`}
+                  />
                   {!isCollapsed && (
                     <span className="sidebar-label truncate text-left">{item.label}</span>
                   )}
                 </span>
                 {showLock && !isCollapsed && (
-                  <Lock className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#777777]'}`} />
+                  <Lock
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isActive ? 'text-white/90' : 'text-[#F3F0E6]/60'
+                    }`}
+                  />
                 )}
               </button>
             );
@@ -607,27 +623,27 @@ export default function App() {
         </nav>
 
         {/* Live Real-Time Date, Time & Thai Year */}
-        <div className="p-3 border-t border-[#ECECEC]">
+        <div className="p-3 border-t border-white/12">
           {!isCollapsed ? (
-            <div className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] px-3.5 py-2.5 space-y-1">
-              <div className="flex items-center gap-2 text-[#745CE9]">
+            <div className="rounded-[14px] border px-3.5 py-2.5 space-y-1 bg-white/10 border-white/12">
+              <div className="flex items-center gap-2 text-[#F26B1D]">
                 <Clock className="w-4 h-4 shrink-0" />
-                <span className="font-mitr font-semibold text-sm text-[#262626] tabular-nums">
+                <span className="font-mitr font-semibold text-sm tabular-nums text-[#F3F0E6]">
                   {timeText} น.
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[#777777] leading-snug">
-                <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#FF8A24]" />
+              <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[#F3F0E6]/75">
+                <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#F26B1D]" />
                 <span className="truncate">{dateText}</span>
               </div>
             </div>
           ) : (
             <div
-              className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] py-2 px-1 flex flex-col items-center justify-center text-center"
+              className="rounded-[14px] border py-2 px-1 flex flex-col items-center justify-center text-center bg-white/10 border-white/12"
               title={`${dateText} · ${timeText} น.`}
             >
-              <Clock className="w-4 h-4 text-[#745CE9] mb-0.5" />
-              <span className="text-[11px] font-mitr font-semibold text-[#262626] tabular-nums">
+              <Clock className="w-4 h-4 mb-0.5 text-[#F26B1D]" />
+              <span className="text-[11px] font-mitr font-semibold tabular-nums text-[#F3F0E6]">
                 {timeText.slice(0, 5)}
               </span>
             </div>
@@ -638,12 +654,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F8F6] flex">
+    <div className="min-h-screen flex bg-[#F3F0E6]">
       <ToastContainer toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
 
       {/* Desktop / Tablet Sidebar */}
       <aside
-        className={`no-print hidden md:flex flex-col bg-white border-r border-[#ECECEC] shadow-[4px_0_24px_-12px_rgba(38,38,38,0.08)] sticky top-0 h-screen shrink-0 transition-all duration-200 ${
+        className={`no-print hidden md:flex flex-col border-r shadow-[4px_0_24px_-12px_rgba(38,38,38,0.08)] sticky top-0 h-screen shrink-0 transition-all duration-200 bg-[#1C2B4F] border-[#152240] ${
           sidebarCollapsed ? 'w-20' : 'w-64'
         }`}
       >
@@ -653,12 +669,12 @@ export default function App() {
       {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
         <div
-          className="no-print fixed inset-0 z-50 bg-[#262626]/40 md:hidden"
+          className="no-print fixed inset-0 z-50 bg-[#1C2B4F]/50 md:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}
         >
-          <aside className="w-72 h-full bg-white shadow-2xl animate-toast-in">
+          <aside className="w-72 h-full shadow-2xl animate-toast-in bg-[#1C2B4F]">
             {SidebarContent(true)}
           </aside>
         </div>
@@ -668,17 +684,17 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Floating White Rounded Header */}
         <header className="no-print sticky top-3 z-30 mx-3 sm:mx-6 mt-3">
-          <div className="bg-white border border-[#ECECEC] rounded-[20px] shadow-[0_10px_30px_-10px_rgba(38,38,38,0.08)] px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+          <div className="bg-white border border-[#DFD9C8] rounded-[20px] shadow-[0_10px_30px_-10px_rgba(28,43,79,0.1)] px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden p-2 rounded-xl bg-[#F8F8F6] text-[#262626] cursor-pointer"
+                className="md:hidden p-2 rounded-xl bg-[#F3F0E6] text-[#1C2B4F] cursor-pointer"
                 aria-label="เปิดเมนู"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <div className="w-10 h-10 rounded-xl bg-[#F8F8F6] border border-[#ECECEC] overflow-hidden shrink-0 hidden sm:flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-[#FAF8F2] border border-[#DFD9C8] overflow-hidden shrink-0 hidden sm:flex items-center justify-center">
                 {settings.logoUrl ? (
                   <img
                     src={settings.logoUrl}
@@ -687,14 +703,14 @@ export default function App() {
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <Building2 className="w-5 h-5 text-[#745CE9]" />
+                  <Building2 className="w-5 h-5 text-[#1C2B4F]" />
                 )}
               </div>
               <div className="min-w-0">
-                <h1 className="font-mitr font-semibold text-sm sm:text-base text-[#262626] truncate">
+                <h1 className="font-mitr font-semibold text-sm sm:text-base text-[#1C2B4F] truncate">
                   {settings.schoolName}
                 </h1>
-                <p className="text-[11px] text-[#777777] truncate">{settings.systemName}</p>
+                <p className="text-[11px] text-[#515D7D] truncate">{settings.systemName}</p>
               </div>
             </div>
 
@@ -720,7 +736,7 @@ export default function App() {
                       className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
                       title="ซิงค์ข้อมูลไปยัง Google Sheets & Drive"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 text-[#26B96E] ${googleSyncing ? 'animate-spin' : ''}`} />
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#1E7E62] ${googleSyncing ? 'animate-spin' : ''}`} />
                       {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
                     </button>
                   )}
@@ -732,32 +748,32 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNotifOpen((v) => !v)}
-                  className="w-10 h-10 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] flex items-center justify-center text-[#262626] transition-colors relative cursor-pointer"
+                  className="w-10 h-10 rounded-xl bg-[#FAF8F2] hover:bg-[#F3F0E6] border border-[#DFD9C8] flex items-center justify-center text-[#1C2B4F] transition-colors relative cursor-pointer"
                   aria-label="การแจ้งเตือน"
                 >
                   <Bell className="w-4.5 h-4.5" />
                   {notifications.length > 0 && (
-                    <span className="absolute -top-1 -right-1 w-4.5 h-4.5 rounded-full grad-pink text-white text-[10px] font-mitr flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1 -right-1 w-4.5 h-4.5 rounded-full bg-[#F26B1D] text-white text-[10px] font-mitr flex items-center justify-center tabular-nums">
                       {notifications.length}
                     </span>
                   )}
                 </button>
                 {notifOpen && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white border border-[#ECECEC] rounded-[20px] shadow-[0_18px_45px_-12px_rgba(38,38,38,0.18)] p-4 z-50 animate-modal-in">
-                    <p className="font-mitr font-medium text-sm text-[#262626] mb-2">การแจ้งเตือนล่าสุด</p>
+                  <div className="absolute right-0 mt-2 w-80 bg-white border border-[#DFD9C8] rounded-[20px] shadow-[0_18px_45px_-12px_rgba(28,43,79,0.2)] p-4 z-50 animate-modal-in">
+                    <p className="font-mitr font-medium text-sm text-[#1C2B4F] mb-2">การแจ้งเตือนล่าสุด</p>
                     {notifications.length === 0 ? (
-                      <p className="text-xs text-[#777777] py-4 text-center">ไม่มีรายการแจ้งเตือนเร่งด่วน</p>
+                      <p className="text-xs text-[#515D7D] py-4 text-center">ไม่มีรายการแจ้งเตือนเร่งด่วน</p>
                     ) : (
-                      <div className="divide-y divide-[#ECECEC] max-h-64 overflow-y-auto">
+                      <div className="divide-y divide-[#DFD9C8] max-h-64 overflow-y-auto">
                         {notifications.map((n) => (
                           <button
                             key={n.id}
                             type="button"
                             onClick={() => n.projectId && openProjectDetail(n.projectId)}
-                            className="w-full text-left py-2.5 px-1 hover:bg-[#F8F8F6] rounded-lg cursor-pointer"
+                            className="w-full text-left py-2.5 px-1 hover:bg-[#FAF8F2] rounded-lg cursor-pointer"
                           >
-                            <p className="text-xs font-medium text-[#262626]">{n.title}</p>
-                            <p className="text-[11px] text-[#777777] truncate mt-0.5">{n.detail}</p>
+                            <p className="text-xs font-medium text-[#1C2B4F]">{n.title}</p>
+                            <p className="text-[11px] text-[#515D7D] truncate mt-0.5">{n.detail}</p>
                           </button>
                         ))}
                       </div>
@@ -767,18 +783,18 @@ export default function App() {
               </div>
 
               {/* Live Real-Time Date, Time & Year Display */}
-              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#F8F8F6] border border-[#ECECEC]">
-                <div className="w-8 h-8 rounded-lg grad-purple text-white flex items-center justify-center shrink-0">
+              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#FAF8F2] border border-[#DFD9C8]">
+                <div className="w-8 h-8 rounded-lg bg-[#1C2B4F] text-[#F26B1D] flex items-center justify-center shrink-0">
                   <Clock className="w-4 h-4" />
                 </div>
                 <div className="text-left">
-                  <p className="text-xs font-mitr font-semibold text-[#262626] tabular-nums leading-tight">
+                  <p className="text-xs font-mitr font-semibold text-[#1C2B4F] tabular-nums leading-tight">
                     {timeText} น.
                   </p>
-                  <p className="text-[11px] text-[#777777] leading-tight hidden sm:block">
+                  <p className="text-[11px] text-[#515D7D] leading-tight hidden sm:block">
                     {dateText}
                   </p>
-                  <p className="text-[10px] text-[#777777] leading-tight sm:hidden">
+                  <p className="text-[10px] text-[#515D7D] leading-tight sm:hidden">
                     {shortDateText}
                   </p>
                 </div>
@@ -934,7 +950,7 @@ export default function App() {
         />
 
         {/* Clean Footer */}
-        <footer className="no-print px-6 py-4 text-center text-xs text-[#777777] border-t border-[#ECECEC] bg-white/60">
+        <footer className="no-print px-6 py-4 text-center text-xs text-[#515D7D] border-t border-[#DFD9C8] bg-[#FAF8F2]/80">
           {settings.footerText}
         </footer>
       </div>

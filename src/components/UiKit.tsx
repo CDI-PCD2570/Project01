@@ -31,30 +31,30 @@ export function ToastContainer({
       {toasts.map((t) => {
         const tone =
           t.type === 'success'
-            ? { bg: 'bg-white border-[#26B96E]/30', iconBg: 'grad-green', Icon: CheckCircle2 }
+            ? { bg: 'bg-white border-[#1E7E62]/30', iconBg: 'grad-green', Icon: CheckCircle2 }
             : t.type === 'error'
-              ? { bg: 'bg-white border-[#ED438B]/30', iconBg: 'grad-pink', Icon: XCircle }
+              ? { bg: 'bg-white border-[#C83E2B]/30', iconBg: 'grad-pink', Icon: XCircle }
               : t.type === 'warning'
-                ? { bg: 'bg-white border-[#FF8A24]/30', iconBg: 'grad-orange', Icon: AlertTriangle }
-                : { bg: 'bg-white border-[#377BEA]/30', iconBg: 'grad-blue', Icon: Info };
+                ? { bg: 'bg-white border-[#F26B1D]/35', iconBg: 'grad-orange', Icon: AlertTriangle }
+                : { bg: 'bg-white border-[#1C2B4F]/25', iconBg: 'grad-blue', Icon: Info };
 
         const Icon = tone.Icon;
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto animate-toast-in ${tone.bg} border rounded-[18px] p-3.5 shadow-[0_14px_34px_-8px_rgba(38,38,38,0.16)] flex items-start gap-3`}
+            className={`pointer-events-auto animate-toast-in ${tone.bg} border rounded-[18px] p-3.5 shadow-[0_14px_34px_-8px_rgba(28,43,79,0.18)] flex items-start gap-3`}
           >
             <div className={`${tone.iconBg} w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0`}>
               <Icon className="w-5 h-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="font-mitr font-medium text-sm text-[#262626] leading-snug">{t.title}</p>
-              {t.message && <p className="text-xs text-[#777777] mt-0.5 leading-relaxed">{t.message}</p>}
+              <p className="font-mitr font-medium text-sm text-[#1C2B4F] leading-snug">{t.title}</p>
+              {t.message && <p className="text-xs text-[#515D7D] mt-0.5 leading-relaxed">{t.message}</p>}
             </div>
             <button
               type="button"
               onClick={() => onDismiss(t.id)}
-              className="text-[#777777] hover:text-[#262626] p-1 rounded-lg transition-colors cursor-pointer"
+              className="text-[#515D7D] hover:text-[#1C2B4F] p-1 rounded-lg transition-colors cursor-pointer"
               aria-label="ปิดการแจ้งเตือน"
             >
               <X className="w-4 h-4" />
@@ -69,14 +69,14 @@ export function ToastContainer({
 export function LoadingOverlay({ visible, label = 'กำลังประมวลผลข้อมูล...' }: { visible: boolean; label?: string }) {
   if (!visible) return null;
   return (
-    <div className="fixed inset-0 z-[90] bg-white/75 flex items-center justify-center no-print">
-      <div className="bg-white border border-[#ECECEC] rounded-[22px] px-7 py-5 shadow-[0_18px_45px_-12px_rgba(38,38,38,0.16)] flex items-center gap-4 animate-modal-in">
+    <div className="fixed inset-0 z-[90] bg-[#F3F0E6]/80 backdrop-blur-xs flex items-center justify-center no-print">
+      <div className="bg-white border border-[#DFD9C8] rounded-[22px] px-7 py-5 shadow-[0_18px_45px_-12px_rgba(28,43,79,0.18)] flex items-center gap-4 animate-modal-in">
         <div className="w-10 h-10 rounded-xl grad-purple flex items-center justify-center text-white">
           <Loader2 className="w-5 h-5 animate-spin" />
         </div>
         <div>
-          <p className="font-mitr font-medium text-[#262626] text-sm">{label}</p>
-          <p className="text-xs text-[#777777] mt-0.5">โปรดรอสักครู่...</p>
+          <p className="font-mitr font-medium text-[#1C2B4F] text-sm">{label}</p>
+          <p className="text-xs text-[#515D7D] mt-0.5">โปรดรอสักครู่...</p>
         </div>
       </div>
     </div>
@@ -149,23 +149,23 @@ export function Modal({
   if (isCompact) {
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#262626]/40 overflow-y-auto overscroll-contain no-print"
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#1C2B4F]/45 overflow-y-auto overscroll-contain no-print"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
         <div
-          className={`w-full ${maxWidth} bg-white border border-[#ECECEC] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(38,38,38,0.22)] animate-modal-in my-auto max-h-[92vh] flex flex-col`}
+          className={`w-full ${maxWidth} bg-white border border-[#DFD9C8] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(28,43,79,0.28)] animate-modal-in my-auto max-h-[92vh] flex flex-col`}
         >
-          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#ECECEC] shrink-0">
+          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#DFD9C8] bg-[#FAF8F2] rounded-t-[24px] shrink-0">
             <div>
-              <h3 className="font-mitr font-semibold text-lg text-[#262626]">{title}</h3>
-              {subtitle && <p className="text-xs text-[#777777] mt-0.5">{subtitle}</p>}
+              <h3 className="font-mitr font-semibold text-lg text-[#1C2B4F]">{title}</h3>
+              {subtitle && <p className="text-xs text-[#515D7D] mt-0.5">{subtitle}</p>}
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] flex items-center justify-center text-[#777777] hover:text-[#262626] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
               aria-label="ปิดหน้าต่าง"
             >
               <X className="w-4 h-4" />
@@ -179,21 +179,21 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#262626]/40 sm:p-2 no-print"
+      className="fixed inset-0 z-50 flex flex-col bg-[#1C2B4F]/45 sm:p-2 no-print"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full h-full bg-white border border-[#ECECEC] sm:rounded-[20px] shadow-[0_24px_60px_-12px_rgba(38,38,38,0.22)] animate-modal-in flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-[#ECECEC] bg-white shrink-0">
+      <div className="w-full h-full bg-white border border-[#DFD9C8] sm:rounded-[20px] shadow-[0_24px_60px_-12px_rgba(28,43,79,0.28)] animate-modal-in flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-[#DFD9C8] bg-[#FAF8F2] shrink-0">
           <div className="min-w-0">
-            <h3 className="font-mitr font-semibold text-lg sm:text-xl text-[#262626] truncate">{title}</h3>
-            {subtitle && <p className="text-xs sm:text-sm text-[#777777] mt-0.5 truncate">{subtitle}</p>}
+            <h3 className="font-mitr font-semibold text-lg sm:text-xl text-[#1C2B4F] truncate">{title}</h3>
+            {subtitle && <p className="text-xs sm:text-sm text-[#515D7D] mt-0.5 truncate">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] text-xs sm:text-sm font-mitr font-medium text-[#555555] hover:text-[#262626] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] text-xs sm:text-sm font-mitr font-medium text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
             aria-label="ปิดหน้าต่าง"
           >
             <X className="w-4 h-4" />
@@ -238,7 +238,7 @@ export function ConfirmationModal({
           >
             <AlertTriangle className="w-5 h-5" />
           </div>
-          <p className="text-sm text-[#262626] leading-relaxed pt-1">{message}</p>
+          <p className="text-sm text-[#1C2B4F] leading-relaxed pt-1">{message}</p>
         </div>
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
@@ -269,7 +269,7 @@ export function ConfirmationModal({
 export function StatusIndicator({ status }: { status: string }) {
   if (status === 'เสร็จสิ้น' || status === 'ผ่านการตรวจสอบ' || status === 'เบิกจ่ายแล้ว' || status === 'อนุมัติแล้ว' || status === 'active') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E9658]">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E7E62]">
         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
         <span>{status === 'active' ? 'ใช้งานปกติ' : status}</span>
       </span>
@@ -277,22 +277,22 @@ export function StatusIndicator({ status }: { status: string }) {
   }
   if (status === 'กำลังดำเนินงาน' || status === 'รอตรวจสอบ' || status === 'รออนุมัติ' || status === 'เสนอรายงาน') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2A68D1]">
-        <Clock className="w-3.5 h-3.5 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1C2B4F]">
+        <Clock className="w-3.5 h-3.5 shrink-0 text-[#F26B1D]" />
         <span>{status}</span>
       </span>
     );
   }
   if (status === 'ขอให้แก้ไข' || status === 'ล่าช้า' || status === 'ระงับ/ชะลอ' || status === 'inactive') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D12E73]">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C83E2B]">
         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
         <span>{status === 'inactive' ? 'ปิดใช้งาน' : status}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#777777]">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#515D7D]">
       <PauseCircle className="w-3.5 h-3.5 shrink-0" />
       <span>{status || '-'}</span>
     </span>
@@ -312,8 +312,8 @@ export function PaginationBar({
 }) {
   if (totalItems === 0) return null;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#ECECEC] mt-4">
-      <p className="text-xs text-[#777777] tabular-nums">
+    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#DFD9C8] mt-4">
+      <p className="text-xs text-[#515D7D] tabular-nums">
         แสดงหน้า {page} จาก {totalPages} (ทั้งหมด {totalItems.toLocaleString('th-TH')} รายการ)
       </p>
       <div className="flex items-center gap-2">

@@ -2,11 +2,15 @@
 
 @layer base {
   :root {
-    --bg-canvas: #F8F8F6;
+    --bg-canvas: #F3F0E6;
     --bg-surface: #FFFFFF;
-    --text-primary: #262626;
-    --text-secondary: #777777;
-    --border-hairline: #ECECEC;
+    --bg-muted: #FAF8F2;
+    --text-primary: #1C2B4F;
+    --text-secondary: #515D7D;
+    --border-hairline: #DFD9C8;
+    --accent-kram: #1C2B4F;
+    --accent-jasmine: #F3F0E6;
+    --accent-saffron: #F26B1D;
   }
 
   body {
@@ -35,21 +39,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Pastel Gradient Palette */
-.grad-orange { background: linear-gradient(135deg, #FF8A24 0%, #FFC653 100%); }
-.grad-pink   { background: linear-gradient(135deg, #ED438B 0%, #FF79AD 100%); }
-.grad-blue   { background: linear-gradient(135deg, #377BEA 0%, #55B6F5 100%); }
-.grad-green  { background: linear-gradient(135deg, #26B96E 0%, #59DE91 100%); }
-.grad-teal   { background: linear-gradient(135deg, #20BFC1 0%, #64E4DE 100%); }
-.grad-purple { background: linear-gradient(135deg, #745CE9 0%, #9C75F6 100%); }
-.grad-yellow { background: linear-gradient(135deg, #FFB317 0%, #FFD968 100%); }
+/* Sakon Nakhon Kram × Jasmine Rice White × Saffron Robe Surface & Accent Scales */
+.grad-orange { background: linear-gradient(135deg, #F26B1D 0%, #FF8B47 100%); }
+.grad-pink   { background: linear-gradient(135deg, #C83E2B 0%, #E05A47 100%); }
+.grad-blue   { background: linear-gradient(135deg, #243866 0%, #37538F 100%); }
+.grad-green  { background: linear-gradient(135deg, #1E7E62 0%, #2C9B7A 100%); }
+.grad-teal   { background: linear-gradient(135deg, #2D4A7C 0%, #44669E 100%); }
+.grad-purple { background: linear-gradient(135deg, #1C2B4F 0%, #2B4173 100%); }
+.grad-yellow { background: linear-gradient(135deg, #D95B12 0%, #F26B1D 100%); }
 
 /* Card Architecture & Hover Animation */
 .pastel-card {
   background: #FFFFFF;
-  border: 1px solid #ECECEC;
+  border: 1px solid #DFD9C8;
   border-radius: 22px;
-  box-shadow: 0 8px 30px -8px rgba(38, 38, 38, 0.06);
+  box-shadow: 0 8px 28px -10px rgba(28, 43, 79, 0.08);
   transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -59,7 +63,7 @@
 
 .pastel-card-interactive:hover {
   transform: translateY(-4px);
-  box-shadow: 0 18px 38px -10px rgba(38, 38, 38, 0.12);
+  box-shadow: 0 18px 36px -10px rgba(28, 43, 79, 0.16);
 }
 
 .pastel-card-interactive .card-icon-box {
@@ -104,7 +108,7 @@
   left: -120%;
   width: 60%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
   transform: skewX(-20deg);
   transition: left 320ms ease;
   pointer-events: none;
@@ -137,65 +141,65 @@
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #377BEA 0%, #55B6F5 100%);
+  background: linear-gradient(135deg, #F26B1D 0%, #DF5C11 100%);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(55, 123, 234, 0.38);
+  box-shadow: 0 6px 18px -4px rgba(242, 107, 29, 0.36);
 }
 .btn-primary:hover:not(:disabled) {
-  box-shadow: 0 10px 24px -4px rgba(55, 123, 234, 0.48);
+  box-shadow: 0 10px 24px -4px rgba(242, 107, 29, 0.46);
 }
 
 .btn-success {
-  background: linear-gradient(135deg, #26B96E 0%, #59DE91 100%);
+  background: linear-gradient(135deg, #1E7E62 0%, #2C9B7A 100%);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(38, 185, 110, 0.36);
+  box-shadow: 0 6px 18px -4px rgba(30, 126, 98, 0.34);
 }
 .btn-success:hover:not(:disabled) {
-  box-shadow: 0 10px 24px -4px rgba(38, 185, 110, 0.48);
+  box-shadow: 0 10px 24px -4px rgba(30, 126, 98, 0.44);
 }
 
 .btn-warning {
-  background: linear-gradient(135deg, #FF8A24 0%, #FFC653 100%);
+  background: linear-gradient(135deg, #F26B1D 0%, #FF8B47 100%);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(255, 138, 36, 0.36);
+  box-shadow: 0 6px 18px -4px rgba(242, 107, 29, 0.34);
 }
 .btn-warning:hover:not(:disabled) {
-  box-shadow: 0 10px 24px -4px rgba(255, 138, 36, 0.48);
+  box-shadow: 0 10px 24px -4px rgba(242, 107, 29, 0.44);
 }
 
 .btn-danger {
-  background: linear-gradient(135deg, #ED438B 0%, #FF79AD 100%);
+  background: linear-gradient(135deg, #C83E2B 0%, #E05A47 100%);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(237, 67, 139, 0.36);
+  box-shadow: 0 6px 18px -4px rgba(200, 62, 43, 0.34);
 }
 .btn-danger:hover:not(:disabled) {
-  box-shadow: 0 10px 24px -4px rgba(237, 67, 139, 0.48);
+  box-shadow: 0 10px 24px -4px rgba(200, 62, 43, 0.44);
 }
 
 .btn-purple {
-  background: linear-gradient(135deg, #745CE9 0%, #9C75F6 100%);
-  color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(116, 92, 233, 0.36);
+  background: linear-gradient(135deg, #1C2B4F 0%, #2B4173 100%);
+  color: #F3F0E6;
+  box-shadow: 0 6px 18px -4px rgba(28, 43, 79, 0.34);
 }
 .btn-purple:hover:not(:disabled) {
-  box-shadow: 0 10px 24px -4px rgba(116, 92, 233, 0.48);
+  box-shadow: 0 10px 24px -4px rgba(28, 43, 79, 0.46);
 }
 
 .btn-teal {
-  background: linear-gradient(135deg, #20BFC1 0%, #64E4DE 100%);
+  background: linear-gradient(135deg, #2D4A7C 0%, #44669E 100%);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -4px rgba(32, 191, 193, 0.36);
+  box-shadow: 0 6px 18px -4px rgba(45, 74, 124, 0.34);
 }
 
 .btn-secondary {
-  background: #FFFFFF;
-  color: #262626;
-  border: 1px solid #E5E5E3;
-  box-shadow: 0 3px 10px -2px rgba(38, 38, 38, 0.05);
+  background: #FAF8F2;
+  color: #1C2B4F;
+  border: 1px solid #D9D2C0;
+  box-shadow: 0 3px 10px -2px rgba(28, 43, 79, 0.05);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #FAFAF8;
-  box-shadow: 0 8px 18px -4px rgba(38, 38, 38, 0.1);
+  background: #FFFFFF;
+  box-shadow: 0 8px 18px -4px rgba(28, 43, 79, 0.12);
 }
 
 /* Sidebar Menu Animations */
@@ -267,7 +271,7 @@
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(90deg, #F1F1EE 25%, #FAF9F6 50%, #F1F1EE 75%);
+  background: linear-gradient(90deg, #EAE5D7 25%, #F8F6EE 50%, #EAE5D7 75%);
   background-size: 800px 100%;
   animation: shimmer 1s infinite linear;
 }
