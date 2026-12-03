@@ -827,6 +827,7 @@ export function ExpensesView({
               return;
             }
             setEditing(null);
+            setUploadFile(null);
             setForm({
               projectId: editableProjects[0]?.projectId || '',
               activityId: '',
@@ -970,6 +971,7 @@ export function ExpensesView({
                                 type="button"
                                 onClick={() => {
                                   setEditing(exp);
+                                  setUploadFile(null);
                                   setForm({
                                     projectId: exp.projectId,
                                     activityId: exp.activityId,
@@ -1014,7 +1016,10 @@ export function ExpensesView({
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setUploadFile(null);
+        }}
         title={editing ? 'แก้ไขรายการเบิกจ่าย' : 'บันทึกรายการเบิกจ่าย'}
         subtitle={selectedProj ? `งบคงเหลือของโครงการ: ${formatCurrency(selectedProj.remainingBudget)} บาท` : undefined}
       >

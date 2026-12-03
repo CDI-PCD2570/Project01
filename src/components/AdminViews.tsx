@@ -592,49 +592,51 @@ export function SettingsView({
   settings,
   googleAuth,
   onSettingsSaved,
+  onDataRestored,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
   googleAuth: GoogleAuthSnapshot;
   onSettingsSaved: (updated: PublicSettings) => void;
+  onDataRestored?: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [form, setForm] = useState({
-    systemName: settings.systemName,
-    schoolName: settings.schoolName,
-    address: settings.address,
-    affiliation: settings.affiliation,
-    logoUrl: settings.logoUrl,
-    bannerUrl: settings.bannerUrl,
-    executiveName: settings.executiveName,
-    defaultFiscalYear: settings.defaultFiscalYear,
-    footerText: settings.footerText,
-    fiscalYearsText: settings.fiscalYears.join(', '),
-    budgetTypesText: settings.budgetTypes.join(', '),
-    expenseCategoriesText: settings.expenseCategories.join(', '),
-    projectStatusesText: settings.projectStatuses.join(', '),
+  const buildFormFromSettings = (s: PublicSettings) => ({
+    systemName: s.systemName,
+    schoolName: s.schoolName,
+    address: s.address,
+    affiliation: s.affiliation,
+    logoUrl: s.logoUrl,
+    bannerUrl: s.bannerUrl,
+    executiveName: s.executiveName,
+    defaultFiscalYear: s.defaultFiscalYear,
+    footerText: s.footerText,
+    fiscalYearsText: s.fiscalYears.join(', '),
+    budgetTypesText: s.budgetTypes.join(', '),
+    expenseCategoriesText: s.expenseCategories.join(', '),
+    projectStatusesText: s.projectStatuses.join(', '),
     newAdminPassword: '',
   });
+
+  const [form, setForm] = useState(() => buildFormFromSettings(settings));
+  const isDirtyRef = React.useRef(false);
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
 
+  const updateFormField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
+    isDirtyRef.current = true;
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
   useEffect(() => {
+    if (isDirtyRef.current) {
+      // Only sync branding URLs if updated externally while preserving unsaved text edits
+      return;
+    }
     setForm((prev) => ({
-      ...prev,
-      systemName: settings.systemName,
-      schoolName: settings.schoolName,
-      address: settings.address,
-      affiliation: settings.affiliation,
-      logoUrl: settings.logoUrl,
-      bannerUrl: settings.bannerUrl,
-      executiveName: settings.executiveName,
-      defaultFiscalYear: settings.defaultFiscalYear,
-      footerText: settings.footerText,
-      fiscalYearsText: settings.fiscalYears.join(', '),
-      budgetTypesText: settings.budgetTypes.join(', '),
-      expenseCategoriesText: settings.expenseCategories.join(', '),
-      projectStatusesText: settings.projectStatuses.join(', '),
+      ...buildFormFromSettings(settings),
+      newAdminPassword: prev.newAdminPassword,
     }));
   }, [settings]);
 
@@ -648,8 +650,19 @@ export function SettingsView({
       notify('error', 'อัปโหลดรูปไม่สำเร็จ', res.message);
       return;
     }
-    setForm((prev) => ({ ...prev, [field]: res.data!.publicUrl! }));
-    notify('success', 'อัปโหลดภาพเรียบร้อย', 'กด “บันทึกการตั้งค่า” เพื่อนำภาพไปใช้งาน');
+    const newUrl = res.data.publicUrl;
+    setForm((prev) => ({ ...prev, [field]: newUrl }));
+    const patchRes = await apiFetch<PublicSettings>('/api/settings/branding', {
+      method: 'PATCH',
+      body: JSON.stringify({ [field]: newUrl }),
+    });
+    if (patchRes.success && patchRes.data) {
+      onSettingsSaved(patchRes.data);
+      notify('success', 'อัปโหลดและบันทึกภาพเรียบร้อยแล้ว');
+    } else {
+      isDirtyRef.current = true;
+      notify('success', 'อัปโหลดภาพเรียบร้อย', 'กด “บันทึกการตั้งค่า” เพื่อนำภาพไปใช้งาน');
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -685,7 +698,8 @@ export function SettingsView({
         notify('error', 'บันทึกการตั้งค่าไม่สำเร็จ', res.message);
         return;
       }
-      setForm((prev) => ({ ...prev, newAdminPassword: '' }));
+      isDirtyRef.current = false;
+      setForm(buildFormFromSettings(res.data));
       onSettingsSaved(res.data);
       notify('success', 'บันทึกการตั้งค่าระบบเรียบร้อยแล้ว');
     } finally {
@@ -734,7 +748,13 @@ export function SettingsView({
         user={user}
         settings={settings}
         googleAuth={googleAuth}
-        onSettingsSaved={onSettingsSaved}
+        onSettingsSaved={(updated) => {
+          onSettingsSaved(updated);
+        }}
+        onDataRestored={async () => {
+          isDirtyRef.current = false;
+          if (onDataRestored) await onDataRestored();
+        }}
         notify={notify}
       />
 
@@ -745,7 +765,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.systemName}
-              onChange={(e) => setForm({ ...form, systemName: e.target.value })}
+              onChange={(e) => updateFormField('systemName', e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               required
             />
@@ -755,7 +775,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.schoolName}
-              onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
+              onChange={(e) => updateFormField('schoolName', e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               required
             />
@@ -765,7 +785,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.affiliation}
-              onChange={(e) => setForm({ ...form, affiliation: e.target.value })}
+              onChange={(e) => updateFormField('affiliation', e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -774,7 +794,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.executiveName}
-              onChange={(e) => setForm({ ...form, executiveName: e.target.value })}
+              onChange={(e) => updateFormField('executiveName', e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -783,7 +803,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              onChange={(e) => updateFormField('address', e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -797,7 +817,7 @@ export function SettingsView({
               <input
                 type="text"
                 value={form.logoUrl}
-                onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
+                onChange={(e) => updateFormField('logoUrl', e.target.value)}
                 className="flex-1 px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               />
               <label className="btn-pastel btn-secondary px-3 py-2 text-xs cursor-pointer">
@@ -827,7 +847,7 @@ export function SettingsView({
               <input
                 type="text"
                 value={form.bannerUrl}
-                onChange={(e) => setForm({ ...form, bannerUrl: e.target.value })}
+                onChange={(e) => updateFormField('bannerUrl', e.target.value)}
                 className="flex-1 px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
               />
               <label className="btn-pastel btn-secondary px-3 py-2 text-xs cursor-pointer">
@@ -859,7 +879,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.defaultFiscalYear}
-              onChange={(e) => setForm({ ...form, defaultFiscalYear: e.target.value })}
+              onChange={(e) => updateFormField('defaultFiscalYear', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -868,7 +888,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.fiscalYearsText}
-              onChange={(e) => setForm({ ...form, fiscalYearsText: e.target.value })}
+              onChange={(e) => updateFormField('fiscalYearsText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -877,7 +897,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.budgetTypesText}
-              onChange={(e) => setForm({ ...form, budgetTypesText: e.target.value })}
+              onChange={(e) => updateFormField('budgetTypesText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -886,7 +906,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.expenseCategoriesText}
-              onChange={(e) => setForm({ ...form, expenseCategoriesText: e.target.value })}
+              onChange={(e) => updateFormField('expenseCategoriesText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -895,7 +915,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.projectStatusesText}
-              onChange={(e) => setForm({ ...form, projectStatusesText: e.target.value })}
+              onChange={(e) => updateFormField('projectStatusesText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -904,7 +924,7 @@ export function SettingsView({
             <input
               type="text"
               value={form.footerText}
-              onChange={(e) => setForm({ ...form, footerText: e.target.value })}
+              onChange={(e) => updateFormField('footerText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
@@ -921,7 +941,7 @@ export function SettingsView({
               type="password"
               autoComplete="new-password"
               value={form.newAdminPassword}
-              onChange={(e) => setForm({ ...form, newAdminPassword: e.target.value })}
+              onChange={(e) => updateFormField('newAdminPassword', e.target.value)}
               placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)"
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />

@@ -304,16 +304,23 @@ export default function App() {
     setGoogleSyncing(true);
     try {
       const endpoint = mode === 'provision' ? '/api/google/provision' : '/api/google/sync';
-      const res = await apiFetch<{ settings: PublicSettings }>(endpoint, {
+      const res = await apiFetch<{ settings: PublicSettings; importedFromSheet?: boolean }>(endpoint, {
         method: 'POST',
-        body: mode === 'provision' ? JSON.stringify({}) : undefined,
+        body: mode === 'provision' ? JSON.stringify({ mode: 'auto' }) : undefined,
       });
       if (!res.success || !res.data) {
         notify('error', 'ดำเนินการ Google Sheets & Drive ไม่สำเร็จ', res.message);
         return;
       }
       setSettings(res.data.settings);
-      notify('success', 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ', res.message);
+      if (res.data.importedFromSheet) {
+        await loadPostLoginContext();
+      }
+      notify(
+        'success',
+        res.data.importedFromSheet ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ' : 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ',
+        res.message
+      );
     } finally {
       setGoogleSyncing(false);
     }
@@ -744,6 +751,7 @@ export default function App() {
               settings={settings}
               googleAuth={googleAuth}
               onSettingsSaved={(updated) => setSettings(updated)}
+              onDataRestored={loadPostLoginContext}
               notify={notify}
             />
           )}

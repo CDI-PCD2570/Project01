@@ -151,7 +151,9 @@ export function ReportsView({
         return;
       }
       if (res.data?.reportId) {
-        setForm((prev) => ({ ...prev, reportId: res.data!.reportId }));
+        const savedReport = res.data;
+        setForm((prev) => ({ ...prev, reportId: savedReport.reportId }));
+        setDetail((prev) => (prev ? { ...prev, reports: [savedReport] } : prev));
       }
       notify('success', 'บันทึกรายงานผลโครงการสำเร็จ');
     } finally {

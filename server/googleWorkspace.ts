@@ -708,3 +708,345 @@ export async function syncDatabaseToSheets(
     }
   );
 }
+
+interface BatchGetResponse {
+  valueRanges?: {
+    range?: string;
+    values?: string[][];
+  }[];
+}
+
+function splitCsvList(val: string | undefined): string[] {
+  return String(val || '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function rowsToObjects(rows: string[][] | undefined): Record<string, string>[] {
+  if (!rows || rows.length < 2) return [];
+  const headers = rows[0].map((h) => String(h || '').trim());
+  const out: Record<string, string>[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i] || [];
+    if (row.every((c) => String(c || '').trim() === '')) continue;
+    const obj: Record<string, string> = {};
+    for (let c = 0; c < headers.length; c++) {
+      const key = headers[c];
+      if (!key) continue;
+      obj[key] = row[c] !== undefined && row[c] !== null ? String(row[c]) : '';
+    }
+    out.push(obj);
+  }
+  return out;
+}
+
+export async function inspectSpreadsheetHasData(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<{
+  hasProjects: boolean;
+  projectCount: number;
+  hasCustomSettings: boolean;
+  sheetSchoolName: string;
+}> {
+  const meta = await verifySpreadsheet(accessToken, spreadsheetId);
+  const tabSet = new Set(meta.sheetTitles);
+  const ranges: string[] = [];
+  if (tabSet.has('Settings')) ranges.push('Settings!A1:C25');
+  if (tabSet.has('Projects')) ranges.push('Projects!A1:C200');
+  if (ranges.length === 0) {
+    return { hasProjects: false, projectCount: 0, hasCustomSettings: false, sheetSchoolName: '' };
+  }
+
+  const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
+  const res = await googleFetchJson<BatchGetResponse>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${query}`,
+    accessToken
+  );
+
+  let sheetSchoolName = '';
+  let hasCustomSettings = false;
+  let projectCount = 0;
+
+  for (const vr of res.valueRanges || []) {
+    const rangeName = vr.range || '';
+    if (rangeName.startsWith('Settings')) {
+      const objs = rowsToObjects(vr.values);
+      const map = new Map(objs.map((o) => [o.key, o.value]));
+      sheetSchoolName = (map.get('schoolName') || '').trim();
+      if (sheetSchoolName && sheetSchoolName !== 'โรงเรียนตัวอย่างราชการไทย') {
+        hasCustomSettings = true;
+      }
+      if ((map.get('systemName') || '').trim() && map.get('systemName')!.trim() !== 'ระบบบริหารจัดการโครงการ') {
+        hasCustomSettings = true;
+      }
+    } else if (rangeName.startsWith('Projects')) {
+      const objs = rowsToObjects(vr.values);
+      projectCount = objs.filter((o) => (o.projectId || '').trim() || (o.name || '').trim()).length;
+    }
+  }
+
+  return {
+    hasProjects: projectCount > 0,
+    projectCount,
+    hasCustomSettings,
+    sheetSchoolName,
+  };
+}
+
+export async function readDatabaseFromSheets(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<Partial<SyncableDbView>> {
+  const meta = await verifySpreadsheet(accessToken, spreadsheetId);
+  const tabSet = new Set(meta.sheetTitles);
+  const existingTabs = SHEET_TABS.filter((t) => tabSet.has(t));
+  if (existingTabs.length === 0) {
+    throw new Error('ไม่พบแท็บข้อมูลของระบบ (Settings, Projects ฯลฯ) ใน Google Sheet ที่เลือก');
+  }
+
+  const query = existingTabs.map((t) => `ranges=${encodeURIComponent(`${t}!A1:AZ2000`)}`).join('&');
+  const res = await googleFetchJson<BatchGetResponse>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${query}`,
+    accessToken
+  );
+
+  const byTab = new Map<string, string[][]>();
+  existingTabs.forEach((tab, idx) => {
+    byTab.set(tab, res.valueRanges?.[idx]?.values || []);
+  });
+
+  const out: Partial<SyncableDbView> = {};
+
+  if (byTab.has('Settings')) {
+    const settingsObjs = rowsToObjects(byTab.get('Settings'));
+    if (settingsObjs.length > 0) {
+      const map = new Map<string, { value: string; updatedAt: string }>();
+      for (const row of settingsObjs) {
+        if (row.key) {
+          map.set(row.key.trim(), { value: row.value || '', updatedAt: row.updatedAt || '' });
+        }
+      }
+      const getVal = (k: string, fallback = '') => map.get(k)?.value ?? fallback;
+      const updatedAt = map.get('systemName')?.updatedAt || map.get('schoolName')?.updatedAt || new Date().toISOString();
+      out.settings = {
+        systemName: getVal('systemName', 'ระบบบริหารจัดการโครงการ'),
+        schoolName: getVal('schoolName', 'โรงเรียนตัวอย่างราชการไทย'),
+        address: getVal('address', ''),
+        affiliation: getVal('affiliation', ''),
+        logoUrl: getVal('logoUrl', ''),
+        bannerUrl: getVal('bannerUrl', ''),
+        executiveName: getVal('executiveName', ''),
+        defaultFiscalYear: getVal('defaultFiscalYear', '2569'),
+        footerText: getVal('footerText', ''),
+        fiscalYears: splitCsvList(getVal('fiscalYears')),
+        budgetTypes: splitCsvList(getVal('budgetTypes')),
+        expenseCategories: splitCsvList(getVal('expenseCategories')),
+        projectStatuses: splitCsvList(getVal('projectStatuses')),
+        googleSheetId: getVal('googleSheetId', spreadsheetId) || spreadsheetId,
+        googleDriveFolderId: getVal('googleDriveFolderId', ''),
+        updatedAt,
+      };
+    }
+  }
+
+  if (byTab.has('Departments')) {
+    const rows = rowsToObjects(byTab.get('Departments')).filter((r) => r.departmentId);
+    if (rows.length > 0) {
+      out.departments = rows.map((r) => ({
+        departmentId: r.departmentId,
+        name: r.name || '-',
+        description: r.description || '',
+        status: r.status === 'inactive' ? 'inactive' : 'active',
+        createdAt: r.createdAt || new Date().toISOString(),
+        updatedAt: r.updatedAt || new Date().toISOString(),
+      }));
+    }
+  }
+
+  if (byTab.has('Users')) {
+    const rows = rowsToObjects(byTab.get('Users')).filter((r) => r.userId && r.username);
+    if (rows.length > 0) {
+      out.users = rows.map((r) => ({
+        userId: r.userId,
+        username: r.username,
+        fullName: r.fullName || r.username,
+        position: r.position || '',
+        departmentId: r.departmentId || 'DEPT-04',
+        departmentName: r.departmentName || '',
+        role: (['user', 'head', 'admin'].includes(r.role) ? r.role : 'user') as UserRecord['role'],
+        status: r.status === 'inactive' ? 'inactive' : 'active',
+        createdAt: r.createdAt || new Date().toISOString(),
+        updatedAt: r.updatedAt || new Date().toISOString(),
+      }));
+    }
+  }
+
+  if (byTab.has('Projects')) {
+    const rows = rowsToObjects(byTab.get('Projects')).filter((r) => r.projectId);
+    out.projects = rows.map((r) => ({
+      projectId: r.projectId,
+      projectCode: r.projectCode || r.projectId,
+      name: r.name || '',
+      fiscalYear: r.fiscalYear || '2569',
+      planName: r.planName || '',
+      departmentId: r.departmentId || '',
+      departmentName: r.departmentName || '',
+      responsibleUserId: r.responsibleUserId || 'USR-ADMIN',
+      responsibleName: r.responsibleName || '',
+      coResponsible: r.coResponsible || '',
+      rationale: r.rationale || '',
+      objectives: r.objectives || '',
+      quantitativeTarget: r.quantitativeTarget || '',
+      qualitativeTarget: r.qualitativeTarget || '',
+      targetGroup: r.targetGroup || '',
+      location: r.location || '',
+      startDate: r.startDate || '',
+      endDate: r.endDate || '',
+      budget: Number(r.budget || 0) || 0,
+      budgetSource: r.budgetSource || '',
+      kpi: r.kpi || '',
+      expectedOutcome: r.expectedOutcome || '',
+      status: r.status || 'กำลังดำเนินงาน',
+      progressPercent: Number(r.progressPercent || 0) || 0,
+      notes: r.notes || '',
+      approvalStatus: (['ร่าง', 'รอตรวจสอบ', 'ผ่านการตรวจสอบ', 'ขอให้แก้ไข'].includes(r.approvalStatus)
+        ? r.approvalStatus
+        : 'รอตรวจสอบ') as ProjectRecord['approvalStatus'],
+      reviewComment: r.reviewComment || '',
+      reviewedBy: r.reviewedBy || '',
+      reviewedAt: r.reviewedAt || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+      updatedAt: r.updatedAt || new Date().toISOString(),
+      createdBy: r.responsibleUserId || 'USR-ADMIN',
+      updatedBy: r.responsibleUserId || 'USR-ADMIN',
+    }));
+  }
+
+  if (byTab.has('Activities')) {
+    const rows = rowsToObjects(byTab.get('Activities')).filter((r) => r.activityId);
+    out.activities = rows.map((r) => ({
+      activityId: r.activityId,
+      projectId: r.projectId || '',
+      activityCode: r.activityCode || '',
+      name: r.name || '',
+      description: r.description || '',
+      responsibleName: r.responsibleName || '',
+      startDate: r.startDate || '',
+      endDate: r.endDate || '',
+      budget: Number(r.budget || 0) || 0,
+      result: r.result || '',
+      progressPercent: Number(r.progressPercent || 0) || 0,
+      status: r.status || 'กำลังดำเนินงาน',
+      notes: r.notes || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+      updatedAt: r.updatedAt || new Date().toISOString(),
+    }));
+  }
+
+  if (byTab.has('Expenses')) {
+    const rows = rowsToObjects(byTab.get('Expenses')).filter((r) => r.expenseId);
+    out.expenses = rows.map((r) => ({
+      expenseId: r.expenseId,
+      projectId: r.projectId || '',
+      activityId: r.activityId || '',
+      itemNo: r.itemNo || '',
+      date: r.date || '',
+      description: r.description || '',
+      category: r.category || '',
+      amount: Number(r.amount || 0) || 0,
+      docNo: r.docNo || '',
+      requester: r.requester || '',
+      status: (['รออนุมัติ', 'อนุมัติแล้ว', 'เบิกจ่ายแล้ว'].includes(r.status)
+        ? r.status
+        : 'เบิกจ่ายแล้ว') as ExpenseRecord['status'],
+      notes: r.notes || '',
+      attachmentFileId: r.attachmentFileId || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+      createdBy: r.createdBy || '',
+    }));
+  }
+
+  if (byTab.has('Progress')) {
+    const rows = rowsToObjects(byTab.get('Progress')).filter((r) => r.progressId);
+    out.progress = rows.map((r) => ({
+      progressId: r.progressId,
+      projectId: r.projectId || '',
+      reportDate: r.reportDate || '',
+      detail: r.detail || '',
+      achievement: r.achievement || '',
+      problem: r.problem || '',
+      solution: r.solution || '',
+      progressPercent: Number(r.progressPercent || 0) || 0,
+      recordedBy: r.recordedBy || '',
+      recordedByName: r.recordedByName || '',
+      imageFileIds: [],
+      attachmentFileIds: [],
+      reviewComment: r.reviewComment || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+    }));
+  }
+
+  if (byTab.has('Reports')) {
+    const rows = rowsToObjects(byTab.get('Reports')).filter((r) => r.reportId);
+    out.reports = rows.map((r) => ({
+      reportId: r.reportId,
+      projectId: r.projectId || '',
+      title: r.title || '',
+      docNumber: r.docNumber || '',
+      summary: r.summary || '',
+      kpiResult: r.kpiResult || '',
+      problems: r.problems || '',
+      recommendations: r.recommendations || '',
+      activityImageIds: [],
+      attachmentFileIds: [],
+      preparedBy: r.preparedBy || '',
+      approvedBy: r.approvedBy || '',
+      status: (['ฉบับร่าง', 'เสนอรายงาน', 'อนุมัติแล้ว'].includes(r.status)
+        ? r.status
+        : 'ฉบับร่าง') as ReportRecord['status'],
+      createdAt: r.createdAt || new Date().toISOString(),
+      updatedAt: r.updatedAt || new Date().toISOString(),
+    }));
+  }
+
+  if (byTab.has('Files')) {
+    const rows = rowsToObjects(byTab.get('Files')).filter((r) => r.fileId);
+    out.files = rows.map((r) => ({
+      fileId: r.fileId,
+      projectId: r.projectId || '',
+      departmentId: r.departmentId || '',
+      fiscalYear: r.fiscalYear || '',
+      folderPath: r.folderPath || '',
+      originalName: r.originalName || '',
+      mimeType: r.mimeType || 'application/octet-stream',
+      size: Number(r.size || 0) || 0,
+      category: (['document', 'image', 'expense', 'progress', 'report', 'branding'].includes(r.category)
+        ? r.category
+        : 'document') as FileRecord['category'],
+      uploadedBy: r.uploadedBy || '',
+      uploadedByName: r.uploadedByName || '',
+      driveFileId: r.driveFileId || '',
+      driveWebViewLink: r.driveWebViewLink || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+    }));
+  }
+
+  if (byTab.has('Logs')) {
+    const rows = rowsToObjects(byTab.get('Logs')).filter((r) => r.logId);
+    out.logs = rows.map((r) => ({
+      logId: r.logId,
+      timestamp: r.timestamp || new Date().toISOString(),
+      userId: r.userId || '',
+      username: r.username || '',
+      userFullName: r.userFullName || '',
+      action: r.action || '',
+      detail: r.detail || '',
+      recordId: r.recordId || '',
+    }));
+  }
+
+  return out;
+}
+

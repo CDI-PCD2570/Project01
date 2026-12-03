@@ -28,6 +28,8 @@ import {
   downloadFileFromDrive,
   ensureDriveFolder,
   ensureProjectDriveHierarchy,
+  inspectSpreadsheetHasData,
+  readDatabaseFromSheets,
   syncDatabaseToSheets,
   trashDriveFile,
   uploadFileToDrive,
@@ -364,6 +366,7 @@ function createDefaultDb(): DatabaseSchema {
 }
 
 let cachedDb: DatabaseSchema | null = null;
+let cachedDbMtimeMs = -1;
 const sessionStore = new Map<string, SessionEntry>();
 let storageInitPromise: Promise<void> | null = null;
 
@@ -372,10 +375,14 @@ function writeDbLocal(db: DatabaseSchema): void {
   const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
+  try {
+    cachedDbMtimeMs = fs.statSync(DB_FILE).mtimeMs;
+  } catch {
+    cachedDbMtimeMs = -1;
+  }
 }
 
 export function loadDb(): DatabaseSchema {
-  if (cachedDb) return cachedDb;
   ensureDirectories();
   if (!fs.existsSync(DB_FILE)) {
     const fresh = createDefaultDb();
@@ -384,11 +391,17 @@ export function loadDb(): DatabaseSchema {
     return fresh;
   }
   try {
+    const stat = fs.statSync(DB_FILE);
+    if (cachedDb && cachedDbMtimeMs === stat.mtimeMs) {
+      return cachedDb;
+    }
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as DatabaseSchema;
     cachedDb = parsed;
+    cachedDbMtimeMs = stat.mtimeMs;
     return parsed;
   } catch {
+    if (cachedDb) return cachedDb;
     const fresh = createDefaultDb();
     writeDbLocal(fresh);
     cachedDb = fresh;
@@ -502,11 +515,31 @@ function loadSessionsLocal(): void {
   }
 }
 
-async function persistSessions(): Promise<void> {
+async function persistSessions(removedToken?: string): Promise<void> {
   ensureDirectories();
   const now = Date.now();
-  const valid = Array.from(sessionStore.values()).filter((s) => s.expiresAt > now);
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(valid, null, 2), 'utf-8');
+  const merged = new Map<string, SessionEntry>();
+  if (fs.existsSync(SESSIONS_FILE)) {
+    try {
+      const diskArr = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8')) as SessionEntry[];
+      for (const s of diskArr) {
+        if (s && s.token && s.expiresAt > now && s.token !== removedToken) {
+          merged.set(s.token, s);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const s of sessionStore.values()) {
+    if (s && s.token && s.expiresAt > now && s.token !== removedToken) {
+      merged.set(s.token, s);
+    }
+  }
+  const valid = Array.from(merged.values());
+  const tmpFile = `${SESSIONS_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(valid, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, SESSIONS_FILE);
   if (HAS_KV) {
     await kvSetString(KV_SESSIONS_KEY, JSON.stringify(valid));
   }
@@ -775,6 +808,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   let session = sessionStore.get(token);
 
+  if (!session) {
+    loadSessionsLocal();
+    session = sessionStore.get(token);
+  }
+
   // Refresh session cache from KV if missing on another serverless instance
   if (!session && HAS_KV) {
     const remoteSessionsRaw = await kvGetString(KV_SESSIONS_KEY);
@@ -1014,7 +1052,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   if (req.authToken) {
     sessionStore.delete(req.authToken);
-    await persistSessions();
+    await persistSessions(req.authToken);
   }
   if (req.authUser) {
     const db = loadDb();
@@ -2835,6 +2873,22 @@ app.put('/api/settings', requireAuth, requireRole('admin'), async (req: Authenti
   res.json({ success: true, message: 'บันทึกการตั้งค่าระบบสำเร็จ', data: toPublicSettings(db) });
 });
 
+app.patch('/api/settings/branding', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = req.body || {};
+  if (b.logoUrl !== undefined) {
+    db.settings.logoUrl = String(b.logoUrl || '').trim();
+  }
+  if (b.bannerUrl !== undefined) {
+    db.settings.bannerUrl = String(b.bannerUrl || '').trim();
+  }
+  db.settings.updatedAt = nowIso();
+  addAuditLog(db, user, 'เปลี่ยน Settings', 'อัปเดตภาพ Logo/Banner ของระบบ', 'SETTINGS');
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกภาพระบบเรียบร้อยแล้ว', data: toPublicSettings(db) });
+});
+
 app.get('/api/logs', requireAuth, requireRole('admin'), (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const limit = Math.min(500, Number(req.query.limit || 250));
@@ -2923,6 +2977,154 @@ async function syncPendingFilesToDrive(db: DatabaseSchema, googleToken: string, 
   return uploadedCount;
 }
 
+function applyImportedSheetToDb(
+  db: DatabaseSchema,
+  imported: Partial<SyncableDbView>,
+  sheetId: string,
+  sheetUrl: string,
+  folderId: string,
+  folderUrl: string
+): void {
+  const now = nowIso();
+  if (imported.settings) {
+    const s = imported.settings;
+    if (s.systemName) db.settings.systemName = s.systemName;
+    if (s.schoolName) db.settings.schoolName = s.schoolName;
+    db.settings.address = s.address;
+    db.settings.affiliation = s.affiliation;
+    db.settings.logoUrl = s.logoUrl;
+    db.settings.bannerUrl = s.bannerUrl;
+    db.settings.executiveName = s.executiveName;
+    if (s.defaultFiscalYear) db.settings.defaultFiscalYear = s.defaultFiscalYear;
+    db.settings.footerText = s.footerText;
+    if (s.fiscalYears.length > 0) db.settings.fiscalYears = s.fiscalYears;
+    if (s.budgetTypes.length > 0) db.settings.budgetTypes = s.budgetTypes;
+    if (s.expenseCategories.length > 0) db.settings.expenseCategories = s.expenseCategories;
+    if (s.projectStatuses.length > 0) db.settings.projectStatuses = s.projectStatuses;
+  }
+
+  if (imported.departments && imported.departments.length > 0) {
+    db.departments = imported.departments;
+  }
+
+  if (imported.users && imported.users.length > 0) {
+    const localById = new Map(db.users.map((u) => [u.userId, u]));
+    const localByUsername = new Map(db.users.map((u) => [u.username.toLowerCase(), u]));
+    const mergedUsers: InternalUser[] = imported.users.map((u) => {
+      const existing = localById.get(u.userId) || localByUsername.get(u.username.toLowerCase());
+      const fallbackAdminHash =
+        u.username.toLowerCase() === 'admin' && u.role === 'admin' ? db.settings.adminPasswordHash : '';
+      return {
+        ...u,
+        passwordHash: existing?.passwordHash || fallbackAdminHash || '',
+      };
+    });
+    for (const localAdmin of db.users) {
+      if (
+        localAdmin.role === 'admin' &&
+        !mergedUsers.some((u) => u.userId === localAdmin.userId || u.username.toLowerCase() === localAdmin.username.toLowerCase())
+      ) {
+        mergedUsers.unshift(localAdmin);
+      }
+    }
+    db.users = mergedUsers;
+  }
+
+  if (imported.projects) db.projects = imported.projects;
+  if (imported.activities) db.activities = imported.activities;
+  if (imported.expenses) db.expenses = imported.expenses;
+  if (imported.progress) db.progress = imported.progress;
+  if (imported.reports) db.reports = imported.reports;
+  if (imported.files) db.files = imported.files;
+  if (imported.logs && imported.logs.length > 0) db.logs = imported.logs;
+
+  db.settings.googleDisconnected = false;
+  db.settings.googleSheetId = sheetId;
+  db.settings.googleSheetUrl = sheetUrl;
+  if (folderId) {
+    db.settings.googleDriveFolderId = folderId;
+    db.settings.googleDriveFolderUrl = folderUrl || `https://drive.google.com/drive/folders/${folderId}`;
+  }
+  db.settings.googleLastSyncedAt = now;
+  db.settings.updatedAt = now;
+}
+
+app.post('/api/google/import', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  const googleToken = getRequestGoogleToken(req);
+  if (!googleToken) {
+    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนดึงข้อมูล' });
+    return;
+  }
+
+  const db = loadDb();
+  const user = req.authUser!;
+  const b = (req.body || {}) as { sheetId?: string; folderId?: string };
+  const targetSheetId = String(b.sheetId || '').trim() || getEffectiveGoogleSheetId(db.settings);
+
+  if (!targetSheetId) {
+    res.status(400).json({ success: false, message: 'กรุณาระบุหรือเชื่อมต่อ Google Sheet ID ก่อนดึงข้อมูล' });
+    return;
+  }
+
+  try {
+    const verifiedSheet = await verifySpreadsheet(googleToken, targetSheetId);
+    const imported = await readDatabaseFromSheets(googleToken, verifiedSheet.spreadsheetId);
+
+    const candidateFolderId =
+      String(b.folderId || '').trim() ||
+      imported.settings?.googleDriveFolderId ||
+      getEffectiveGoogleFolderId(db.settings);
+
+    let folderId = '';
+    let folderUrl = '';
+    if (candidateFolderId) {
+      try {
+        const verifiedFolder = await verifyDriveFolder(googleToken, candidateFolderId);
+        folderId = verifiedFolder.id;
+        folderUrl = verifiedFolder.webViewLink;
+      } catch {
+        // optional folder may not be accessible
+      }
+    }
+
+    applyImportedSheetToDb(
+      db,
+      imported,
+      verifiedSheet.spreadsheetId,
+      verifiedSheet.spreadsheetUrl,
+      folderId,
+      folderUrl
+    );
+    addAuditLog(
+      db,
+      user,
+      'นำเข้าข้อมูลจาก Google Sheets',
+      `ดึงข้อมูลจาก Google Sheet "${verifiedSheet.title}" (${db.projects.length} โครงการ) กลับเข้าสู่ระบบ`,
+      verifiedSheet.spreadsheetId
+    );
+    await saveDb(db, { skipAutoGoogleSync: true });
+
+    res.json({
+      success: true,
+      message: `ดึงข้อมูลจาก Google Sheet "${verifiedSheet.title}" สำเร็จ (${db.projects.length} โครงการ)`,
+      data: {
+        settings: toPublicSettings(db),
+        counts: {
+          projects: db.projects.length,
+          activities: db.activities.length,
+          expenses: db.expenses.length,
+          files: db.files.length,
+        },
+      },
+    });
+  } catch (err) {
+    res.status(400).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'ไม่สามารถดึงข้อมูลจาก Google Sheets ได้',
+    });
+  }
+});
+
 app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const googleToken = getRequestGoogleToken(req);
   if (!googleToken) {
@@ -2932,11 +3134,17 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
 
   const db = loadDb();
   const user = req.authUser!;
-  const b = (req.body || {}) as { forceCreate?: boolean; sheetId?: string; folderId?: string };
+  const b = (req.body || {}) as {
+    forceCreate?: boolean;
+    sheetId?: string;
+    folderId?: string;
+    mode?: 'auto' | 'import' | 'overwrite';
+  };
 
   try {
     let createdFolder = false;
     let createdSheet = false;
+    let importedFromSheet = false;
 
     const manualFolderId = String(b.folderId || '').trim();
     const existingFolderId = !b.forceCreate ? getEffectiveGoogleFolderId(db.settings) : '';
@@ -2992,35 +3200,56 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
       createdSheet = true;
     }
 
-    db.settings.googleDisconnected = false;
-    db.settings.googleDriveFolderId = folderId;
-    db.settings.googleDriveFolderUrl = folderUrl;
-    db.settings.googleSheetId = sheetId;
-    db.settings.googleSheetUrl = sheetUrl;
-    db.settings.updatedAt = nowIso();
+    // Never overwrite a populated existing Google Sheet when local DB has 0 projects (e.g., after container reset)
+    // unless caller explicitly passed mode === 'overwrite'
+    const shouldInspectExistingSheet = !createdSheet && b.mode !== 'overwrite';
+    if (shouldInspectExistingSheet) {
+      const sheetInfo = await inspectSpreadsheetHasData(googleToken, sheetId);
+      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings))) {
+        const imported = await readDatabaseFromSheets(googleToken, sheetId);
+        applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
+        importedFromSheet = true;
+      }
+    }
 
-    const syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
-    await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
-    db.settings.googleLastSyncedAt = nowIso();
+    let syncedFilesCount = 0;
+    if (!importedFromSheet) {
+      db.settings.googleDisconnected = false;
+      db.settings.googleDriveFolderId = folderId;
+      db.settings.googleDriveFolderUrl = folderUrl;
+      db.settings.googleSheetId = sheetId;
+      db.settings.googleSheetUrl = sheetUrl;
+      db.settings.updatedAt = nowIso();
+
+      syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
+      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+      db.settings.googleLastSyncedAt = nowIso();
+    }
 
     addAuditLog(
       db,
       user,
-      'เชื่อมต่อ Google Sheets & Drive',
-      `สร้าง/ซิงค์ฐานข้อมูล Google Sheets (${sheetId}) และโฟลเดอร์ Google Drive (${folderId}) เรียบร้อย`,
+      importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheets' : 'เชื่อมต่อ Google Sheets & Drive',
+      importedFromSheet
+        ? `ดึงข้อมูลจาก Google Sheet (${sheetId}) กลับเข้าสู่ระบบ (${db.projects.length} โครงการ)`
+        : `สร้าง/ซิงค์ฐานข้อมูล Google Sheets (${sheetId}) และโฟลเดอร์ Google Drive (${folderId}) เรียบร้อย`,
       sheetId
     );
     await saveDb(db, { skipAutoGoogleSync: true });
 
     res.json({
       success: true,
-      message: createdSheet || createdFolder
-        ? 'สร้าง Google Sheet และโฟลเดอร์ Google Drive พร้อมนำข้อมูลทั้งหมดเข้าเรียบร้อยแล้ว'
-        : 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive เรียบร้อยแล้ว',
+      message: importedFromSheet
+        ? `ดึงข้อมูลเดิมจาก Google Sheet กลับเข้าสู่ระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ)`
+        : createdSheet || createdFolder
+          ? 'สร้าง Google Sheet และโฟลเดอร์ Google Drive พร้อมนำข้อมูลทั้งหมดเข้าเรียบร้อยแล้ว'
+          : 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive เรียบร้อยแล้ว',
       data: {
         settings: toPublicSettings(db),
         createdSheet,
         createdFolder,
+        importedFromSheet,
         syncedFilesCount,
       },
     });

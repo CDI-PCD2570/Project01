@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Database,
+  DownloadCloud,
   ExternalLink,
   FolderOpen,
   Link2,
@@ -63,12 +64,14 @@ export function GoogleWorkspacePanel({
   settings,
   googleAuth,
   onSettingsSaved,
+  onDataRestored,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
   googleAuth: GoogleAuthSnapshot;
   onSettingsSaved: (updated: PublicSettings) => void;
+  onDataRestored?: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
   const [signingIn, setSigningIn] = useState(false);
@@ -77,7 +80,9 @@ export function GoogleWorkspacePanel({
   const [manualSheetId, setManualSheetId] = useState(settings.googleSheetId || '');
   const [manualFolderId, setManualFolderId] = useState(settings.googleDriveFolderId || '');
 
-  const [confirmMode, setConfirmMode] = useState<null | 'provision' | 'sync' | 'manual' | 'disconnect'>(null);
+  const [confirmMode, setConfirmMode] = useState<
+    null | 'provision' | 'sync' | 'import' | 'manualImport' | 'manualOverwrite' | 'disconnect'
+  >(null);
 
   const hasTargets = Boolean(settings.googleSheetId && settings.googleDriveFolderId);
 
@@ -85,7 +90,7 @@ export function GoogleWorkspacePanel({
     setSigningIn(true);
     try {
       await googleSignIn();
-      notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ', 'พร้อมสร้างและซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive');
+      notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ', 'พร้อมซิงค์ข้อมูลอัตโนมัติไปยัง Google Sheets และ Google Drive');
     } catch (err) {
       notify(
         'error',
@@ -109,18 +114,19 @@ export function GoogleWorkspacePanel({
 
     setBusyAction(true);
     try {
-      if (mode === 'provision' || mode === 'manual') {
+      if (mode === 'provision' || mode === 'manualOverwrite') {
         const res = await apiFetch<{
           settings: PublicSettings;
           createdSheet: boolean;
           createdFolder: boolean;
+          importedFromSheet?: boolean;
           syncedFilesCount: number;
         }>('/api/google/provision', {
           method: 'POST',
           body: JSON.stringify(
-            mode === 'manual'
-              ? { sheetId: manualSheetId.trim(), folderId: manualFolderId.trim() }
-              : {}
+            mode === 'manualOverwrite'
+              ? { sheetId: manualSheetId.trim(), folderId: manualFolderId.trim(), mode: 'overwrite' }
+              : { mode: 'auto' }
           ),
         });
         if (!res.success || !res.data) {
@@ -131,7 +137,34 @@ export function GoogleWorkspacePanel({
         setManualSheetId(res.data.settings.googleSheetId || '');
         setManualFolderId(res.data.settings.googleDriveFolderId || '');
         setShowManualIds(false);
-        notify('success', 'บันทึกไปยัง Google Sheets & Drive สำเร็จ', res.message);
+        if (res.data.importedFromSheet && onDataRestored) {
+          await onDataRestored();
+        }
+        notify('success', res.data.importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheet สำเร็จ' : 'บันทึกไปยัง Google Sheets & Drive สำเร็จ', res.message);
+      } else if (mode === 'import' || mode === 'manualImport') {
+        const res = await apiFetch<{
+          settings: PublicSettings;
+          counts: { projects: number; activities: number; expenses: number; files: number };
+        }>('/api/google/import', {
+          method: 'POST',
+          body: JSON.stringify(
+            mode === 'manualImport'
+              ? { sheetId: manualSheetId.trim(), folderId: manualFolderId.trim() }
+              : {}
+          ),
+        });
+        if (!res.success || !res.data) {
+          notify('error', 'ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ', res.message);
+          return;
+        }
+        onSettingsSaved(res.data.settings);
+        setManualSheetId(res.data.settings.googleSheetId || '');
+        setManualFolderId(res.data.settings.googleDriveFolderId || '');
+        setShowManualIds(false);
+        if (onDataRestored) {
+          await onDataRestored();
+        }
+        notify('success', 'ดึงข้อมูลจาก Google Sheet กลับเข้าระบบสำเร็จ', res.message);
       } else if (mode === 'sync') {
         const res = await apiFetch<{ settings: PublicSettings; syncedFilesCount: number }>('/api/google/sync', {
           method: 'POST',
@@ -161,28 +194,37 @@ export function GoogleWorkspacePanel({
   const confirmCopy = (() => {
     if (confirmMode === 'provision') {
       return {
-        title: 'ยืนยันสร้าง Google Sheet และ Google Drive อัตโนมัติ',
+        title: 'ยืนยันสร้าง/เชื่อมต่อ Google Sheet และ Google Drive',
         message:
-          'ระบบจะสร้างโฟลเดอร์หลักใน Google Drive พร้อมโครงสร้างโฟลเดอร์ (ฝ่ายงาน > ปีงบประมาณ > โครงการ), สร้างไฟล์ Google Sheets 10 แท็บ และอัปโหลดข้อมูลพร้อมไฟล์เอกสารทั้งหมดที่มีอยู่ขึ้น Google ของท่านทันที ต้องการดำเนินการหรือไม่?',
-        label: 'ยืนยันสร้างและซิงค์ข้อมูล',
+          'ระบบจะสร้างหรือตรวจสอบโฟลเดอร์ Google Drive และไฟล์ Google Sheets (10 แท็บ) ในบัญชี Google ของท่าน หาก Sheet เดิมมีข้อมูลอยู่แล้วและระบบยังว่าง ระบบจะนำเข้าข้อมูลเดิมกลับมาให้อัตโนมัติ ต้องการดำเนินการหรือไม่?',
+        label: 'ยืนยันเชื่อมต่อ',
         tone: 'primary' as const,
       };
     }
     if (confirmMode === 'sync') {
       return {
-        title: 'ยืนยันซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive',
+        title: 'ยืนยันบันทึกข้อมูลจากเว็บขึ้น Google Sheets',
         message:
-          'ระบบจะอัปเดตข้อมูลทั้ง 10 แท็บใน Google Sheets ให้ตรงกับฐานข้อมูลล่าสุด และอัปโหลดเอกสารที่ยังไม่มีบน Google Drive เพิ่มเติม ต้องการดำเนินการหรือไม่?',
+          'ระบบจะอัปเดตข้อมูลทั้ง 10 แท็บใน Google Sheets ให้ตรงกับข้อมูลล่าสุดในเว็บ และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?',
         label: 'ยืนยันซิงค์ข้อมูล',
         tone: 'primary' as const,
       };
     }
-    if (confirmMode === 'manual') {
+    if (confirmMode === 'import' || confirmMode === 'manualImport') {
       return {
-        title: 'ยืนยันเชื่อมต่อ Google Sheet / Drive ID ที่ระบุ',
+        title: 'ยืนยันดึงข้อมูลจาก Google Sheet กลับเข้าสู่ระบบ',
         message:
-          'ระบบจะตรวจสอบสิทธิ์เข้าถึง Sheet ID และ Folder ID ที่ระบุ แล้วเขียนข้อมูลทั้ง 10 แท็บทับลงใน Google Sheet ดังกล่าว ต้องการดำเนินการหรือไม่?',
-        label: 'ยืนยันเชื่อมต่อและเขียนข้อมูล',
+          'ระบบจะอ่านข้อมูลทั้งหมด (การตั้งค่า ฝ่ายงาน ผู้ใช้ โครงการ กิจกรรม เบิกจ่าย ความก้าวหน้า รายงาน และไฟล์) จาก Google Sheet ที่ระบุมาแทนที่ข้อมูลในเว็บ (รหัสผ่านเดิมของผู้ใช้จะยังคงอยู่) ต้องการดำเนินการหรือไม่?',
+        label: 'ดึงข้อมูลเข้าสู่ระบบ',
+        tone: 'primary' as const,
+      };
+    }
+    if (confirmMode === 'manualOverwrite') {
+      return {
+        title: 'ยืนยันเชื่อมต่อและเขียนข้อมูลจากเว็บทับลง Sheet ที่ระบุ',
+        message:
+          'ระบบจะตรวจสอบสิทธิ์เข้าถึง Sheet ID และ Folder ID ที่ระบุ แล้วเขียนข้อมูลจากเว็บแอปปัจจุบันทับลงใน Google Sheet ดังกล่าว ต้องการดำเนินการหรือไม่?',
+        label: 'ยืนยันเขียนข้อมูลขึ้น Sheet',
         tone: 'warning' as const,
       };
     }
@@ -204,10 +246,10 @@ export function GoogleWorkspacePanel({
           </div>
           <div>
             <h3 className="font-mitr font-semibold text-base text-[#262626]">
-              ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive อัตโนมัติ
+              ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive
             </h3>
             <p className="text-xs text-[#777777] mt-0.5 leading-relaxed">
-              สร้างไฟล์ Google Sheets (10 แท็บ) และโฟลเดอร์ Google Drive อัตโนมัติ พร้อมซิงค์ข้อมูลโครงการ งบประมาณ เบิกจ่าย และเอกสารแบบเรียลไทม์
+              รองรับทั้งการบันทึกอัตโนมัติขึ้น Google Sheets / Google Drive และการดึงข้อมูลเดิมจาก Google Sheets กลับเข้าสู่ระบบได้ตลอดเวลา
             </p>
           </div>
         </div>
@@ -295,9 +337,11 @@ export function GoogleWorkspacePanel({
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div className="text-xs text-[#777777]">
-          {settings.googleLastSyncedAt
-            ? `ซิงค์ล่าสุด: ${formatThaiDateTime(settings.googleLastSyncedAt)}`
-            : 'เชื่อมต่อบัญชี Google แล้วกดสร้างอัตโนมัติได้เลย (ไม่ต้องตั้งค่า ID เอง)'}
+          {hasTargets && !googleAuth.connected
+            ? 'หากรีเฟรชหน้าเว็บ กรุณากด “Sign in with Google” เพื่อเปิดใช้การซิงค์อัตโนมัติไปยัง Google Sheets ต่อเนื่อง'
+            : settings.googleLastSyncedAt
+              ? `ซิงค์ล่าสุด: ${formatThaiDateTime(settings.googleLastSyncedAt)}`
+              : 'เชื่อมต่อบัญชี Google แล้วกดสร้างอัตโนมัติได้เลย (ไม่ต้องตั้งค่า ID เอง)'}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -321,7 +365,19 @@ export function GoogleWorkspacePanel({
               className="btn-pastel btn-primary px-4 py-2 text-xs"
             >
               {busyAction ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              ซิงค์ข้อมูลทั้งหมดเดี๋ยวนี้
+              บันทึกขึ้น Google Sheet เดี๋ยวนี้
+            </button>
+          )}
+
+          {googleAuth.connected && settings.googleSheetId && user.role === 'admin' && (
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => setConfirmMode('import')}
+              className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+            >
+              <DownloadCloud className="w-3.5 h-3.5 text-[#745CE9]" />
+              ดึงข้อมูลจาก Sheet เข้าระบบ
             </button>
           )}
 
@@ -354,7 +410,7 @@ export function GoogleWorkspacePanel({
       {showManualIds && googleAuth.connected && (
         <div className="p-4 rounded-[16px] bg-[#F8F8F6] border border-[#ECECEC] space-y-3">
           <p className="text-xs font-medium text-[#262626]">
-            เชื่อมกับ Google Sheet ID หรือ Google Drive Folder ID ที่มีอยู่แล้ว (เว้นว่างช่องใดระบบจะสร้างให้อัตโนมัติ)
+            เชื่อมกับ Google Sheet ID หรือ Google Drive Folder ID ที่มีอยู่แล้ว
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
@@ -372,7 +428,7 @@ export function GoogleWorkspacePanel({
               className="px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-white text-xs"
             />
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowManualIds(false)}
@@ -380,13 +436,24 @@ export function GoogleWorkspacePanel({
             >
               ปิด
             </button>
+            {user.role === 'admin' && manualSheetId.trim() && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setConfirmMode('manualImport')}
+                className="btn-pastel btn-primary px-4 py-1.5 text-xs"
+              >
+                <DownloadCloud className="w-3.5 h-3.5" />
+                ดึงข้อมูลจาก Sheet เข้าสู่ระบบ
+              </button>
+            )}
             <button
               type="button"
               disabled={busyAction}
-              onClick={() => setConfirmMode('manual')}
+              onClick={() => setConfirmMode('manualOverwrite')}
               className="btn-pastel btn-success px-4 py-1.5 text-xs"
             >
-              ตรวจสอบและนำข้อมูลเข้า
+              บันทึกข้อมูลจากเว็บขึ้น Sheet
             </button>
           </div>
         </div>
@@ -404,3 +471,4 @@ export function GoogleWorkspacePanel({
     </div>
   );
 }
+
