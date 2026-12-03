@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, setAuthToken } from './lib/api';
-import { initGoogleAuth, subscribeGoogleAuth, googleSignIn } from './lib/googleAuth';
+import { initGoogleAuth, subscribeGoogleAuth, googleSignIn, GoogleUnauthorizedDomainError } from './lib/googleAuth';
 import type { GoogleAuthSnapshot } from './lib/googleAuth';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
 import { DepartmentsView, LogsView, SettingsView, UsersView } from './components/AdminViews';
@@ -198,6 +198,7 @@ export default function App() {
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [googleDomainError, setGoogleDomainError] = useState<{ hostname: string; consoleUrl: string } | null>(null);
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -280,6 +281,7 @@ export default function App() {
 
   const handleHeaderGoogleSignIn = async () => {
     setGoogleSigningIn(true);
+    setGoogleDomainError(null);
     try {
       await googleSignIn();
       notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ');
@@ -287,6 +289,9 @@ export default function App() {
         setGoogleConfirmMode('provision');
       }
     } catch (err) {
+      if (err instanceof GoogleUnauthorizedDomainError) {
+        setGoogleDomainError({ hostname: err.hostname, consoleUrl: err.consoleUrl });
+      }
       notify(
         'error',
         'เชื่อมต่อบัญชี Google ไม่สำเร็จ',
@@ -656,6 +661,48 @@ export default function App() {
             </div>
           </div>
         </header>
+
+        {/* Google Unauthorized Domain Helper Banner */}
+        {googleDomainError && !googleAuth.connected && (
+          <div className="no-print mx-3 sm:mx-6 mt-3 rounded-[16px] bg-rose-50 border border-rose-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900">
+            <div className="space-y-1 min-w-0">
+              <p className="font-mitr font-medium text-rose-800">
+                โดเมน &ldquo;{googleDomainError.hostname}&rdquo; ยังไม่ได้รับอนุญาตใน Firebase Authentication (auth/unauthorized-domain)
+              </p>
+              <p className="text-rose-700 leading-relaxed">
+                เพิ่มชื่อโดเมนนี้ใน Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains (หากใช้งานบน Vercel ควรเข้าผ่านโดเมนหลักที่อนุญาตไว้)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(googleDomainError.hostname);
+                  notify('info', 'คัดลอกโดเมนแล้ว', googleDomainError.hostname);
+                }}
+                className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+              >
+                คัดลอกโดเมน
+              </button>
+              <a
+                href={googleDomainError.consoleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-pastel btn-danger px-3 py-1.5 text-xs"
+              >
+                ตั้งค่า Authorized Domains
+              </a>
+              <button
+                type="button"
+                onClick={() => setGoogleDomainError(null)}
+                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
+                aria-label="ปิด"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Google Auto-Sync Reconnect Bar (visible on desktop & mobile when OAuth token is not active in session) */}
         {!googleAuth.connected && (settings.googleSheetId || settings.isEphemeralServerless) && (

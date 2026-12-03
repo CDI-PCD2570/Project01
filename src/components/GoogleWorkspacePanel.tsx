@@ -12,7 +12,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { apiFetch, formatThaiDateTime } from '../lib/api';
-import { googleSignIn, googleSignOut } from '../lib/googleAuth';
+import { GoogleUnauthorizedDomainError, googleSignIn, googleSignOut } from '../lib/googleAuth';
 import type { GoogleAuthSnapshot } from '../lib/googleAuth';
 import type { PublicSettings, UserRecord } from '../types';
 import { ConfirmationModal } from './UiKit';
@@ -79,6 +79,7 @@ export function GoogleWorkspacePanel({
   const [showManualIds, setShowManualIds] = useState(false);
   const [manualSheetId, setManualSheetId] = useState(settings.googleSheetId || '');
   const [manualFolderId, setManualFolderId] = useState(settings.googleDriveFolderId || '');
+  const [domainErrorInfo, setDomainErrorInfo] = useState<{ hostname: string; consoleUrl: string } | null>(null);
 
   const [confirmMode, setConfirmMode] = useState<
     null | 'provision' | 'sync' | 'import' | 'manualImport' | 'manualOverwrite' | 'disconnect'
@@ -88,10 +89,14 @@ export function GoogleWorkspacePanel({
 
   const handleSignIn = async () => {
     setSigningIn(true);
+    setDomainErrorInfo(null);
     try {
       await googleSignIn();
       notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ', 'พร้อมซิงค์ข้อมูลอัตโนมัติไปยัง Google Sheets และ Google Drive');
     } catch (err) {
+      if (err instanceof GoogleUnauthorizedDomainError) {
+        setDomainErrorInfo({ hostname: err.hostname, consoleUrl: err.consoleUrl });
+      }
       notify(
         'error',
         'เชื่อมต่อบัญชี Google ไม่สำเร็จ',
@@ -289,6 +294,41 @@ export function GoogleWorkspacePanel({
           )}
         </div>
       </div>
+
+      {domainErrorInfo && (
+        <div className="rounded-[16px] bg-rose-50 border border-rose-200 p-4 space-y-2 text-xs text-rose-900">
+          <p className="font-mitr font-medium text-sm text-rose-800">
+            โดเมนปัจจุบันยังไม่ได้รับอนุญาตให้เข้าสู่ระบบ Google (auth/unauthorized-domain)
+          </p>
+          <p className="leading-relaxed">
+            กรุณาเปิด <strong>Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains</strong> แล้วเพิ่มโดเมนนี้:{' '}
+            <code className="px-2 py-0.5 rounded-md bg-white border border-rose-200 font-mono text-[11px] select-all">
+              {domainErrorInfo.hostname}
+            </code>
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(domainErrorInfo.hostname);
+                notify('info', 'คัดลอกชื่อโดเมนแล้ว', domainErrorInfo.hostname);
+              }}
+              className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+            >
+              คัดลอกโดเมน
+            </button>
+            <a
+              href={domainErrorInfo.consoleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-pastel btn-danger px-3 py-1.5 text-xs"
+            >
+              เปิดตั้งค่า Firebase Authorized Domains
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Current Linked Google Sheet & Folder Status */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
