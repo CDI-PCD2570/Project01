@@ -9,7 +9,11 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 
 async function startServer() {
-  await initStorage();
+  // Warm storage and Google Sheets sync in the background so port 3000 binds immediately;
+  // /api middleware awaits initStorage() on the first API request.
+  initStorage().catch(() => {
+    // non-fatal background warm-up
+  });
 
   const isStartScript = process.env.npm_lifecycle_event === 'start';
   const useVite = process.env.NODE_ENV !== 'production' && !isStartScript;

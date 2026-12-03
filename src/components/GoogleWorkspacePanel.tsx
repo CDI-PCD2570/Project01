@@ -269,8 +269,8 @@ export function GoogleWorkspacePanel({
               <CheckCircle2 className="w-4 h-4 text-[#26B96E] shrink-0" />
               <span className="text-xs text-emerald-900 font-medium">
                 {syncMode === 'apps-script'
-                  ? 'พร้อมซิงค์อัตโนมัติ (Apps Script)'
-                  : 'พร้อมซิงค์อัตโนมัติ (Service Account)'}
+                  ? 'เชื่อมต่อ Google Apps Script แล้ว (ซิงค์อัตโนมัติ)'
+                  : 'เชื่อมต่อ Service Account แล้ว (ซิงค์อัตโนมัติ)'}
               </span>
             </div>
           ) : (
