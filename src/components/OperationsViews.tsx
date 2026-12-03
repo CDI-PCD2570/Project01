@@ -42,7 +42,7 @@ import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator
 
 function canEditProject(user: UserRecord | undefined, p: ProjectRecord | undefined): boolean {
   if (!user || !p) return false;
-  if (user.role === 'admin') return true;
+  if (user.role === 'admin' || user.userId === 'PUBLIC-USER') return true;
   if (user.role === 'head' && p.departmentId === user.departmentId) return true;
   return (
     p.responsibleUserId === user.userId ||
@@ -1472,7 +1472,7 @@ export function ProgressView({
                           </button>
                         </>
                       )}
-                      {(user.role === 'head' || user.role === 'admin') && (
+                      {(user.userId === 'PUBLIC-USER' || user.role === 'head' || user.role === 'admin') && (
                         <button
                           type="button"
                           onClick={() => {

@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData } from '../lib/api';
+import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData, isApiCacheFresh } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
 import { SkeletonCards, SkeletonTable, StatusIndicator } from './UiKit';
@@ -75,7 +75,9 @@ export function DashboardView({
     if (cached) {
       setData(cached);
       setLoading(false);
-      void loadDashboard(fiscalYear, departmentId, status, true);
+      if (!isApiCacheFresh(url, 3500)) {
+        void loadDashboard(fiscalYear, departmentId, status, true);
+      }
     } else {
       void loadDashboard(fiscalYear, departmentId, status, data !== null);
     }

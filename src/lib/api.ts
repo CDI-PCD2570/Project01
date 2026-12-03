@@ -4,11 +4,22 @@ import type { ApiResponse } from '../types';
 let authToken: string | null = null;
 
 // In-memory SWR GET cache + in-flight deduplication for zero-latency tab navigation
-const getCache = new Map<string, unknown>();
+const getCache = new Map<string, { data: unknown; ts: number }>();
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
 export function getCachedApiData<T>(url: string): T | undefined {
-  return getCache.has(url) ? (getCache.get(url) as T) : undefined;
+  return getCache.has(url) ? (getCache.get(url)!.data as T) : undefined;
+}
+
+export function setCachedApiData(url: string, data: unknown): void {
+  if (data !== undefined) {
+    getCache.set(url, { data, ts: Date.now() });
+  }
+}
+
+export function isApiCacheFresh(url: string, maxAgeMs = 4000): boolean {
+  const entry = getCache.get(url);
+  return Boolean(entry && Date.now() - entry.ts < maxAgeMs);
 }
 
 export function invalidateApiCache(prefix?: string): void {
@@ -40,7 +51,6 @@ export function getAuthToken(): string | null {
 }
 
 export function preloadApiGet<T = unknown>(url: string): void {
-  if (!authToken) return;
   if (getCache.has(url) || inflightGets.has(url)) return;
   void apiFetch<T>(url);
 }
@@ -89,7 +99,7 @@ async function executeApiFetch<T = unknown>(
 
     if (json.success && !url.startsWith('/api/realtime/')) {
       if (method === 'GET' && json.data !== undefined) {
-        getCache.set(url, json.data);
+        getCache.set(url, { data: json.data, ts: Date.now() });
       } else if (method !== 'GET') {
         invalidateApiCache();
       }

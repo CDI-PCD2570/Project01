@@ -298,15 +298,16 @@ export function ProjectDetailView({
   }
 
   const { project, activities, expenses, progress, files } = bundle;
+  const isOpenMode = user.userId === 'PUBLIC-USER' || user.role === 'admin';
   const canMutate =
-    user.role === 'admin' ||
+    isOpenMode ||
     (user.role === 'head' && project.departmentId === user.departmentId) ||
     project.responsibleUserId === user.userId ||
     project.createdBy === user.userId ||
     (project.coResponsible || '').includes(user.fullName);
 
   const canReview =
-    user.role === 'admin' || (user.role === 'head' && project.departmentId === user.departmentId);
+    isOpenMode || (user.role === 'head' && project.departmentId === user.departmentId);
 
   const openEditProjectModal = () => {
     setProjForm({
@@ -1886,7 +1887,7 @@ export function ProjectDetailView({
               <label className="block text-xs font-medium text-[#262626] mb-1">ฝ่ายงาน *</label>
               <select
                 value={projForm.departmentId}
-                disabled={user.role !== 'admin'}
+                disabled={!isOpenMode}
                 onChange={(e) => setProjForm({ ...projForm, departmentId: e.target.value })}
                 className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm disabled:opacity-65"
               >
@@ -1913,37 +1914,30 @@ export function ProjectDetailView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รับผิดชอบโครงการ *</label>
-              {user.role === 'user' || users.length === 0 ? (
-                <input
-                  type="text"
-                  value={projForm.responsibleName}
-                  onChange={(e) => setProjForm({ ...projForm, responsibleName: e.target.value })}
-                  className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
-                  required
-                />
-              ) : (
-                <select
-                  value={projForm.responsibleUserId}
-                  onChange={(e) => {
-                    const picked = users.find((u) => u.userId === e.target.value);
-                    setProjForm({
-                      ...projForm,
-                      responsibleUserId: e.target.value,
-                      responsibleName: picked?.fullName || projForm.responsibleName,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
-                >
-                  {!users.some((u) => u.userId === projForm.responsibleUserId) && projForm.responsibleUserId && (
-                    <option value={projForm.responsibleUserId}>{projForm.responsibleName || projForm.responsibleUserId}</option>
-                  )}
-                  {users.map((u) => (
-                    <option key={u.userId} value={u.userId}>
-                      {u.fullName} ({u.departmentName})
-                    </option>
-                  ))}
-                </select>
-              )}
+              <input
+                type="text"
+                list="detail-staff-datalist"
+                value={projForm.responsibleName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const matched = users.find((u) => u.fullName === val.trim());
+                  setProjForm({
+                    ...projForm,
+                    responsibleName: val,
+                    responsibleUserId: matched?.userId || projForm.responsibleUserId || 'PUBLIC-USER',
+                  });
+                }}
+                placeholder="เลือกจากรายชื่อหรือพิมพ์ชื่อผู้รับผิดชอบ"
+                className="w-full px-3 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
+                required
+              />
+              <datalist id="detail-staff-datalist">
+                {users.map((u) => (
+                  <option key={u.userId} value={u.fullName}>
+                    {u.departmentName}
+                  </option>
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#262626] mb-1">ผู้ร่วมรับผิดชอบ</label>

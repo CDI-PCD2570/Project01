@@ -95,14 +95,16 @@ export function ProjectsView({
   const [deleteTarget, setDeleteTarget] = useState<ProjectRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const isOpenMode = user.userId === 'PUBLIC-USER' || user.role === 'admin';
+
   const buildInitialForm = (): ProjectFormState => ({
     projectCode: `PRJ-${settings.defaultFiscalYear}-${String(projects.length + 1).padStart(3, '0')}`,
     name: '',
     fiscalYear: settings.defaultFiscalYear || settings.fiscalYears[0] || '2569',
     planName: '',
     departmentId: user.departmentId || departments[0]?.departmentId || '',
-    responsibleUserId: user.userId,
-    responsibleName: user.fullName,
+    responsibleUserId: user.userId === 'PUBLIC-USER' ? users[0]?.userId || 'PUBLIC-USER' : user.userId,
+    responsibleName: user.userId === 'PUBLIC-USER' ? users[0]?.fullName || 'ผู้รับผิดชอบโครงการ' : user.fullName,
     coResponsible: '',
     rationale: '',
     objectives: '',
@@ -149,7 +151,7 @@ export function ProjectsView({
   });
 
   const canEditProject = (p: ProjectRecord) => {
-    if (user.role === 'admin') return true;
+    if (isOpenMode) return true;
     if (user.role === 'head' && p.departmentId === user.departmentId) return true;
     return (
       p.responsibleUserId === user.userId ||
@@ -369,7 +371,7 @@ export function ProjectsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {(user.role === 'head' || user.role === 'admin') && (
+          {(isOpenMode || user.role === 'head') && (
             <button
               type="button"
               onClick={handleExportDepartment}
@@ -727,7 +729,7 @@ export function ProjectsView({
               <label className="block text-xs font-medium text-[#262626] mb-1">ฝ่ายงาน *</label>
               <select
                 value={form.departmentId}
-                disabled={user.role !== 'admin'}
+                disabled={!isOpenMode}
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none disabled:opacity-65"
               >
@@ -756,37 +758,30 @@ export function ProjectsView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#262626] mb-1">ผู้รับผิดชอบโครงการ *</label>
-              {user.role === 'user' ? (
-                <input
-                  type="text"
-                  value={form.responsibleName}
-                  onChange={(e) => setForm({ ...form, responsibleName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
-                  required
-                />
-              ) : (
-                <select
-                  value={form.responsibleUserId}
-                  onChange={(e) => {
-                    const picked = users.find((u) => u.userId === e.target.value);
-                    setForm({
-                      ...form,
-                      responsibleUserId: e.target.value,
-                      responsibleName: picked?.fullName || form.responsibleName,
-                    });
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
-                >
-                  {!users.some((u) => u.userId === form.responsibleUserId) && form.responsibleUserId && (
-                    <option value={form.responsibleUserId}>{form.responsibleName || form.responsibleUserId}</option>
-                  )}
-                  {users.map((u) => (
-                    <option key={u.userId} value={u.userId}>
-                      {u.fullName} ({u.departmentName})
-                    </option>
-                  ))}
-                </select>
-              )}
+              <input
+                type="text"
+                list="projects-staff-datalist"
+                value={form.responsibleName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const matched = users.find((u) => u.fullName === val.trim());
+                  setForm({
+                    ...form,
+                    responsibleName: val,
+                    responsibleUserId: matched?.userId || form.responsibleUserId || 'PUBLIC-USER',
+                  });
+                }}
+                placeholder="เลือกจากรายชื่อหรือพิมพ์ชื่อผู้รับผิดชอบ"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm focus:bg-white focus:outline-none"
+                required
+              />
+              <datalist id="projects-staff-datalist">
+                {users.map((u) => (
+                  <option key={u.userId} value={u.fullName}>
+                    {u.departmentName}
+                  </option>
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#262626] mb-1">ผู้ร่วมรับผิดชอบ</label>

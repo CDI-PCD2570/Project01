@@ -11,26 +11,33 @@ import {
   History,
   LayoutDashboard,
   ListChecks,
+  Lock,
   LogOut,
   Menu,
   Receipt,
   RefreshCw,
   Settings as SettingsIcon,
+  ShieldCheck,
   TrendingUp,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
-import { apiFetch, getAuthToken, preloadApiGet, setAuthToken } from './lib/api';
+import {
+  apiFetch,
+  getAuthToken,
+  preloadApiGet,
+  setAuthToken,
+  setCachedApiData,
+} from './lib/api';
 import {
   emitRealtimeRefresh,
   setLastKnownRevision,
   startRealtimeSync,
   stopRealtimeSync,
 } from './lib/realtime';
-import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
-import { LoginView } from './components/LoginView';
-import { ConfirmationModal, LoadingOverlay, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
+import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from './types';
+import { AdminUnlockPanel, LoginView } from './components/LoginView';
+import { ConfirmationModal, LoadingOverlay, Modal, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
@@ -46,7 +53,6 @@ const ExpensesView = lazy(() => import('./components/OperationsViews').then((m) 
 const ProgressView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ProgressView })));
 const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
 const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
-const UsersView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.UsersView })));
 const DepartmentsView = lazy(() =>
   import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
 );
@@ -63,24 +69,29 @@ type ActiveView =
   | 'progress'
   | 'reports'
   | 'files'
-  | 'users'
   | 'departments'
   | 'settings'
   | 'logs';
 
-function preloadViewAssets(viewId: ActiveView, user: UserRecord | null): void {
+const PUBLIC_USER: UserRecord = {
+  userId: 'PUBLIC-USER',
+  username: 'public',
+  fullName: 'ผู้ใช้งานทั่วไป',
+  position: 'ผู้ปฏิบัติงาน',
+  departmentId: '',
+  departmentName: 'ทุกฝ่ายงาน',
+  role: 'user',
+  status: 'active',
+  createdAt: '',
+  updatedAt: '',
+};
+
+function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
   switch (viewId) {
-    case 'dashboard': {
+    case 'dashboard':
       void import('./components/DashboardView');
-      if (user) {
-        const dashUrl =
-          user.role === 'head'
-            ? `/api/dashboard?departmentId=${encodeURIComponent(user.departmentId)}`
-            : '/api/dashboard?';
-        preloadApiGet(dashUrl);
-      }
+      preloadApiGet('/api/dashboard?');
       break;
-    }
     case 'projects':
       void import('./components/ProjectsView');
       preloadApiGet('/api/projects');
@@ -117,10 +128,6 @@ function preloadViewAssets(viewId: ActiveView, user: UserRecord | null): void {
       void import('./components/ReportsView');
       preloadApiGet('/api/projects');
       break;
-    case 'users':
-      void import('./components/AdminViews');
-      preloadApiGet('/api/users');
-      break;
     case 'departments':
       void import('./components/AdminViews');
       preloadApiGet('/api/departments');
@@ -130,7 +137,7 @@ function preloadViewAssets(viewId: ActiveView, user: UserRecord | null): void {
       break;
     case 'logs':
       void import('./components/AdminViews');
-      preloadApiGet('/api/logs');
+      if (isAdmin) preloadApiGet('/api/logs');
       break;
   }
 }
@@ -142,7 +149,7 @@ interface MenuItem {
   activeGrad: string;
   pastelBg: string;
   accentText: string;
-  roles: UserRole[];
+  adminOnly?: boolean;
 }
 
 const MENU_ITEMS: MenuItem[] = [
@@ -153,7 +160,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-orange text-white shadow-[0_8px_18px_-4px_rgba(255,138,36,0.4)]',
     pastelBg: 'hover:bg-[#FF8A24]/10',
     accentText: 'text-[#FF8A24]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'projects',
@@ -162,7 +168,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'activities',
@@ -171,7 +176,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-orange text-white shadow-[0_8px_18px_-4px_rgba(255,138,36,0.4)]',
     pastelBg: 'hover:bg-[#FF8A24]/10',
     accentText: 'text-[#FF8A24]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'budgets',
@@ -180,7 +184,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-green text-white shadow-[0_8px_18px_-4px_rgba(38,185,110,0.4)]',
     pastelBg: 'hover:bg-[#26B96E]/10',
     accentText: 'text-[#26B96E]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'expenses',
@@ -189,7 +192,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-blue text-white shadow-[0_8px_18px_-4px_rgba(55,123,234,0.4)]',
     pastelBg: 'hover:bg-[#377BEA]/10',
     accentText: 'text-[#377BEA]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'progress',
@@ -198,7 +200,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-teal text-white shadow-[0_8px_18px_-4px_rgba(32,191,193,0.4)]',
     pastelBg: 'hover:bg-[#20BFC1]/10',
     accentText: 'text-[#20BFC1]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'reports',
@@ -207,7 +208,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-pink text-white shadow-[0_8px_18px_-4px_rgba(237,67,139,0.4)]',
     pastelBg: 'hover:bg-[#ED438B]/10',
     accentText: 'text-[#ED438B]',
-    roles: ['user', 'head', 'admin'],
   },
   {
     id: 'files',
@@ -216,16 +216,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-teal text-white shadow-[0_8px_18px_-4px_rgba(32,191,193,0.4)]',
     pastelBg: 'hover:bg-[#20BFC1]/10',
     accentText: 'text-[#20BFC1]',
-    roles: ['user', 'head', 'admin'],
-  },
-  {
-    id: 'users',
-    label: 'ผู้ใช้งานระบบ',
-    icon: Users,
-    activeGrad: 'grad-blue text-white shadow-[0_8px_18px_-4px_rgba(55,123,234,0.4)]',
-    pastelBg: 'hover:bg-[#377BEA]/10',
-    accentText: 'text-[#377BEA]',
-    roles: ['admin'],
   },
   {
     id: 'departments',
@@ -234,7 +224,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    roles: ['admin'],
   },
   {
     id: 'settings',
@@ -243,7 +232,7 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    roles: ['admin'],
+    adminOnly: true,
   },
   {
     id: 'logs',
@@ -252,15 +241,26 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    roles: ['admin'],
+    adminOnly: true,
   },
 ];
+
+interface StartupPayload {
+  settings: PublicSettings;
+  departments: DepartmentRecord[];
+  users: UserRecord[];
+  notifications: DashboardData['notifications'];
+  dashboard: DashboardData;
+  authUser: UserRecord | null;
+  isAdmin: boolean;
+  revision?: string;
+}
 
 export default function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
   const [users, setUsers] = useState<UserRecord[]>([]);
-  const [currentUser, setCurrentUser] = useState<UserRecord | null>(null);
+  const [adminUser, setAdminUser] = useState<UserRecord | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -276,6 +276,10 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+
+  const isAdmin = Boolean(adminUser);
+  const activeActor = adminUser || PUBLIC_USER;
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -288,82 +292,86 @@ export default function App() {
     []
   );
 
-  const loadBootstrap = useCallback(async (options?: { silent?: boolean }) => {
-    const silent = Boolean(options?.silent);
-    if (!silent) {
-      setBootLoading(true);
-      setBootError(null);
+  const applyStartupPayload = useCallback((data: StartupPayload) => {
+    setSettings(data.settings);
+    setDepartments(data.departments);
+    setUsers(data.users);
+    setNotifications(data.notifications);
+    setCachedApiData('/api/dashboard?', data.dashboard);
+    setCachedApiData('/api/departments', data.departments);
+    setCachedApiData('/api/users', data.users);
+    if (data.isAdmin && data.authUser) {
+      setAdminUser(data.authUser);
     }
-    let lastError = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้';
-
-    for (let attempt = 0; attempt < (silent ? 1 : 3); attempt++) {
-      try {
-        const res = await apiFetch<{
-          settings: PublicSettings;
-          departments: DepartmentRecord[];
-          revision?: string;
-        }>('/api/bootstrap');
-        if (res.success && res.data) {
-          setSettings(res.data.settings);
-          setDepartments(res.data.departments);
-          if (res.data.revision) {
-            setLastKnownRevision(res.data.revision);
-          }
-          if (!silent) setBootLoading(false);
-          return;
-        }
-        lastError = res.message || lastError;
-      } catch {
-        lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
-      }
-      if (!silent && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 900));
-      }
-    }
-
-    if (!silent) {
-      setBootError(lastError);
-      setBootLoading(false);
+    if (data.revision) {
+      setLastKnownRevision(data.revision);
     }
   }, []);
 
-  useEffect(() => {
-    loadBootstrap();
-  }, [loadBootstrap]);
+  const loadStartup = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setBootLoading(true);
+        setBootError(null);
+      }
+      let lastError = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้';
 
-  // Preload Dashboard chunk unobtrusively once initial shell is ready
-  useEffect(() => {
-    if (!bootLoading && !bootError) {
-      void import('./components/DashboardView');
-    }
-  }, [bootLoading, bootError]);
+      for (let attempt = 0; attempt < (silent ? 1 : 3); attempt++) {
+        try {
+          const res = await apiFetch<StartupPayload>('/api/startup');
+          if (res.success && res.data) {
+            applyStartupPayload(res.data);
+            if (!silent) setBootLoading(false);
+            return;
+          }
+          lastError = res.message || lastError;
+        } catch {
+          lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
+        }
+        if (!silent && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 700));
+        }
+      }
 
-  // Preload core view bundles in idle time after login so tab navigation is instant
+      if (!silent) {
+        setBootError(lastError);
+        setBootLoading(false);
+      }
+    },
+    [applyStartupPayload]
+  );
+
   useEffect(() => {
-    if (!currentUser) return;
-    const role = currentUser.role;
+    void loadStartup();
+  }, [loadStartup]);
+
+  // Preload view bundles unobtrusively right after startup so tab navigation is instant
+  useEffect(() => {
+    if (bootLoading || bootError) return;
+    void import('./components/DashboardView');
+
     const prefetchAll = () => {
       void import('./components/ProjectsView');
       void import('./components/OperationsViews');
       void import('./components/ReportsView');
       void import('./components/ProjectDetailView');
-      if (role === 'admin') {
-        void import('./components/AdminViews');
-      }
+      void import('./components/AdminViews');
+      preloadApiGet('/api/projects');
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 1200 });
+      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 900 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(prefetchAll, 350);
+    const timer = window.setTimeout(prefetchAll, 250);
     return () => window.clearTimeout(timer);
-  }, [currentUser]);
+  }, [bootLoading, bootError]);
 
-  const loadPostLoginContext = useCallback(async () => {
+  const loadAppContext = useCallback(async () => {
     const res = await apiFetch<{
       settings: PublicSettings;
       departments: DepartmentRecord[];
@@ -376,51 +384,47 @@ export default function App() {
       setDepartments(res.data.departments);
       setUsers(res.data.users);
       setNotifications(res.data.notifications);
+      setCachedApiData('/api/departments', res.data.departments);
+      setCachedApiData('/api/users', res.data.users);
       if (res.data.revision) {
         setLastKnownRevision(res.data.revision);
       }
     }
   }, []);
 
-  const currentUserRef = React.useRef<UserRecord | null>(null);
-  currentUserRef.current = currentUser;
-
   useEffect(() => {
     if (bootLoading || bootError) return;
-    const token = currentUser ? getAuthToken() : null;
+    const token = isAdmin ? getAuthToken() : null;
     startRealtimeSync(token, async () => {
-      await loadBootstrap({ silent: true });
-      if (currentUserRef.current) {
-        await loadPostLoginContext();
-        emitRealtimeRefresh();
-      }
+      await loadStartup({ silent: true });
+      emitRealtimeRefresh();
     });
     return () => {
       stopRealtimeSync();
     };
-  }, [bootLoading, bootError, currentUser, loadBootstrap, loadPostLoginContext]);
+  }, [bootLoading, bootError, isAdmin, loadStartup]);
 
-  const handleLoginSuccess = async (user: UserRecord, latestSettings: PublicSettings) => {
-    const dashUrl =
-      user.role === 'head'
-        ? `/api/dashboard?departmentId=${encodeURIComponent(user.departmentId)}`
-        : '/api/dashboard?';
-    setCurrentUser(user);
+  const handleAdminUnlockSuccess = async (user: UserRecord, latestSettings: PublicSettings) => {
+    setAdminUser(user);
     setSettings(latestSettings);
-    setActiveView('dashboard');
-    preloadApiGet(dashUrl);
-    await loadPostLoginContext();
+    setAdminModalOpen(false);
+    setProfileOpen(false);
+    await loadAppContext();
+    emitRealtimeRefresh();
   };
 
-  const handleLogout = async () => {
-    stopRealtimeSync();
+  const handleLockAdmin = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
-    setCurrentUser(null);
+    setAdminUser(null);
     setProfileOpen(false);
     setNotifOpen(false);
-    setActiveView('dashboard');
-    notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
+    if (activeView === 'settings' || activeView === 'logs') {
+      setActiveView('dashboard');
+    }
+    await loadStartup({ silent: true });
+    emitRealtimeRefresh();
+    notify('info', 'ล็อกสิทธิ์ผู้ดูแลระบบแล้ว', 'กลับสู่โหมดผู้ใช้งานทั่วไป');
   };
 
   const executeHeaderGoogleAction = async () => {
@@ -440,11 +444,14 @@ export default function App() {
       }
       setSettings(res.data.settings);
       if (res.data.importedFromSheet) {
-        await loadPostLoginContext();
+        await loadStartup({ silent: true });
+        emitRealtimeRefresh();
       }
       notify(
         'success',
-        res.data.importedFromSheet ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ' : 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ',
+        res.data.importedFromSheet
+          ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ'
+          : 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ',
         res.message
       );
     } finally {
@@ -493,7 +500,7 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={() => loadBootstrap()}
+            onClick={() => void loadStartup()}
             className="btn-pastel btn-primary px-6 py-3 text-sm w-full"
           >
             ลองเชื่อมต่ออีกครั้ง
@@ -503,27 +510,7 @@ export default function App() {
     );
   }
 
-  if (!currentUser) {
-    return (
-      <>
-        <ToastContainer toasts={toasts} onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))} />
-        <LoginView
-          settings={settings}
-          onLoginSuccess={handleLoginSuccess}
-          onSettingsUpdated={loadBootstrap}
-          notify={notify}
-        />
-      </>
-    );
-  }
-
-  const permittedMenu = MENU_ITEMS.filter((m) => m.roles.includes(currentUser.role));
-  const roleTitle =
-    currentUser.role === 'admin'
-      ? 'ผู้ดูแลระบบ (Admin)'
-      : currentUser.role === 'head'
-        ? 'หัวหน้าฝ่าย / ผอ.กลุ่ม'
-        : 'ผู้ใช้งานทั่วไป';
+  const roleTitle = isAdmin ? 'ผู้ดูแลระบบ (Admin)' : 'ใช้งานได้ทุกส่วนงานทั่วไป';
 
   const SidebarContent = (isMobile: boolean) => (
     <div className="flex flex-col h-full">
@@ -569,25 +556,31 @@ export default function App() {
       </div>
 
       <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-        {permittedMenu.map((item) => {
+        {MENU_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive =
             activeView === item.id || (activeView === 'project-detail' && item.id === 'projects');
+          const showLock = item.adminOnly && !isAdmin;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              onMouseEnter={() => preloadViewAssets(item.id, currentUser)}
-              onFocus={() => preloadViewAssets(item.id, currentUser)}
+              onMouseEnter={() => preloadViewAssets(item.id, isAdmin)}
+              onFocus={() => preloadViewAssets(item.id, isAdmin)}
               title={sidebarCollapsed && !isMobile ? item.label : undefined}
-              className={`sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
+              className={`sidebar-item w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                 isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`
               }`}
             >
-              <Icon className={`sidebar-icon w-5 h-5 shrink-0 ${isActive ? 'text-white' : item.accentText}`} />
-              {(!sidebarCollapsed || isMobile) && (
-                <span className="sidebar-label truncate text-left">{item.label}</span>
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon className={`sidebar-icon w-5 h-5 shrink-0 ${isActive ? 'text-white' : item.accentText}`} />
+                {(!sidebarCollapsed || isMobile) && (
+                  <span className="sidebar-label truncate text-left">{item.label}</span>
+                )}
+              </span>
+              {showLock && (!sidebarCollapsed || isMobile) && (
+                <Lock className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white/90' : 'text-[#777777]'}`} />
               )}
             </button>
           );
@@ -595,14 +588,28 @@ export default function App() {
       </nav>
 
       <div className="p-3 border-t border-[#ECECEC]">
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
-        >
-          <LogOut className="sidebar-icon w-5 h-5 shrink-0" />
-          {(!sidebarCollapsed || isMobile) && <span className="sidebar-label">ออกจากระบบ</span>}
-        </button>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={handleLockAdmin}
+            className="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
+          >
+            <LogOut className="sidebar-icon w-5 h-5 shrink-0" />
+            {(!sidebarCollapsed || isMobile) && <span className="sidebar-label">ล็อกสิทธิ์ Admin</span>}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setAdminModalOpen(true);
+            }}
+            className="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium text-[#745CE9] hover:bg-[#745CE9]/10 cursor-pointer"
+          >
+            <ShieldCheck className="sidebar-icon w-5 h-5 shrink-0" />
+            {(!sidebarCollapsed || isMobile) && <span className="sidebar-label">ปลดล็อกสิทธิ์ Admin</span>}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -669,8 +676,8 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
-              {/* Server-Side Google Sheets & Drive Quick Sync (zero-login, visible when server sync is configured) */}
-              {settings.googleConfigured && (
+              {/* Server-Side Google Sheets & Drive Quick Sync (Admin only) */}
+              {isAdmin && settings.googleConfigured && (
                 <div className="hidden md:flex items-center">
                   {!settings.googleSheetId || !settings.googleDriveFolderId ? (
                     <button
@@ -739,44 +746,56 @@ export default function App() {
                 )}
               </div>
 
-              {/* User Profile Dropdown */}
-              <div className="relative">
+              {/* Admin / Public Mode Control */}
+              {isAdmin ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen((v) => !v);
+                      setNotifOpen(false);
+                    }}
+                    className="flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC]/70 transition-colors cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-lg grad-purple text-white font-mitr font-semibold text-xs flex items-center justify-center shrink-0">
+                      {activeActor.fullName.slice(0, 1)}
+                    </div>
+                    <div className="hidden sm:block text-left max-w-[160px]">
+                      <p className="text-xs font-medium text-[#262626] truncate">{activeActor.fullName}</p>
+                      <p className="text-[10px] text-[#745CE9] truncate font-medium">{roleTitle}</p>
+                    </div>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#777777]" />
+                  </button>
+
+                  {profileOpen && (
+                    <div className="absolute right-0 mt-2 w-60 bg-white border border-[#ECECEC] rounded-[18px] shadow-[0_18px_45px_-12px_rgba(38,38,38,0.18)] p-3 z-50 animate-modal-in">
+                      <div className="px-2 py-2 border-b border-[#ECECEC]">
+                        <p className="font-mitr font-medium text-sm text-[#262626]">{activeActor.fullName}</p>
+                        <p className="text-xs text-[#777777]">{activeActor.departmentName}</p>
+                        <p className="text-[11px] text-[#745CE9] mt-0.5">{roleTitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleLockAdmin}
+                        className="w-full mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        ล็อกสิทธิ์ผู้ดูแลระบบ
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    setProfileOpen((v) => !v);
-                    setNotifOpen(false);
-                  }}
-                  className="flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC]/70 transition-colors cursor-pointer"
+                  onClick={() => setAdminModalOpen(true)}
+                  className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+                  title="ยืนยันตัวตนผู้ดูแลระบบเพื่อแก้ไขฝ่ายงาน ตั้งค่า สำรองข้อมูล และ Audit Log"
                 >
-                  <div className="w-8 h-8 rounded-lg grad-purple text-white font-mitr font-semibold text-xs flex items-center justify-center shrink-0">
-                    {currentUser.fullName.slice(0, 1)}
-                  </div>
-                  <div className="hidden sm:block text-left max-w-[160px]">
-                    <p className="text-xs font-medium text-[#262626] truncate">{currentUser.fullName}</p>
-                    <p className="text-[10px] text-[#777777] truncate">{roleTitle}</p>
-                  </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#777777]" />
+                  <ShieldCheck className="w-4 h-4 text-[#745CE9]" />
+                  <span className="hidden sm:inline">เข้าสู่ระบบ Admin</span>
                 </button>
-
-                {profileOpen && (
-                  <div className="absolute right-0 mt-2 w-60 bg-white border border-[#ECECEC] rounded-[18px] shadow-[0_18px_45px_-12px_rgba(38,38,38,0.18)] p-3 z-50 animate-modal-in">
-                    <div className="px-2 py-2 border-b border-[#ECECEC]">
-                      <p className="font-mitr font-medium text-sm text-[#262626]">{currentUser.fullName}</p>
-                      <p className="text-xs text-[#777777]">{currentUser.departmentName}</p>
-                      <p className="text-[11px] text-[#745CE9] mt-0.5">{roleTitle}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      ออกจากระบบ
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </header>
@@ -793,7 +812,7 @@ export default function App() {
           >
             {activeView === 'dashboard' && (
               <DashboardView
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 departments={departments}
                 onOpenProject={openProjectDetail}
@@ -803,7 +822,7 @@ export default function App() {
             )}
             {activeView === 'projects' && (
               <ProjectsView
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 departments={departments}
                 users={users}
@@ -814,7 +833,7 @@ export default function App() {
             {activeView === 'project-detail' && selectedProjectId && (
               <ProjectDetailView
                 projectId={selectedProjectId}
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 departments={departments}
                 users={users}
@@ -825,7 +844,7 @@ export default function App() {
             )}
             {activeView === 'activities' && (
               <ActivitiesView
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 onOpenProject={openProjectDetail}
                 notify={notify}
@@ -833,7 +852,7 @@ export default function App() {
             )}
             {activeView === 'budgets' && (
               <BudgetsView
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 departments={departments}
                 onOpenProject={openProjectDetail}
@@ -841,7 +860,7 @@ export default function App() {
             )}
             {activeView === 'expenses' && (
               <ExpensesView
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 departments={departments}
                 onOpenProject={openProjectDetail}
@@ -850,7 +869,7 @@ export default function App() {
             )}
             {activeView === 'progress' && (
               <ProgressView
-                user={currentUser}
+                user={activeActor}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
@@ -858,37 +877,68 @@ export default function App() {
             {activeView === 'reports' && (
               <ReportsView
                 initialProjectId={reportProjectId}
-                user={currentUser}
+                user={activeActor}
                 settings={settings}
                 notify={notify}
               />
             )}
-            {activeView === 'files' && <FilesView user={currentUser} settings={settings} notify={notify} />}
-            {activeView === 'users' && currentUser.role === 'admin' && (
-              <UsersView
-                departments={departments}
-                onUsersChanged={loadPostLoginContext}
-                notify={notify}
-              />
-            )}
-            {activeView === 'departments' && currentUser.role === 'admin' && (
+            {activeView === 'files' && <FilesView user={activeActor} settings={settings} notify={notify} />}
+            {activeView === 'departments' && (
               <DepartmentsView
-                onDepartmentsChanged={loadPostLoginContext}
+                isAdmin={isAdmin}
+                onRequireAdmin={() => setAdminModalOpen(true)}
+                onDepartmentsChanged={loadAppContext}
                 notify={notify}
               />
             )}
-            {activeView === 'settings' && currentUser.role === 'admin' && (
-              <SettingsView
-                user={currentUser}
-                settings={settings}
-                onSettingsSaved={(updated) => setSettings(updated)}
-                onDataRestored={loadPostLoginContext}
-                notify={notify}
-              />
-            )}
-            {activeView === 'logs' && currentUser.role === 'admin' && <LogsView />}
+            {activeView === 'settings' &&
+              (isAdmin && adminUser ? (
+                <SettingsView
+                  user={adminUser}
+                  settings={settings}
+                  onSettingsSaved={(updated) => setSettings(updated)}
+                  onDataRestored={loadAppContext}
+                  notify={notify}
+                />
+              ) : (
+                <LoginView
+                  settings={settings}
+                  onLoginSuccess={handleAdminUnlockSuccess}
+                  onSettingsUpdated={() => loadStartup({ silent: true })}
+                  onCancel={() => navigateTo('dashboard')}
+                  notify={notify}
+                />
+              ))}
+            {activeView === 'logs' &&
+              (isAdmin ? (
+                <LogsView />
+              ) : (
+                <LoginView
+                  settings={settings}
+                  onLoginSuccess={handleAdminUnlockSuccess}
+                  onSettingsUpdated={() => loadStartup({ silent: true })}
+                  onCancel={() => navigateTo('dashboard')}
+                  notify={notify}
+                />
+              ))}
           </Suspense>
         </main>
+
+        <Modal
+          open={adminModalOpen}
+          onClose={() => setAdminModalOpen(false)}
+          title="เข้าสู่ระบบผู้ดูแลระบบ (Admin)"
+          size="compact"
+          maxWidth="max-w-lg"
+        >
+          <AdminUnlockPanel
+            settings={settings}
+            onLoginSuccess={handleAdminUnlockSuccess}
+            onSettingsUpdated={() => loadStartup({ silent: true })}
+            onCancel={() => setAdminModalOpen(false)}
+            notify={notify}
+          />
+        </Modal>
 
         <ConfirmationModal
           open={Boolean(googleConfirmMode)}

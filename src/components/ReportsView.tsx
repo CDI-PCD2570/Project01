@@ -180,6 +180,7 @@ export function ReportsView({
   const canMutate = Boolean(
     detail &&
       (user.role === 'admin' ||
+        user.userId === 'PUBLIC-USER' ||
         (user.role === 'head' && detail.project.departmentId === user.departmentId) ||
         detail.project.responsibleUserId === user.userId ||
         detail.project.createdBy === user.userId ||

@@ -11,6 +11,7 @@ import {
   Search,
   Settings as SettingsIcon,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -403,9 +404,13 @@ export function UsersView({
 // 2. DEPARTMENTS CRUD VIEW (Purple Accent)
 // ============================================================================
 export function DepartmentsView({
+  isAdmin = true,
+  onRequireAdmin,
   onDepartmentsChanged,
   notify,
 }: {
+  isAdmin?: boolean;
+  onRequireAdmin?: () => void;
   onDepartmentsChanged: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
@@ -496,6 +501,10 @@ export function DepartmentsView({
         <button
           type="button"
           onClick={() => {
+            if (!isAdmin) {
+              onRequireAdmin?.();
+              return;
+            }
             setEditing(null);
             setForm({ name: '', description: '', status: 'active' });
             setModalOpen(true);
@@ -506,6 +515,24 @@ export function DepartmentsView({
           เพิ่มฝ่ายงาน
         </button>
       </div>
+
+      {!isAdmin && (
+        <div className="pastel-card p-4 bg-[#745CE9]/5 border-[#745CE9]/20 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-[#262626]">
+            <ShieldCheck className="w-4 h-4 text-[#745CE9] shrink-0" />
+            <span>
+              เข้าดูโครงสร้างฝ่ายงานและส่งออกข้อมูล CSV ได้ทันที · การเพิ่ม แก้ไข หรือลบฝ่ายงานสงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRequireAdmin?.()}
+            className="btn-pastel btn-purple px-3.5 py-1.5 text-xs"
+          >
+            ปลดล็อกสิทธิ์ Admin
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <SkeletonTable rows={4} />
@@ -535,6 +562,10 @@ export function DepartmentsView({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!isAdmin) {
+                      onRequireAdmin?.();
+                      return;
+                    }
                     setEditing(d);
                     setForm({ name: d.name, description: d.description, status: d.status });
                     setModalOpen(true);
@@ -546,7 +577,13 @@ export function DepartmentsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDeleteTarget(d)}
+                  onClick={() => {
+                    if (!isAdmin) {
+                      onRequireAdmin?.();
+                      return;
+                    }
+                    setDeleteTarget(d);
+                  }}
                   className="btn-pastel btn-danger px-3 py-1.5 text-xs"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
