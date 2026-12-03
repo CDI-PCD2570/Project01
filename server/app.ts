@@ -149,6 +149,23 @@ const PUBLIC_GUEST_ACTOR: UserRecord = {
   updatedAt: '',
 };
 
+const PROTECTED_ACCESS_ACTOR: UserRecord = {
+  userId: 'PROTECTED-ACCESS',
+  username: 'manager',
+  fullName: 'ผู้มีสิทธิ์จัดการระบบ',
+  position: 'เจ้าหน้าที่จัดการระบบ',
+  departmentId: '',
+  departmentName: 'ทุกฝ่ายงาน',
+  role: 'admin',
+  status: 'active',
+  createdAt: '',
+  updatedAt: '',
+};
+
+const DEFAULT_SECTION_PASSCODE_HASH =
+  'pms2570accesssalt:bb1752e599fe63e66c852303d68e6f68d10904d06c8a0684871dcace90b22d8161ffb549cf632940e8df0ee96de558946adec4e07dd0f0c2cc9f02fc0bd7997a';
+const unlockAttemptTracker = new Map<string, { fails: number; blockedUntil: number }>();
+
 // ============================================================================
 // UTILITY FUNCTIONS & CRYPTO HELPERS
 // ============================================================================
@@ -1492,6 +1509,15 @@ async function resolveRequestTokenSession(req: Request): Promise<
     return { status: 'invalid', token };
   }
 
+  if (userId === PROTECTED_ACCESS_ACTOR.userId) {
+    return {
+      status: 'valid',
+      token,
+      user: PROTECTED_ACCESS_ACTOR,
+      isAdmin: true,
+    };
+  }
+
   const db = loadDb();
   const user = db.users.find((u) => u.userId === userId);
   if (!user || user.status !== 'active') {
@@ -1524,11 +1550,11 @@ async function optionalAuth(req: AuthenticatedRequest, _res: Response, next: Nex
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const resolved = await resolveRequestTokenSession(req);
   if (resolved.status === 'missing') {
-    res.status(401).json({ success: false, message: 'กรุณาเข้าสู่ระบบผู้ดูแลก่อนดำเนินการ' });
+    res.status(401).json({ success: false, message: 'กรุณายืนยันรหัสผ่านก่อนดำเนินการ' });
     return;
   }
   if (resolved.status === 'invalid') {
-    res.status(401).json({ success: false, message: 'เซสชันผู้ดูแลหมดอายุ กรุณาเข้าสู่ระบบใหม่' });
+    res.status(401).json({ success: false, message: 'เซสชันหมดอายุ กรุณากรอกรหัสผ่านใหม่อีกครั้ง' });
     return;
   }
   req.authUser = resolved.user;
@@ -1540,15 +1566,15 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const resolved = await resolveRequestTokenSession(req);
   if (resolved.status === 'missing') {
-    res.status(401).json({ success: false, message: 'ส่วนนี้สงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin) กรุณายืนยันตัวตนก่อนดำเนินการ' });
+    res.status(401).json({ success: false, message: 'ส่วนนี้ต้องกรอกรหัสผ่านเข้าใช้งานก่อนดำเนินการ' });
     return;
   }
   if (resolved.status === 'invalid') {
-    res.status(401).json({ success: false, message: 'เซสชันผู้ดูแลระบบหมดอายุ กรุณาเข้าสู่ระบบ Admin ใหม่' });
+    res.status(401).json({ success: false, message: 'เซสชันหมดอายุ กรุณากรอกรหัสผ่านเข้าใช้งานใหม่' });
     return;
   }
   if (!resolved.isAdmin) {
-    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ Admin สำหรับจัดการส่วนนี้' });
+    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์เข้าถึงส่วนนี้' });
     return;
   }
   req.authUser = resolved.user;
@@ -1598,6 +1624,76 @@ app.get('/api/public/branding/:fileId', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
   res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
   res.send(buf);
+});
+
+app.post('/api/access/unlock', async (req: Request, res: Response) => {
+  const passcode = String(req.body?.passcode || '').trim();
+  if (!passcode) {
+    res.status(400).json({ success: false, message: 'กรุณากรอกรหัสผ่านเข้าใช้งาน' });
+    return;
+  }
+
+  const clientKey = req.ip || 'default';
+  const tracker = unlockAttemptTracker.get(clientKey);
+  if (tracker && tracker.blockedUntil > Date.now()) {
+    const waitSec = Math.ceil((tracker.blockedUntil - Date.now()) / 1000);
+    res.status(429).json({
+      success: false,
+      message: `กรอกรหัสผ่านผิดหลายครั้ง กรุณารอ ${waitSec} วินาทีแล้วลองใหม่อีกครั้ง`,
+    });
+    return;
+  }
+
+  const envCode = (process.env.SECTION_ACCESS_CODE || '').trim();
+  let valid = false;
+  if (envCode) {
+    const a = crypto.createHash('sha256').update(passcode).digest();
+    const b = crypto.createHash('sha256').update(envCode).digest();
+    valid = crypto.timingSafeEqual(a, b);
+  } else {
+    valid = await verifyPasswordHashAsync(passcode, DEFAULT_SECTION_PASSCODE_HASH);
+  }
+
+  if (!valid) {
+    const nextFails = (tracker?.fails || 0) + 1;
+    unlockAttemptTracker.set(clientKey, {
+      fails: nextFails,
+      blockedUntil: nextFails >= 5 ? Date.now() + 15000 : 0,
+    });
+    res.status(401).json({ success: false, message: 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง' });
+    return;
+  }
+
+  unlockAttemptTracker.delete(clientKey);
+
+  const ttlMs = 12 * 60 * 60 * 1000;
+  const token = createSignedToken(PROTECTED_ACCESS_ACTOR.userId, ttlMs);
+  sessionStore.set(token, {
+    token,
+    userId: PROTECTED_ACCESS_ACTOR.userId,
+    expiresAt: Date.now() + ttlMs,
+  });
+  await persistSessions();
+
+  const db = loadDb();
+  addAuditLog(
+    db,
+    PROTECTED_ACCESS_ACTOR,
+    'ปลดล็อกส่วนจัดการระบบ',
+    'ยืนยันรหัสผ่านเข้าใช้งานส่วนฝ่ายงาน ตั้งค่า และ Audit Log',
+    PROTECTED_ACCESS_ACTOR.userId
+  );
+  await saveDb(db);
+
+  res.json({
+    success: true,
+    message: 'ยืนยันรหัสผ่านถูกต้อง',
+    data: {
+      token,
+      user: PROTECTED_ACCESS_ACTOR,
+      settings: toPublicSettings(db),
+    },
+  });
 });
 
 app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {

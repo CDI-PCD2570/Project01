@@ -2,9 +2,10 @@ import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   Building2,
-  ChevronDown,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Clock,
   FileText,
   FolderKanban,
   FolderOpen,
@@ -12,12 +13,10 @@ import {
   LayoutDashboard,
   ListChecks,
   Lock,
-  LogOut,
   Menu,
   Receipt,
   RefreshCw,
   Settings as SettingsIcon,
-  ShieldCheck,
   TrendingUp,
   Wallet,
   X,
@@ -26,7 +25,6 @@ import {
   apiFetch,
   getAuthToken,
   preloadApiGet,
-  setAuthToken,
   setCachedApiData,
 } from './lib/api';
 import {
@@ -36,8 +34,8 @@ import {
   stopRealtimeSync,
 } from './lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from './types';
-import { AdminUnlockPanel, LoginView } from './components/LoginView';
-import { ConfirmationModal, LoadingOverlay, Modal, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
+import { LoginView } from './components/LoginView';
+import { ConfirmationModal, LoadingOverlay, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
@@ -86,7 +84,7 @@ const PUBLIC_USER: UserRecord = {
   updatedAt: '',
 };
 
-function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
+function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void {
   switch (viewId) {
     case 'dashboard':
       void import('./components/DashboardView');
@@ -130,14 +128,14 @@ function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
       break;
     case 'departments':
       void import('./components/AdminViews');
-      preloadApiGet('/api/departments');
+      if (protectedUnlocked) preloadApiGet('/api/departments');
       break;
     case 'settings':
       void import('./components/AdminViews');
       break;
     case 'logs':
       void import('./components/AdminViews');
-      if (isAdmin) preloadApiGet('/api/logs');
+      if (protectedUnlocked) preloadApiGet('/api/logs');
       break;
   }
 }
@@ -149,7 +147,7 @@ interface MenuItem {
   activeGrad: string;
   pastelBg: string;
   accentText: string;
-  adminOnly?: boolean;
+  protectedByCode?: boolean;
 }
 
 const MENU_ITEMS: MenuItem[] = [
@@ -224,6 +222,7 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
+    protectedByCode: true,
   },
   {
     id: 'settings',
@@ -232,7 +231,7 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    adminOnly: true,
+    protectedByCode: true,
   },
   {
     id: 'logs',
@@ -241,9 +240,37 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    adminOnly: true,
+    protectedByCode: true,
   },
 ];
+
+function useLiveThaiNow() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dateText = now.toLocaleDateString('th-TH', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const shortDateText = now.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timeText = now.toLocaleTimeString('th-TH', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+
+  return { dateText, shortDateText, timeText };
+}
 
 interface StartupPayload {
   settings: PublicSettings;
@@ -260,7 +287,7 @@ export default function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
   const [users, setUsers] = useState<UserRecord[]>([]);
-  const [adminUser, setAdminUser] = useState<UserRecord | null>(null);
+  const [unlockedActor, setUnlockedActor] = useState<UserRecord | null>(null);
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -271,15 +298,14 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
-  const [adminModalOpen, setAdminModalOpen] = useState(false);
 
-  const isAdmin = Boolean(adminUser);
-  const activeActor = adminUser || PUBLIC_USER;
+  const { dateText, shortDateText, timeText } = useLiveThaiNow();
+  const protectedUnlocked = Boolean(unlockedActor);
+  const activeActor = unlockedActor || PUBLIC_USER;
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -301,7 +327,7 @@ export default function App() {
     setCachedApiData('/api/departments', data.departments);
     setCachedApiData('/api/users', data.users);
     if (data.isAdmin && data.authUser) {
-      setAdminUser(data.authUser);
+      setUnlockedActor(data.authUser);
     }
     if (data.revision) {
       setLastKnownRevision(data.revision);
@@ -394,7 +420,7 @@ export default function App() {
 
   useEffect(() => {
     if (bootLoading || bootError) return;
-    const token = isAdmin ? getAuthToken() : null;
+    const token = protectedUnlocked ? getAuthToken() : null;
     startRealtimeSync(token, async () => {
       await loadStartup({ silent: true });
       emitRealtimeRefresh();
@@ -402,29 +428,13 @@ export default function App() {
     return () => {
       stopRealtimeSync();
     };
-  }, [bootLoading, bootError, isAdmin, loadStartup]);
+  }, [bootLoading, bootError, protectedUnlocked, loadStartup]);
 
-  const handleAdminUnlockSuccess = async (user: UserRecord, latestSettings: PublicSettings) => {
-    setAdminUser(user);
+  const handlePasscodeUnlocked = async (user: UserRecord, latestSettings: PublicSettings) => {
+    setUnlockedActor(user);
     setSettings(latestSettings);
-    setAdminModalOpen(false);
-    setProfileOpen(false);
     await loadAppContext();
     emitRealtimeRefresh();
-  };
-
-  const handleLockAdmin = async () => {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-    setAuthToken(null);
-    setAdminUser(null);
-    setProfileOpen(false);
-    setNotifOpen(false);
-    if (activeView === 'settings' || activeView === 'logs') {
-      setActiveView('dashboard');
-    }
-    await loadStartup({ silent: true });
-    emitRealtimeRefresh();
-    notify('info', 'ล็อกสิทธิ์ผู้ดูแลระบบแล้ว', 'กลับสู่โหมดผู้ใช้งานทั่วไป');
   };
 
   const executeHeaderGoogleAction = async () => {
@@ -476,7 +486,6 @@ export default function App() {
     setActiveView(v);
     setMobileMenuOpen(false);
     setNotifOpen(false);
-    setProfileOpen(false);
   };
 
   if (bootLoading) {
@@ -509,8 +518,6 @@ export default function App() {
       </div>
     );
   }
-
-  const roleTitle = isAdmin ? 'ผู้ดูแลระบบ (Admin)' : 'ใช้งานได้ทุกส่วนงานทั่วไป';
 
   const SidebarContent = (isMobile: boolean) => (
     <div className="flex flex-col h-full">
@@ -560,14 +567,14 @@ export default function App() {
           const Icon = item.icon;
           const isActive =
             activeView === item.id || (activeView === 'project-detail' && item.id === 'projects');
-          const showLock = item.adminOnly && !isAdmin;
+          const showLock = item.protectedByCode && !protectedUnlocked;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              onMouseEnter={() => preloadViewAssets(item.id, isAdmin)}
-              onFocus={() => preloadViewAssets(item.id, isAdmin)}
+              onMouseEnter={() => preloadViewAssets(item.id, protectedUnlocked)}
+              onFocus={() => preloadViewAssets(item.id, protectedUnlocked)}
               title={sidebarCollapsed && !isMobile ? item.label : undefined}
               className={`sidebar-item w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                 isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`
@@ -587,28 +594,31 @@ export default function App() {
         })}
       </nav>
 
+      {/* Live Real-Time Date, Time & Thai Year */}
       <div className="p-3 border-t border-[#ECECEC]">
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={handleLockAdmin}
-            className="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
-          >
-            <LogOut className="sidebar-icon w-5 h-5 shrink-0" />
-            {(!sidebarCollapsed || isMobile) && <span className="sidebar-label">ล็อกสิทธิ์ Admin</span>}
-          </button>
+        {!sidebarCollapsed || isMobile ? (
+          <div className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] px-3.5 py-2.5 space-y-1">
+            <div className="flex items-center gap-2 text-[#745CE9]">
+              <Clock className="w-4 h-4 shrink-0" />
+              <span className="font-mitr font-semibold text-sm text-[#262626] tabular-nums">
+                {timeText} น.
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#777777] leading-snug">
+              <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#FF8A24]" />
+              <span className="truncate">{dateText}</span>
+            </div>
+          </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setAdminModalOpen(true);
-            }}
-            className="sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium text-[#745CE9] hover:bg-[#745CE9]/10 cursor-pointer"
+          <div
+            className="rounded-[14px] bg-[#F8F8F6] border border-[#ECECEC] py-2 px-1 flex flex-col items-center justify-center text-center"
+            title={`${dateText} · ${timeText} น.`}
           >
-            <ShieldCheck className="sidebar-icon w-5 h-5 shrink-0" />
-            {(!sidebarCollapsed || isMobile) && <span className="sidebar-label">ปลดล็อกสิทธิ์ Admin</span>}
-          </button>
+            <Clock className="w-4 h-4 text-[#745CE9] mb-0.5" />
+            <span className="text-[11px] font-mitr font-semibold text-[#262626] tabular-nums">
+              {timeText.slice(0, 5)}
+            </span>
+          </div>
         )}
       </div>
     </div>
@@ -676,8 +686,8 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
-              {/* Server-Side Google Sheets & Drive Quick Sync (Admin only) */}
-              {isAdmin && settings.googleConfigured && (
+              {/* Server-Side Google Sheets & Drive Quick Sync (when protected section unlocked) */}
+              {protectedUnlocked && settings.googleConfigured && (
                 <div className="hidden md:flex items-center">
                   {!settings.googleSheetId || !settings.googleDriveFolderId ? (
                     <button
@@ -708,10 +718,7 @@ export default function App() {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => {
-                    setNotifOpen((v) => !v);
-                    setProfileOpen(false);
-                  }}
+                  onClick={() => setNotifOpen((v) => !v)}
                   className="w-10 h-10 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] flex items-center justify-center text-[#262626] transition-colors relative cursor-pointer"
                   aria-label="การแจ้งเตือน"
                 >
@@ -746,56 +753,23 @@ export default function App() {
                 )}
               </div>
 
-              {/* Admin / Public Mode Control */}
-              {isAdmin ? (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileOpen((v) => !v);
-                      setNotifOpen(false);
-                    }}
-                    className="flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC]/70 transition-colors cursor-pointer"
-                  >
-                    <div className="w-8 h-8 rounded-lg grad-purple text-white font-mitr font-semibold text-xs flex items-center justify-center shrink-0">
-                      {activeActor.fullName.slice(0, 1)}
-                    </div>
-                    <div className="hidden sm:block text-left max-w-[160px]">
-                      <p className="text-xs font-medium text-[#262626] truncate">{activeActor.fullName}</p>
-                      <p className="text-[10px] text-[#745CE9] truncate font-medium">{roleTitle}</p>
-                    </div>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#777777]" />
-                  </button>
-
-                  {profileOpen && (
-                    <div className="absolute right-0 mt-2 w-60 bg-white border border-[#ECECEC] rounded-[18px] shadow-[0_18px_45px_-12px_rgba(38,38,38,0.18)] p-3 z-50 animate-modal-in">
-                      <div className="px-2 py-2 border-b border-[#ECECEC]">
-                        <p className="font-mitr font-medium text-sm text-[#262626]">{activeActor.fullName}</p>
-                        <p className="text-xs text-[#777777]">{activeActor.departmentName}</p>
-                        <p className="text-[11px] text-[#745CE9] mt-0.5">{roleTitle}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleLockAdmin}
-                        className="w-full mt-2 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-[#D12E73] hover:bg-[#ED438B]/10 cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        ล็อกสิทธิ์ผู้ดูแลระบบ
-                      </button>
-                    </div>
-                  )}
+              {/* Live Real-Time Date, Time & Year Display */}
+              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#F8F8F6] border border-[#ECECEC]">
+                <div className="w-8 h-8 rounded-lg grad-purple text-white flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4" />
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAdminModalOpen(true)}
-                  className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
-                  title="ยืนยันตัวตนผู้ดูแลระบบเพื่อแก้ไขฝ่ายงาน ตั้งค่า สำรองข้อมูล และ Audit Log"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#745CE9]" />
-                  <span className="hidden sm:inline">เข้าสู่ระบบ Admin</span>
-                </button>
-              )}
+                <div className="text-left">
+                  <p className="text-xs font-mitr font-semibold text-[#262626] tabular-nums leading-tight">
+                    {timeText} น.
+                  </p>
+                  <p className="text-[11px] text-[#777777] leading-tight hidden sm:block">
+                    {dateText}
+                  </p>
+                  <p className="text-[10px] text-[#777777] leading-tight sm:hidden">
+                    {shortDateText}
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         </header>
@@ -883,18 +857,24 @@ export default function App() {
               />
             )}
             {activeView === 'files' && <FilesView user={activeActor} settings={settings} notify={notify} />}
-            {activeView === 'departments' && (
-              <DepartmentsView
-                isAdmin={isAdmin}
-                onRequireAdmin={() => setAdminModalOpen(true)}
-                onDepartmentsChanged={loadAppContext}
-                notify={notify}
-              />
-            )}
+            {activeView === 'departments' &&
+              (protectedUnlocked ? (
+                <DepartmentsView
+                  onDepartmentsChanged={loadAppContext}
+                  notify={notify}
+                />
+              ) : (
+                <LoginView
+                  sectionLabel="ฝ่ายงาน / กลุ่มงาน"
+                  onLoginSuccess={handlePasscodeUnlocked}
+                  onCancel={() => navigateTo('dashboard')}
+                  notify={notify}
+                />
+              ))}
             {activeView === 'settings' &&
-              (isAdmin && adminUser ? (
+              (protectedUnlocked && unlockedActor ? (
                 <SettingsView
-                  user={adminUser}
+                  user={unlockedActor}
                   settings={settings}
                   onSettingsSaved={(updated) => setSettings(updated)}
                   onDataRestored={loadAppContext}
@@ -902,43 +882,25 @@ export default function App() {
                 />
               ) : (
                 <LoginView
-                  settings={settings}
-                  onLoginSuccess={handleAdminUnlockSuccess}
-                  onSettingsUpdated={() => loadStartup({ silent: true })}
+                  sectionLabel="ตั้งค่า & สำรองข้อมูล"
+                  onLoginSuccess={handlePasscodeUnlocked}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
                 />
               ))}
             {activeView === 'logs' &&
-              (isAdmin ? (
+              (protectedUnlocked ? (
                 <LogsView />
               ) : (
                 <LoginView
-                  settings={settings}
-                  onLoginSuccess={handleAdminUnlockSuccess}
-                  onSettingsUpdated={() => loadStartup({ silent: true })}
+                  sectionLabel="Audit Log ระบบ"
+                  onLoginSuccess={handlePasscodeUnlocked}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
                 />
               ))}
           </Suspense>
         </main>
-
-        <Modal
-          open={adminModalOpen}
-          onClose={() => setAdminModalOpen(false)}
-          title="เข้าสู่ระบบผู้ดูแลระบบ (Admin)"
-          size="compact"
-          maxWidth="max-w-lg"
-        >
-          <AdminUnlockPanel
-            settings={settings}
-            onLoginSuccess={handleAdminUnlockSuccess}
-            onSettingsUpdated={() => loadStartup({ silent: true })}
-            onCancel={() => setAdminModalOpen(false)}
-            notify={notify}
-          />
-        </Modal>
 
         <ConfirmationModal
           open={Boolean(googleConfirmMode)}

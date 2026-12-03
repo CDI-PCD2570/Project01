@@ -10,8 +10,6 @@ import {
   Plus,
   Search,
   Settings as SettingsIcon,
-  ShieldAlert,
-  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -404,13 +402,9 @@ export function UsersView({
 // 2. DEPARTMENTS CRUD VIEW (Purple Accent)
 // ============================================================================
 export function DepartmentsView({
-  isAdmin = true,
-  onRequireAdmin,
   onDepartmentsChanged,
   notify,
 }: {
-  isAdmin?: boolean;
-  onRequireAdmin?: () => void;
   onDepartmentsChanged: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
@@ -501,10 +495,6 @@ export function DepartmentsView({
         <button
           type="button"
           onClick={() => {
-            if (!isAdmin) {
-              onRequireAdmin?.();
-              return;
-            }
             setEditing(null);
             setForm({ name: '', description: '', status: 'active' });
             setModalOpen(true);
@@ -515,24 +505,6 @@ export function DepartmentsView({
           เพิ่มฝ่ายงาน
         </button>
       </div>
-
-      {!isAdmin && (
-        <div className="pastel-card p-4 bg-[#745CE9]/5 border-[#745CE9]/20 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-[#262626]">
-            <ShieldCheck className="w-4 h-4 text-[#745CE9] shrink-0" />
-            <span>
-              เข้าดูโครงสร้างฝ่ายงานและส่งออกข้อมูล CSV ได้ทันที · การเพิ่ม แก้ไข หรือลบฝ่ายงานสงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin)
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onRequireAdmin?.()}
-            className="btn-pastel btn-purple px-3.5 py-1.5 text-xs"
-          >
-            ปลดล็อกสิทธิ์ Admin
-          </button>
-        </div>
-      )}
 
       {loading ? (
         <SkeletonTable rows={4} />
@@ -562,10 +534,6 @@ export function DepartmentsView({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!isAdmin) {
-                      onRequireAdmin?.();
-                      return;
-                    }
                     setEditing(d);
                     setForm({ name: d.name, description: d.description, status: d.status });
                     setModalOpen(true);
@@ -577,13 +545,7 @@ export function DepartmentsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!isAdmin) {
-                      onRequireAdmin?.();
-                      return;
-                    }
-                    setDeleteTarget(d);
-                  }}
+                  onClick={() => setDeleteTarget(d)}
                   className="btn-pastel btn-danger px-3 py-1.5 text-xs"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -680,7 +642,6 @@ export function SettingsView({
     budgetTypesText: s.budgetTypes.join(', '),
     expenseCategoriesText: s.expenseCategories.join(', '),
     projectStatusesText: s.projectStatuses.join(', '),
-    newAdminPassword: '',
   });
 
   const [form, setForm] = useState(() => buildFormFromSettings(settings));
@@ -698,10 +659,7 @@ export function SettingsView({
       // Only sync branding URLs if updated externally while preserving unsaved text edits
       return;
     }
-    setForm((prev) => ({
-      ...buildFormFromSettings(settings),
-      newAdminPassword: prev.newAdminPassword,
-    }));
+    setForm(buildFormFromSettings(settings));
   }, [settings]);
 
   const handleUploadBranding = async (field: 'logoUrl' | 'bannerUrl', file: File | undefined) => {
@@ -755,7 +713,6 @@ export function SettingsView({
           budgetTypes: splitList(form.budgetTypesText),
           expenseCategories: splitList(form.expenseCategoriesText),
           projectStatuses: splitList(form.projectStatusesText),
-          newAdminPassword: form.newAdminPassword.trim() || undefined,
         }),
       });
       if (!res.success || !res.data) {
@@ -793,7 +750,7 @@ export function SettingsView({
           </div>
           <div>
             <h2 className="font-mitr font-semibold text-xl text-[#262626]">ตั้งค่าระบบและสำรองข้อมูล</h2>
-            <p className="text-xs text-[#777777]">ปรับแต่งข้อมูลหน่วยงาน โลโก้ แบนเนอร์ ตัวเลือกหลัก รหัส Admin และสำรองข้อมูล</p>
+            <p className="text-xs text-[#777777]">ปรับแต่งข้อมูลหน่วยงาน โลโก้ แบนเนอร์ ตัวเลือกหลัก และสำรองข้อมูล</p>
           </div>
         </div>
 
@@ -989,24 +946,6 @@ export function SettingsView({
               value={form.footerText}
               onChange={(e) => updateFormField('footerText', e.target.value)}
               className="w-full px-3.5 py-2 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
-            />
-          </div>
-        </div>
-
-        {/* Admin Password Update */}
-        <div className="pt-4 border-t border-[#ECECEC]">
-          <div className="max-w-md space-y-1.5">
-            <label className="flex items-center gap-2 text-xs font-medium text-[#262626]">
-              <ShieldAlert className="w-4 h-4 text-[#745CE9]" />
-              เปลี่ยนรหัสผ่าน Admin ใหม่ (เว้นว่างหากไม่ต้องการเปลี่ยน)
-            </label>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={form.newAdminPassword}
-              onChange={(e) => updateFormField('newAdminPassword', e.target.value)}
-              placeholder="รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)"
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#ECECEC] bg-[#F8F8F6] text-sm"
             />
           </div>
         </div>

@@ -904,7 +904,7 @@ export function ProjectDetailView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#262626] mb-1">ความคิดเห็นหัวหน้าฝ่าย / Admin</label>
+                    <label className="block text-xs font-medium text-[#262626] mb-1">ความคิดเห็นหัวหน้าฝ่าย / ผู้ตรวจสอบ</label>
                     <textarea
                       rows={3}
                       value={reviewComment}
