@@ -21,6 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
 import {
   emitRealtimeRefresh,
@@ -768,6 +769,7 @@ export default function App() {
           {settings.footerText}
         </footer>
       </div>
+      <SpeedInsights />
     </div>
   );
 }
