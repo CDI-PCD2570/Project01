@@ -166,7 +166,11 @@ export function GoogleWorkspacePanel({
         }
         notify('success', 'ดึงข้อมูลจาก Google Sheet กลับเข้าระบบสำเร็จ', res.message);
       } else if (mode === 'sync') {
-        const res = await apiFetch<{ settings: PublicSettings; syncedFilesCount: number }>('/api/google/sync', {
+        const res = await apiFetch<{
+          settings: PublicSettings;
+          importedFromSheet?: boolean;
+          syncedFilesCount: number;
+        }>('/api/google/sync', {
           method: 'POST',
         });
         if (!res.success || !res.data) {
@@ -174,7 +178,14 @@ export function GoogleWorkspacePanel({
           return;
         }
         onSettingsSaved(res.data.settings);
-        notify('success', 'ซิงค์ข้อมูลสำเร็จ', res.message);
+        if (res.data.importedFromSheet && onDataRestored) {
+          await onDataRestored();
+        }
+        notify(
+          'success',
+          res.data.importedFromSheet ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ' : 'ซิงค์ข้อมูลสำเร็จ',
+          res.message
+        );
       } else if (mode === 'disconnect') {
         const res = await apiFetch<PublicSettings>('/api/google/disconnect', { method: 'POST' });
         if (!res.success || !res.data) {

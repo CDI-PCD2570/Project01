@@ -117,7 +117,8 @@ export async function verifyDriveFolder(
 export async function ensureDriveFolder(
   accessToken: string,
   folderName: string,
-  parentId?: string
+  parentId?: string,
+  appProperties?: Record<string, string>
 ): Promise<{ id: string; name: string; webViewLink: string }> {
   const safeName = folderName.trim() || 'ระบบบริหารจัดการโครงการ';
   const parentClause = parentId ? ` and '${escapeDriveQuery(parentId)}' in parents` : '';
@@ -146,6 +147,7 @@ export async function ensureDriveFolder(
         name: safeName,
         mimeType: 'application/vnd.google-apps.folder',
         ...(parentId ? { parents: [parentId] } : {}),
+        ...(appProperties ? { appProperties } : {}),
       }),
     }
   );
@@ -154,6 +156,41 @@ export async function ensureDriveFolder(
     name: created.name,
     webViewLink: created.webViewLink || `https://drive.google.com/drive/folders/${created.id}`,
   };
+}
+
+export async function findExistingAppRootFolder(
+  accessToken: string,
+  preferredName?: string
+): Promise<{ id: string; name: string; webViewLink: string } | null> {
+  const queries = [
+    `mimeType = 'application/vnd.google-apps.folder' and trashed = false and appProperties has { key='pmsAppRoot' and value='true' }`,
+    ...(preferredName
+      ? [`name = '${escapeDriveQuery(preferredName.trim())}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`]
+      : []),
+    `name contains 'ระบบบริหารจัดการโครงการ' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  ];
+
+  for (const q of queries) {
+    try {
+      const search = await googleFetchJson<{
+        files?: { id: string; name: string; webViewLink?: string }[];
+      }>(
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime%20desc&fields=files(id,name,webViewLink)&pageSize=5&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        accessToken
+      );
+      const match = search.files?.[0];
+      if (match) {
+        return {
+          id: match.id,
+          name: match.name,
+          webViewLink: match.webViewLink || `https://drive.google.com/drive/folders/${match.id}`,
+        };
+      }
+    } catch {
+      // try next fallback query
+    }
+  }
+  return null;
 }
 
 export async function ensureProjectDriveHierarchy(
@@ -297,33 +334,91 @@ export async function createDatabaseSpreadsheet(
     }),
   });
 
-  if (rootFolderId) {
-    try {
+  try {
+    const moveQuery = new URLSearchParams({
+      supportsAllDrives: 'true',
+      fields: 'id',
+    });
+    if (rootFolderId) {
       const fileMeta = await googleFetchJson<{ parents?: string[] }>(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(created.spreadsheetId)}?fields=parents&supportsAllDrives=true`,
         accessToken
       );
       const removeParents = (fileMeta.parents || []).join(',');
-      const moveQuery = new URLSearchParams({
-        addParents: rootFolderId,
-        supportsAllDrives: 'true',
-        fields: 'id',
-      });
+      moveQuery.set('addParents', rootFolderId);
       if (removeParents) moveQuery.set('removeParents', removeParents);
-      await googleFetchJson(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(created.spreadsheetId)}?${moveQuery.toString()}`,
-        accessToken,
-        { method: 'PATCH', body: JSON.stringify({}) }
-      );
-    } catch {
-      // keep spreadsheet even if moving parent fails
     }
+    await googleFetchJson(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(created.spreadsheetId)}?${moveQuery.toString()}`,
+      accessToken,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ appProperties: { pmsAppDb: 'true' } }),
+      }
+    );
+  } catch {
+    // keep spreadsheet even if moving parent or tagging fails
   }
 
   return {
     spreadsheetId: created.spreadsheetId,
     spreadsheetUrl: created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${created.spreadsheetId}/edit`,
   };
+}
+
+export async function findExistingAppSpreadsheet(
+  accessToken: string,
+  rootFolderId?: string
+): Promise<{ spreadsheetId: string; spreadsheetUrl: string } | null> {
+  const queries = [
+    `mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false and appProperties has { key='pmsAppDb' and value='true' }`,
+    ...(rootFolderId
+      ? [`'${escapeDriveQuery(rootFolderId)}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`]
+      : []),
+    `name contains 'ฐานข้อมูล_' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+  ];
+
+  const seenIds = new Set<string>();
+  const candidates: { id: string; name: string }[] = [];
+
+  for (const q of queries) {
+    try {
+      const search = await googleFetchJson<{
+        files?: { id: string; name: string }[];
+      }>(
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime%20desc&fields=files(id,name)&pageSize=8&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        accessToken
+      );
+      for (const f of search.files || []) {
+        if (f.id && !seenIds.has(f.id)) {
+          seenIds.add(f.id);
+          candidates.push(f);
+        }
+      }
+    } catch {
+      // try next query
+    }
+  }
+
+  let firstValidFallback: { spreadsheetId: string; spreadsheetUrl: string } | null = null;
+  for (const cand of candidates.slice(0, 6)) {
+    try {
+      const meta = await verifySpreadsheet(accessToken, cand.id);
+      const tabSet = new Set(meta.sheetTitles);
+      if (!tabSet.has('Settings') || !tabSet.has('Projects')) continue;
+      if (!firstValidFallback) {
+        firstValidFallback = { spreadsheetId: meta.spreadsheetId, spreadsheetUrl: meta.spreadsheetUrl };
+      }
+      const info = await inspectSpreadsheetHasData(accessToken, cand.id);
+      if (info.hasProjects || info.hasCustomSettings) {
+        return { spreadsheetId: meta.spreadsheetId, spreadsheetUrl: meta.spreadsheetUrl };
+      }
+    } catch {
+      // skip inaccessible candidate
+    }
+  }
+
+  return firstValidFallback;
 }
 
 async function ensureMissingTabs(accessToken: string, spreadsheetId: string): Promise<void> {

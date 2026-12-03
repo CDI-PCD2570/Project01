@@ -657,6 +657,22 @@ export default function App() {
           </div>
         </header>
 
+        {/* Google Auto-Sync Reconnect Bar (visible on desktop & mobile when OAuth token is not active in session) */}
+        {!googleAuth.connected && (settings.googleSheetId || settings.isEphemeralServerless) && (
+          <div className="no-print mx-3 sm:mx-6 mt-3 rounded-[16px] bg-white border border-[#ECECEC] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-[0_6px_18px_-10px_rgba(38,38,38,0.08)]">
+            <p className="text-xs text-[#262626] leading-relaxed">
+              {settings.googleSheetId
+                ? 'การเชื่อมต่อ Google Sheets หลุดหลังรีเฟรชหน้าเว็บ — กดเชื่อมต่อบัญชี Google เพื่อให้ทุกการแก้ไขบันทึกขึ้น Sheet อัตโนมัติ'
+                : 'เชื่อมต่อบัญชี Google เพื่อซิงค์และสำรองข้อมูลทั้งหมดลง Google Sheets & Google Drive อัตโนมัติ (ป้องกันข้อมูลรีเซ็ตเมื่อเซิร์ฟเวอร์รีสตาร์ท)'}
+            </p>
+            <GoogleSignInButton
+              onClick={handleHeaderGoogleSignIn}
+              disabled={googleSigningIn}
+              label={googleSigningIn ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Google'}
+            />
+          </div>
+        )}
+
         {/* Main Content Viewport */}
         <main className="flex-1 p-3 sm:p-6">
           {activeView === 'dashboard' && (

@@ -28,6 +28,8 @@ import {
   downloadFileFromDrive,
   ensureDriveFolder,
   ensureProjectDriveHierarchy,
+  findExistingAppRootFolder,
+  findExistingAppSpreadsheet,
   inspectSpreadsheetHasData,
   readDatabaseFromSheets,
   syncDatabaseToSheets,
@@ -3167,10 +3169,16 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
 
     if (!folderId) {
       const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
-      const folder = await ensureDriveFolder(googleToken, rootName);
-      folderId = folder.id;
-      folderUrl = folder.webViewLink;
-      createdFolder = true;
+      const discoveredFolder = !b.forceCreate ? await findExistingAppRootFolder(googleToken, rootName) : null;
+      if (discoveredFolder) {
+        folderId = discoveredFolder.id;
+        folderUrl = discoveredFolder.webViewLink;
+      } else {
+        const folder = await ensureDriveFolder(googleToken, rootName, undefined, { pmsAppRoot: 'true' });
+        folderId = folder.id;
+        folderUrl = folder.webViewLink;
+        createdFolder = true;
+      }
     }
 
     const manualSheetId = String(b.sheetId || '').trim();
@@ -3188,7 +3196,15 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
         sheetId = verifiedSheet.spreadsheetId;
         sheetUrl = verifiedSheet.spreadsheetUrl;
       } catch {
-        // Stale or inaccessible spreadsheet ID: create a fresh 10-tab spreadsheet automatically
+        // Stale or inaccessible spreadsheet ID: try auto-discovery or create a fresh 10-tab spreadsheet
+      }
+    }
+
+    if (!sheetId && !b.forceCreate) {
+      const discoveredSheet = await findExistingAppSpreadsheet(googleToken, folderId);
+      if (discoveredSheet) {
+        sheetId = discoveredSheet.spreadsheetId;
+        sheetUrl = discoveredSheet.spreadsheetUrl;
       }
     }
 
@@ -3284,9 +3300,16 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
       }
     }
     if (!folderId) {
-      const folder = await ensureDriveFolder(googleToken, `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`);
-      folderId = folder.id;
-      folderUrl = folder.webViewLink;
+      const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
+      const discoveredFolder = await findExistingAppRootFolder(googleToken, rootName);
+      if (discoveredFolder) {
+        folderId = discoveredFolder.id;
+        folderUrl = discoveredFolder.webViewLink;
+      } else {
+        const folder = await ensureDriveFolder(googleToken, rootName, undefined, { pmsAppRoot: 'true' });
+        folderId = folder.id;
+        folderUrl = folder.webViewLink;
+      }
     }
 
     let sheetId = getEffectiveGoogleSheetId(db.settings);
@@ -3301,34 +3324,62 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
       }
     }
     if (!sheetId) {
-      const created = await createDatabaseSpreadsheet(
-        googleToken,
-        `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`,
-        folderId
-      );
-      sheetId = created.spreadsheetId;
-      sheetUrl = created.spreadsheetUrl;
+      const discoveredSheet = await findExistingAppSpreadsheet(googleToken, folderId);
+      if (discoveredSheet) {
+        sheetId = discoveredSheet.spreadsheetId;
+        sheetUrl = discoveredSheet.spreadsheetUrl;
+      } else {
+        const created = await createDatabaseSpreadsheet(
+          googleToken,
+          `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`,
+          folderId
+        );
+        sheetId = created.spreadsheetId;
+        sheetUrl = created.spreadsheetUrl;
+      }
     }
 
-    db.settings.googleDisconnected = false;
-    db.settings.googleDriveFolderId = folderId;
-    db.settings.googleDriveFolderUrl = folderUrl;
-    db.settings.googleSheetId = sheetId;
-    db.settings.googleSheetUrl = sheetUrl;
+    let importedFromSheet = false;
+    let syncedFilesCount = 0;
 
-    const syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
-    await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
-    db.settings.googleLastSyncedAt = nowIso();
-    db.settings.updatedAt = nowIso();
+    const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+    const sheetInfo = localLooksFresh ? await inspectSpreadsheetHasData(googleToken, sheetId) : null;
+    if (localLooksFresh && sheetInfo && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings)) {
+      const imported = await readDatabaseFromSheets(googleToken, sheetId);
+      applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
+      importedFromSheet = true;
+    } else {
+      db.settings.googleDisconnected = false;
+      db.settings.googleDriveFolderId = folderId;
+      db.settings.googleDriveFolderUrl = folderUrl;
+      db.settings.googleSheetId = sheetId;
+      db.settings.googleSheetUrl = sheetUrl;
 
-    addAuditLog(db, user, 'ซิงค์ Google Workspace', `ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และอัปโหลดไฟล์เพิ่ม ${syncedFilesCount} ไฟล์`, sheetId);
+      syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
+      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+      db.settings.googleLastSyncedAt = nowIso();
+      db.settings.updatedAt = nowIso();
+    }
+
+    addAuditLog(
+      db,
+      user,
+      importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheets' : 'ซิงค์ Google Workspace',
+      importedFromSheet
+        ? `ดึงข้อมูลเดิมจาก Google Sheet (${sheetId}) กลับเข้าสู่ระบบอัตโนมัติ (${db.projects.length} โครงการ)`
+        : `ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และอัปโหลดไฟล์เพิ่ม ${syncedFilesCount} ไฟล์`,
+      sheetId
+    );
     await saveDb(db, { skipAutoGoogleSync: true });
 
     res.json({
       success: true,
-      message: 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive สำเร็จ',
+      message: importedFromSheet
+        ? `พบข้อมูลเดิมใน Google Sheet จึงดึงข้อมูลกลับเข้าสู่ระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ)`
+        : 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive สำเร็จ',
       data: {
         settings: toPublicSettings(db),
+        importedFromSheet,
         syncedFilesCount,
       },
     });

@@ -944,6 +944,7 @@ export function ProjectDetailView({
                 type="button"
                 onClick={() => {
                   setEditingExp(null);
+                  setExpUploadFile(null);
                   setExpForm({
                     activityId: '',
                     itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
@@ -1012,6 +1013,7 @@ export function ProjectDetailView({
                               type="button"
                               onClick={() => {
                                 setEditingExp(exp);
+                                setExpUploadFile(null);
                                 setExpForm({
                                   activityId: exp.activityId,
                                   itemNo: exp.itemNo,
@@ -1475,7 +1477,10 @@ export function ProjectDetailView({
 
       <Modal
         open={expModalOpen}
-        onClose={() => setExpModalOpen(false)}
+        onClose={() => {
+          setExpModalOpen(false);
+          setExpUploadFile(null);
+        }}
         title={editingExp ? 'แก้ไขรายการเบิกจ่าย' : 'บันทึกรายการเบิกจ่าย'}
         subtitle={`งบประมาณคงเหลือโครงการ: ${formatCurrency(project.remainingBudget)} บาท`}
       >
