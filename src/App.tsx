@@ -22,12 +22,9 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, setAuthToken } from './lib/api';
-import { initGoogleAuth, subscribeGoogleAuth, googleSignIn, GoogleUnauthorizedDomainError } from './lib/googleAuth';
-import type { GoogleAuthSnapshot } from './lib/googleAuth';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
 import { DepartmentsView, LogsView, SettingsView, UsersView } from './components/AdminViews';
 import { DashboardView } from './components/DashboardView';
-import { GoogleSignInButton } from './components/GoogleWorkspacePanel';
 import { LoginView } from './components/LoginView';
 import { ActivitiesView, BudgetsView, ExpensesView, FilesView, ProgressView } from './components/OperationsViews';
 import { ProjectDetailView } from './components/ProjectDetailView';
@@ -190,15 +187,8 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [googleAuth, setGoogleAuth] = useState<GoogleAuthSnapshot>({
-    connected: false,
-    user: null,
-    accessToken: null,
-  });
-  const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
-  const [googleDomainError, setGoogleDomainError] = useState<{ hostname: string; consoleUrl: string } | null>(null);
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -242,15 +232,6 @@ export default function App() {
     loadBootstrap();
   }, [loadBootstrap]);
 
-  useEffect(() => {
-    const unsubAuth = initGoogleAuth();
-    const unsubSnap = subscribeGoogleAuth(setGoogleAuth);
-    return () => {
-      unsubAuth();
-      unsubSnap();
-    };
-  }, []);
-
   const loadPostLoginContext = useCallback(async () => {
     const [dRes, uRes, dashRes] = await Promise.all([
       apiFetch<DepartmentRecord[]>('/api/departments'),
@@ -277,29 +258,6 @@ export default function App() {
     setNotifOpen(false);
     setActiveView('dashboard');
     notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
-  };
-
-  const handleHeaderGoogleSignIn = async () => {
-    setGoogleSigningIn(true);
-    setGoogleDomainError(null);
-    try {
-      await googleSignIn();
-      notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ');
-      if (!settings?.googleSheetId || !settings?.googleDriveFolderId) {
-        setGoogleConfirmMode('provision');
-      }
-    } catch (err) {
-      if (err instanceof GoogleUnauthorizedDomainError) {
-        setGoogleDomainError({ hostname: err.hostname, consoleUrl: err.consoleUrl });
-      }
-      notify(
-        'error',
-        'เชื่อมต่อบัญชี Google ไม่สำเร็จ',
-        err instanceof Error ? err.message : 'กรุณาอนุญาตการเปิดหน้าต่างป๊อปอัปและลองใหม่อีกครั้ง'
-      );
-    } finally {
-      setGoogleSigningIn(false);
-    }
   };
 
   const executeHeaderGoogleAction = async () => {
@@ -546,37 +504,33 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
-              {/* Google Sheets & Drive Quick Connect / Sync */}
-              <div className="hidden md:flex items-center">
-                {!googleAuth.connected ? (
-                  <GoogleSignInButton
-                    onClick={handleHeaderGoogleSignIn}
-                    disabled={googleSigningIn}
-                    label={googleSigningIn ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Google'}
-                  />
-                ) : !settings.googleSheetId || !settings.googleDriveFolderId ? (
-                  <button
-                    type="button"
-                    disabled={googleSyncing}
-                    onClick={() => setGoogleConfirmMode('provision')}
-                    className="btn-pastel btn-success px-3.5 py-2 text-xs"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${googleSyncing ? 'animate-spin' : ''}`} />
-                    {googleSyncing ? 'กำลังสร้าง...' : 'สร้าง Sheet & Drive'}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={googleSyncing}
-                    onClick={() => setGoogleConfirmMode('sync')}
-                    className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
-                    title={googleAuth.user?.email || 'ซิงค์ข้อมูลไปยัง Google Sheets & Drive'}
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 text-[#26B96E] ${googleSyncing ? 'animate-spin' : ''}`} />
-                    {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
-                  </button>
-                )}
-              </div>
+              {/* Server-Side Google Sheets & Drive Quick Sync (zero-login, visible when server sync is configured) */}
+              {settings.googleConfigured && (
+                <div className="hidden md:flex items-center">
+                  {!settings.googleSheetId || !settings.googleDriveFolderId ? (
+                    <button
+                      type="button"
+                      disabled={googleSyncing}
+                      onClick={() => setGoogleConfirmMode('provision')}
+                      className="btn-pastel btn-success px-3.5 py-2 text-xs"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${googleSyncing ? 'animate-spin' : ''}`} />
+                      {googleSyncing ? 'กำลังสร้าง...' : 'สร้าง Sheet & Drive'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={googleSyncing}
+                      onClick={() => setGoogleConfirmMode('sync')}
+                      className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+                      title="ซิงค์ข้อมูลไปยัง Google Sheets & Drive"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#26B96E] ${googleSyncing ? 'animate-spin' : ''}`} />
+                      {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Notification Bell */}
               <div className="relative">
@@ -661,64 +615,6 @@ export default function App() {
             </div>
           </div>
         </header>
-
-        {/* Google Unauthorized Domain Helper Banner */}
-        {googleDomainError && !googleAuth.connected && (
-          <div className="no-print mx-3 sm:mx-6 mt-3 rounded-[16px] bg-rose-50 border border-rose-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900">
-            <div className="space-y-1 min-w-0">
-              <p className="font-mitr font-medium text-rose-800">
-                โดเมน &ldquo;{googleDomainError.hostname}&rdquo; ยังไม่ได้รับอนุญาตใน Firebase Authentication (auth/unauthorized-domain)
-              </p>
-              <p className="text-rose-700 leading-relaxed">
-                เพิ่มชื่อโดเมนนี้ใน Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains (หากใช้งานบน Vercel ควรเข้าผ่านโดเมนหลักที่อนุญาตไว้)
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(googleDomainError.hostname);
-                  notify('info', 'คัดลอกโดเมนแล้ว', googleDomainError.hostname);
-                }}
-                className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-              >
-                คัดลอกโดเมน
-              </button>
-              <a
-                href={googleDomainError.consoleUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-pastel btn-danger px-3 py-1.5 text-xs"
-              >
-                ตั้งค่า Authorized Domains
-              </a>
-              <button
-                type="button"
-                onClick={() => setGoogleDomainError(null)}
-                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 cursor-pointer"
-                aria-label="ปิด"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Google Auto-Sync Reconnect Bar (visible on desktop & mobile when OAuth token is not active in session) */}
-        {!googleAuth.connected && (settings.googleSheetId || settings.isEphemeralServerless) && (
-          <div className="no-print mx-3 sm:mx-6 mt-3 rounded-[16px] bg-white border border-[#ECECEC] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-[0_6px_18px_-10px_rgba(38,38,38,0.08)]">
-            <p className="text-xs text-[#262626] leading-relaxed">
-              {settings.googleSheetId
-                ? 'การเชื่อมต่อ Google Sheets หลุดหลังรีเฟรชหน้าเว็บ — กดเชื่อมต่อบัญชี Google เพื่อให้ทุกการแก้ไขบันทึกขึ้น Sheet อัตโนมัติ'
-                : 'เชื่อมต่อบัญชี Google เพื่อซิงค์และสำรองข้อมูลทั้งหมดลง Google Sheets & Google Drive อัตโนมัติ (ป้องกันข้อมูลรีเซ็ตเมื่อเซิร์ฟเวอร์รีสตาร์ท)'}
-            </p>
-            <GoogleSignInButton
-              onClick={handleHeaderGoogleSignIn}
-              disabled={googleSigningIn}
-              label={googleSigningIn ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Google'}
-            />
-          </div>
-        )}
 
         {/* Main Content Viewport */}
         <main className="flex-1 p-3 sm:p-6">
@@ -812,7 +708,6 @@ export default function App() {
             <SettingsView
               user={currentUser}
               settings={settings}
-              googleAuth={googleAuth}
               onSettingsSaved={(updated) => setSettings(updated)}
               onDataRestored={loadPostLoginContext}
               notify={notify}
@@ -832,7 +727,7 @@ export default function App() {
           }
           message={
             googleConfirmMode === 'provision'
-              ? 'ระบบจะสร้างไฟล์ Google Sheets (10 แท็บ) และโฟลเดอร์ Google Drive (ฝ่ายงาน > ปีงบประมาณ > โครงการ) ในบัญชี Google ของท่าน พร้อมนำข้อมูลและไฟล์เอกสารทั้งหมดเข้าไปจัดเก็บอัตโนมัติ ต้องการดำเนินการหรือไม่?'
+              ? 'ระบบจะสร้างไฟล์ Google Sheets (10 แท็บ) และโฟลเดอร์ Google Drive (ฝ่ายงาน > ปีงบประมาณ > โครงการ) โดยอัตโนมัติ พร้อมนำข้อมูลและไฟล์เอกสารทั้งหมดเข้าไปจัดเก็บ ต้องการดำเนินการหรือไม่?'
               : 'ระบบจะอัปเดตข้อมูลทั้ง 10 แท็บใน Google Sheets ให้ตรงกับข้อมูลล่าสุด และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?'
           }
           confirmLabel={googleConfirmMode === 'provision' ? 'สร้างและซิงค์ข้อมูล' : 'ยืนยันซิงค์ข้อมูล'}

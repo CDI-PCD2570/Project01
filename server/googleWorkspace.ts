@@ -54,6 +54,121 @@ export const SHEET_TABS = [
   'Logs',
 ] as const;
 
+export type ServerGoogleSyncMode = 'apps-script' | 'service-account' | 'unconfigured';
+
+function getAppsScriptUrl(): string {
+  return (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+}
+
+function getAppsScriptSecret(): string {
+  return (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+}
+
+function getServiceAccountCredentials(): { clientEmail: string; privateKey: string } | null {
+  const rawJson = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as { client_email?: string; private_key?: string };
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          clientEmail: parsed.client_email.trim(),
+          privateKey: parsed.private_key.replace(/\\n/g, '\n'),
+        };
+      }
+    } catch {
+      // ignore invalid json
+    }
+  }
+  const email = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const key = (process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY || '').trim();
+  if (email && key) {
+    return {
+      clientEmail: email,
+      privateKey: key.replace(/\\n/g, '\n'),
+    };
+  }
+  return null;
+}
+
+export function getServerGoogleSyncMode(): ServerGoogleSyncMode {
+  if (getAppsScriptUrl()) return 'apps-script';
+  if (getServiceAccountCredentials()) return 'service-account';
+  return 'unconfigured';
+}
+
+let cachedSaToken: { token: string; expiresAt: number } | null = null;
+
+export async function getServiceAccountAccessToken(): Promise<string> {
+  if (cachedSaToken && cachedSaToken.expiresAt > Date.now() + 60_000) {
+    return cachedSaToken.token;
+  }
+  const creds = getServiceAccountCredentials();
+  if (!creds) {
+    throw new Error('ยังไม่ได้ตั้งค่า Service Account สำหรับเชื่อมต่อ Google Sheets / Google Drive');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claim = Buffer.from(
+    JSON.stringify({
+      iss: creds.clientEmail,
+      scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive',
+      aud: 'https://oauth2.googleapis.com/token',
+      exp: nowSec + 3600,
+      iat: nowSec,
+    })
+  ).toString('base64url');
+
+  const unsigned = `${header}.${claim}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  const signature = signer.sign(creds.privateKey).toString('base64url');
+  const assertion = `${unsigned}.${signature}`;
+
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion,
+  });
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    signal: AbortSignal.timeout(15000),
+  });
+  const json = (await res.json()) as { access_token?: string; expires_in?: number; error_description?: string };
+  if (!res.ok || !json.access_token) {
+    throw new Error(json.error_description || 'ไม่สามารถรับสิทธิ์จาก Google Service Account ได้');
+  }
+
+  cachedSaToken = {
+    token: json.access_token,
+    expiresAt: Date.now() + Number(json.expires_in || 3600) * 1000,
+  };
+  return cachedSaToken.token;
+}
+
+export async function shareDriveFileWithEmail(accessToken: string, fileId: string, email: string): Promise<void> {
+  const clean = email.trim();
+  if (!clean || !clean.includes('@')) return;
+  try {
+    await googleFetchJson(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true&sendNotificationEmail=false`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'user',
+          role: 'writer',
+          emailAddress: clean,
+        }),
+      }
+    );
+  } catch {
+    // ignore if already shared or restricted
+  }
+}
+
 function escapeDriveQuery(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -453,13 +568,7 @@ function cell(v: unknown): string | number | boolean {
   return String(v);
 }
 
-export async function syncDatabaseToSheets(
-  accessToken: string,
-  spreadsheetId: string,
-  db: SyncableDbView
-): Promise<void> {
-  await ensureMissingTabs(accessToken, spreadsheetId);
-
+export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TABS)[number], (string | number | boolean)[][]> {
   const settingsRows: (string | number | boolean)[][] = [
     ['key', 'value', 'updatedAt'],
     ['systemName', cell(db.settings.systemName), cell(db.settings.updatedAt)],
@@ -479,7 +588,7 @@ export async function syncDatabaseToSheets(
     ['googleDriveFolderId', cell(db.settings.googleDriveFolderId), cell(db.settings.updatedAt)],
   ];
 
-  const usersRows = [
+  const usersRows: (string | number | boolean)[][] = [
     ['userId', 'username', 'fullName', 'position', 'departmentId', 'departmentName', 'role', 'status', 'createdAt', 'updatedAt'],
     ...db.users.map((u) => [
       cell(u.userId),
@@ -495,7 +604,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const departmentsRows = [
+  const departmentsRows: (string | number | boolean)[][] = [
     ['departmentId', 'name', 'description', 'status', 'createdAt', 'updatedAt'],
     ...db.departments.map((d) => [
       cell(d.departmentId),
@@ -507,7 +616,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const projectsRows = [
+  const projectsRows: (string | number | boolean)[][] = [
     [
       'projectId',
       'projectCode',
@@ -580,7 +689,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const activitiesRows = [
+  const activitiesRows: (string | number | boolean)[][] = [
     [
       'activityId',
       'projectId',
@@ -617,7 +726,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const expensesRows = [
+  const expensesRows: (string | number | boolean)[][] = [
     [
       'expenseId',
       'projectId',
@@ -654,7 +763,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const progressRows = [
+  const progressRows: (string | number | boolean)[][] = [
     [
       'progressId',
       'projectId',
@@ -685,7 +794,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const reportsRows = [
+  const reportsRows: (string | number | boolean)[][] = [
     [
       'reportId',
       'projectId',
@@ -718,7 +827,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const filesRows = [
+  const filesRows: (string | number | boolean)[][] = [
     [
       'fileId',
       'projectId',
@@ -753,7 +862,7 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const logsRows = [
+  const logsRows: (string | number | boolean)[][] = [
     ['logId', 'timestamp', 'userId', 'username', 'userFullName', 'action', 'detail', 'recordId'],
     ...db.logs.slice(0, 1000).map((l) => [
       cell(l.logId),
@@ -767,18 +876,31 @@ export async function syncDatabaseToSheets(
     ]),
   ];
 
-  const dataRanges: { range: string; values: (string | number | boolean)[][] }[] = [
-    { range: 'Settings!A1', values: settingsRows },
-    { range: 'Users!A1', values: usersRows },
-    { range: 'Departments!A1', values: departmentsRows },
-    { range: 'Projects!A1', values: projectsRows },
-    { range: 'Activities!A1', values: activitiesRows },
-    { range: 'Expenses!A1', values: expensesRows },
-    { range: 'Progress!A1', values: progressRows },
-    { range: 'Reports!A1', values: reportsRows },
-    { range: 'Files!A1', values: filesRows },
-    { range: 'Logs!A1', values: logsRows },
-  ];
+  return {
+    Settings: settingsRows,
+    Users: usersRows,
+    Departments: departmentsRows,
+    Projects: projectsRows,
+    Activities: activitiesRows,
+    Expenses: expensesRows,
+    Progress: progressRows,
+    Reports: reportsRows,
+    Files: filesRows,
+    Logs: logsRows,
+  };
+}
+
+export async function syncDatabaseToSheets(
+  accessToken: string,
+  spreadsheetId: string,
+  db: SyncableDbView
+): Promise<void> {
+  await ensureMissingTabs(accessToken, spreadsheetId);
+  const tables = buildSyncableTables(db);
+  const dataRanges = SHEET_TABS.map((tab) => ({
+    range: `${tab}!A1`,
+    values: tables[tab],
+  }));
 
   await googleFetchJson(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
@@ -818,13 +940,13 @@ function splitCsvList(val: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function rowsToObjects(rows: string[][] | undefined): Record<string, string>[] {
+function rowsToObjects(rows: (string | number | boolean)[][] | undefined): Record<string, string>[] {
   if (!rows || rows.length < 2) return [];
   const headers = rows[0].map((h) => String(h || '').trim());
   const out: Record<string, string>[] = [];
   for (let i = 1; i < rows.length; i++) {
     const row = rows[i] || [];
-    if (row.every((c) => String(c || '').trim() === '')) continue;
+    if (row.every((c) => String(c ?? '').trim() === '')) continue;
     const obj: Record<string, string> = {};
     for (let c = 0; c < headers.length; c++) {
       const key = headers[c];
@@ -834,6 +956,42 @@ function rowsToObjects(rows: string[][] | undefined): Record<string, string>[] {
     out.push(obj);
   }
   return out;
+}
+
+export function parseSheetInspectRows(
+  settingsRows: (string | number | boolean)[][] | undefined,
+  projectsRows: (string | number | boolean)[][] | undefined
+): {
+  hasProjects: boolean;
+  projectCount: number;
+  hasCustomSettings: boolean;
+  sheetSchoolName: string;
+} {
+  let sheetSchoolName = '';
+  let hasCustomSettings = false;
+  let projectCount = 0;
+
+  const settingsObjs = rowsToObjects(settingsRows);
+  if (settingsObjs.length > 0) {
+    const map = new Map(settingsObjs.map((o) => [o.key, o.value]));
+    sheetSchoolName = (map.get('schoolName') || '').trim();
+    if (sheetSchoolName && sheetSchoolName !== 'โรงเรียนตัวอย่างราชการไทย') {
+      hasCustomSettings = true;
+    }
+    if ((map.get('systemName') || '').trim() && map.get('systemName')!.trim() !== 'ระบบบริหารจัดการโครงการ') {
+      hasCustomSettings = true;
+    }
+  }
+
+  const projectObjs = rowsToObjects(projectsRows);
+  projectCount = projectObjs.filter((o) => (o.projectId || '').trim() || (o.name || '').trim()).length;
+
+  return {
+    hasProjects: projectCount > 0,
+    projectCount,
+    hasCustomSettings,
+    sheetSchoolName,
+  };
 }
 
 export async function inspectSpreadsheetHasData(
@@ -860,58 +1018,22 @@ export async function inspectSpreadsheetHasData(
     accessToken
   );
 
-  let sheetSchoolName = '';
-  let hasCustomSettings = false;
-  let projectCount = 0;
+  let settingsRows: string[][] | undefined;
+  let projectsRows: string[][] | undefined;
 
   for (const vr of res.valueRanges || []) {
-    const rangeName = vr.range || '';
-    if (rangeName.startsWith('Settings')) {
-      const objs = rowsToObjects(vr.values);
-      const map = new Map(objs.map((o) => [o.key, o.value]));
-      sheetSchoolName = (map.get('schoolName') || '').trim();
-      if (sheetSchoolName && sheetSchoolName !== 'โรงเรียนตัวอย่างราชการไทย') {
-        hasCustomSettings = true;
-      }
-      if ((map.get('systemName') || '').trim() && map.get('systemName')!.trim() !== 'ระบบบริหารจัดการโครงการ') {
-        hasCustomSettings = true;
-      }
-    } else if (rangeName.startsWith('Projects')) {
-      const objs = rowsToObjects(vr.values);
-      projectCount = objs.filter((o) => (o.projectId || '').trim() || (o.name || '').trim()).length;
-    }
+    const rangeName = (vr.range || '').replace(/^'+/, '');
+    if (rangeName.startsWith('Settings')) settingsRows = vr.values;
+    else if (rangeName.startsWith('Projects')) projectsRows = vr.values;
   }
 
-  return {
-    hasProjects: projectCount > 0,
-    projectCount,
-    hasCustomSettings,
-    sheetSchoolName,
-  };
+  return parseSheetInspectRows(settingsRows, projectsRows);
 }
 
-export async function readDatabaseFromSheets(
-  accessToken: string,
-  spreadsheetId: string
-): Promise<Partial<SyncableDbView>> {
-  const meta = await verifySpreadsheet(accessToken, spreadsheetId);
-  const tabSet = new Set(meta.sheetTitles);
-  const existingTabs = SHEET_TABS.filter((t) => tabSet.has(t));
-  if (existingTabs.length === 0) {
-    throw new Error('ไม่พบแท็บข้อมูลของระบบ (Settings, Projects ฯลฯ) ใน Google Sheet ที่เลือก');
-  }
-
-  const query = existingTabs.map((t) => `ranges=${encodeURIComponent(`${t}!A1:AZ2000`)}`).join('&');
-  const res = await googleFetchJson<BatchGetResponse>(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${query}`,
-    accessToken
-  );
-
-  const byTab = new Map<string, string[][]>();
-  existingTabs.forEach((tab, idx) => {
-    byTab.set(tab, res.valueRanges?.[idx]?.values || []);
-  });
-
+export function parseTablesToDatabase(
+  byTab: Map<string, (string | number | boolean)[][]>,
+  fallbackSheetId = ''
+): Partial<SyncableDbView> {
   const out: Partial<SyncableDbView> = {};
 
   if (byTab.has('Settings')) {
@@ -939,7 +1061,7 @@ export async function readDatabaseFromSheets(
         budgetTypes: splitCsvList(getVal('budgetTypes')),
         expenseCategories: splitCsvList(getVal('expenseCategories')),
         projectStatuses: splitCsvList(getVal('projectStatuses')),
-        googleSheetId: getVal('googleSheetId', spreadsheetId) || spreadsheetId,
+        googleSheetId: getVal('googleSheetId', fallbackSheetId) || fallbackSheetId,
         googleDriveFolderId: getVal('googleDriveFolderId', ''),
         updatedAt,
       };
@@ -1144,4 +1266,164 @@ export async function readDatabaseFromSheets(
 
   return out;
 }
+
+export async function readDatabaseFromSheets(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<Partial<SyncableDbView>> {
+  const meta = await verifySpreadsheet(accessToken, spreadsheetId);
+  const tabSet = new Set(meta.sheetTitles);
+  const existingTabs = SHEET_TABS.filter((t) => tabSet.has(t));
+  if (existingTabs.length === 0) {
+    throw new Error('ไม่พบแท็บข้อมูลของระบบ (Settings, Projects ฯลฯ) ใน Google Sheet ที่เลือก');
+  }
+
+  const query = existingTabs.map((t) => `ranges=${encodeURIComponent(`${t}!A1:AZ2000`)}`).join('&');
+  const res = await googleFetchJson<BatchGetResponse>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${query}`,
+    accessToken
+  );
+
+  const byTab = new Map<string, (string | number | boolean)[][]>();
+  existingTabs.forEach((tab, idx) => {
+    byTab.set(tab, res.valueRanges?.[idx]?.values || []);
+  });
+
+  return parseTablesToDatabase(byTab, spreadsheetId);
+}
+
+// ============================================================================
+// GOOGLE APPS SCRIPT BRIDGE (Zero-Login Automatic Sheets & Drive Sync)
+// ============================================================================
+async function callAppsScript<T extends Record<string, unknown>>(
+  action: string,
+  payload: Record<string, unknown> = {}
+): Promise<T & { success: boolean; message?: string }> {
+  const gasUrl = getAppsScriptUrl();
+  if (!gasUrl) {
+    throw new Error('ยังไม่ได้ตั้งค่า GOOGLE_APPS_SCRIPT_URL ในระบบ');
+  }
+  const secret = getAppsScriptSecret();
+  const res = await fetch(gasUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...(secret ? { secret } : {}), ...payload }),
+    redirect: 'follow',
+    signal: AbortSignal.timeout(30000),
+  });
+  const text = await res.text();
+  let json: (T & { success?: boolean; message?: string }) | null = null;
+  try {
+    json = JSON.parse(text) as T & { success?: boolean; message?: string };
+  } catch {
+    throw new Error(`Google Apps Script ตอบกลับผิดปกติ (${res.status})`);
+  }
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || `Google Apps Script Error (${res.status})`);
+  }
+  return json as T & { success: boolean; message?: string };
+}
+
+export async function gasProvision(): Promise<{
+  sheetId: string;
+  sheetUrl: string;
+  folderId: string;
+  folderUrl: string;
+}> {
+  return callAppsScript('provision');
+}
+
+export async function gasInspect(): Promise<{
+  sheetId: string;
+  sheetUrl: string;
+  folderId: string;
+  folderUrl: string;
+  hasProjects: boolean;
+  projectCount: number;
+  hasCustomSettings: boolean;
+  sheetSchoolName: string;
+}> {
+  const res = await callAppsScript<{
+    sheetId: string;
+    sheetUrl: string;
+    folderId: string;
+    folderUrl: string;
+    settingsRows?: (string | number | boolean)[][];
+    projectsRows?: (string | number | boolean)[][];
+  }>('inspect');
+  const parsed = parseSheetInspectRows(res.settingsRows, res.projectsRows);
+  return {
+    sheetId: res.sheetId,
+    sheetUrl: res.sheetUrl,
+    folderId: res.folderId,
+    folderUrl: res.folderUrl,
+    ...parsed,
+  };
+}
+
+export async function gasSync(db: SyncableDbView): Promise<{
+  sheetId: string;
+  sheetUrl: string;
+  folderId: string;
+  folderUrl: string;
+}> {
+  return callAppsScript('sync', { tables: buildSyncableTables(db) });
+}
+
+export async function gasImport(): Promise<{
+  sheetId: string;
+  sheetUrl: string;
+  folderId: string;
+  folderUrl: string;
+  data: Partial<SyncableDbView>;
+}> {
+  const res = await callAppsScript<{
+    sheetId: string;
+    sheetUrl: string;
+    folderId: string;
+    folderUrl: string;
+    tables: Record<string, (string | number | boolean)[][]>;
+  }>('import');
+  const byTab = new Map<string, (string | number | boolean)[][]>(Object.entries(res.tables || {}));
+  return {
+    sheetId: res.sheetId,
+    sheetUrl: res.sheetUrl,
+    folderId: res.folderId,
+    folderUrl: res.folderUrl,
+    data: parseTablesToDatabase(byTab, res.sheetId),
+  };
+}
+
+export async function gasUploadFile(
+  folderPath: string,
+  fileName: string,
+  mimeType: string,
+  buffer: Buffer
+): Promise<{ id: string; webViewLink: string; folderId: string }> {
+  const res = await callAppsScript<{
+    driveFileId: string;
+    driveWebViewLink: string;
+    driveFolderId: string;
+  }>('uploadFile', {
+    folderPath,
+    fileName,
+    mimeType,
+    base64: buffer.toString('base64'),
+  });
+  return {
+    id: res.driveFileId,
+    webViewLink: res.driveWebViewLink,
+    folderId: res.driveFolderId,
+  };
+}
+
+export async function gasDownloadFile(driveFileId: string): Promise<Buffer> {
+  const res = await callAppsScript<{ base64: string }>('downloadFile', { driveFileId });
+  return Buffer.from(res.base64 || '', 'base64');
+}
+
+export async function gasTrashFile(driveFileId: string): Promise<void> {
+  await callAppsScript('trashFile', { driveFileId });
+}
+
 

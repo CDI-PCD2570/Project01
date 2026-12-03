@@ -24,6 +24,8 @@ export interface PublicSettings {
   googleDriveFolderId?: string;
   googleDriveFolderUrl?: string;
   googleLastSyncedAt?: string;
+  googleSyncMode?: 'apps-script' | 'service-account' | 'unconfigured';
+  googleConfigured?: boolean;
   updatedAt: string;
 }
 

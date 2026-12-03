@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +22,7 @@ import type {
   UserRecord,
   UserRole,
 } from '../src/types.ts';
+import { APPS_SCRIPT_TEMPLATE } from './googleAppsScriptTemplate.ts';
 import {
   createDatabaseSpreadsheet,
   downloadFileFromDrive,
@@ -30,8 +30,18 @@ import {
   ensureProjectDriveHierarchy,
   findExistingAppRootFolder,
   findExistingAppSpreadsheet,
+  gasDownloadFile,
+  gasImport,
+  gasInspect,
+  gasProvision,
+  gasSync,
+  gasTrashFile,
+  gasUploadFile,
+  getServerGoogleSyncMode,
+  getServiceAccountAccessToken,
   inspectSpreadsheetHasData,
   readDatabaseFromSheets,
+  shareDriveFileWithEmail,
   syncDatabaseToSheets,
   trashDriveFile,
   uploadFileToDrive,
@@ -411,19 +421,6 @@ export function loadDb(): DatabaseSchema {
   }
 }
 
-const googleTokenAls = new AsyncLocalStorage<string>();
-
-function getRequestGoogleToken(req?: Request): string {
-  if (req) {
-    const raw = req.headers['x-google-access-token'];
-    const val = Array.isArray(raw) ? raw[0] : raw;
-    if (val) {
-      return val.startsWith('Bearer ') ? val.slice(7).trim() : val.trim();
-    }
-  }
-  return googleTokenAls.getStore() || '';
-}
-
 function isLikelyGoogleId(id: string | undefined): boolean {
   const trimmed = String(id || '').trim();
   return /^[a-zA-Z0-9_-]{12,}$/.test(trimmed);
@@ -443,6 +440,10 @@ function getEffectiveGoogleFolderId(settings: InternalSettings): string {
   if (isLikelyGoogleId(stored)) return stored;
   const envVal = (process.env.FOLDER_ID || '').trim();
   return isLikelyGoogleId(envVal) ? envVal : '';
+}
+
+function getGoogleShareEmail(): string {
+  return (process.env.GOOGLE_SHARE_EMAIL || '').trim();
 }
 
 function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
@@ -477,27 +478,148 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
   };
 }
 
-async function saveDb(db: DatabaseSchema, options?: { skipAutoGoogleSync?: boolean; googleToken?: string }): Promise<void> {
+async function ensureServiceAccountTargets(
+  saToken: string,
+  db: DatabaseSchema,
+  options?: { forceCreate?: boolean; manualFolderId?: string; manualSheetId?: string }
+): Promise<{
+  folderId: string;
+  folderUrl: string;
+  sheetId: string;
+  sheetUrl: string;
+  createdFolder: boolean;
+  createdSheet: boolean;
+}> {
+  let createdFolder = false;
+  let createdSheet = false;
+  const shareEmail = getGoogleShareEmail();
+
+  const manualFolderId = String(options?.manualFolderId || '').trim();
+  const existingFolderId = !options?.forceCreate ? getEffectiveGoogleFolderId(db.settings) : '';
+  let folderId = '';
+  let folderUrl = db.settings.googleDriveFolderUrl || '';
+
+  if (manualFolderId) {
+    const verified = await verifyDriveFolder(saToken, manualFolderId);
+    folderId = verified.id;
+    folderUrl = verified.webViewLink;
+  } else if (existingFolderId) {
+    try {
+      const verified = await verifyDriveFolder(saToken, existingFolderId);
+      folderId = verified.id;
+      folderUrl = verified.webViewLink;
+    } catch {
+      // Stale folder ID: rediscover or recreate
+    }
+  }
+
+  if (!folderId) {
+    const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
+    const discoveredFolder = !options?.forceCreate ? await findExistingAppRootFolder(saToken, rootName) : null;
+    if (discoveredFolder) {
+      folderId = discoveredFolder.id;
+      folderUrl = discoveredFolder.webViewLink;
+    } else {
+      const folder = await ensureDriveFolder(saToken, rootName, undefined, { pmsAppRoot: 'true' });
+      folderId = folder.id;
+      folderUrl = folder.webViewLink;
+      createdFolder = true;
+      if (shareEmail) {
+        await shareDriveFileWithEmail(saToken, folderId, shareEmail);
+      }
+    }
+  }
+
+  const manualSheetId = String(options?.manualSheetId || '').trim();
+  const existingSheetId = !options?.forceCreate ? getEffectiveGoogleSheetId(db.settings) : '';
+  let sheetId = '';
+  let sheetUrl = db.settings.googleSheetUrl || '';
+
+  if (manualSheetId) {
+    const verified = await verifySpreadsheet(saToken, manualSheetId);
+    sheetId = verified.spreadsheetId;
+    sheetUrl = verified.spreadsheetUrl;
+  } else if (existingSheetId) {
+    try {
+      const verified = await verifySpreadsheet(saToken, existingSheetId);
+      sheetId = verified.spreadsheetId;
+      sheetUrl = verified.spreadsheetUrl;
+    } catch {
+      // Stale sheet ID: rediscover or recreate
+    }
+  }
+
+  if (!sheetId && !options?.forceCreate) {
+    const discoveredSheet = await findExistingAppSpreadsheet(saToken, folderId);
+    if (discoveredSheet) {
+      sheetId = discoveredSheet.spreadsheetId;
+      sheetUrl = discoveredSheet.spreadsheetUrl;
+    }
+  }
+
+  if (!sheetId) {
+    const sheetTitle = `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`;
+    const created = await createDatabaseSpreadsheet(saToken, sheetTitle, folderId);
+    sheetId = created.spreadsheetId;
+    sheetUrl = created.spreadsheetUrl;
+    createdSheet = true;
+    if (shareEmail) {
+      await shareDriveFileWithEmail(saToken, sheetId, shareEmail);
+    }
+  }
+
+  return { folderId, folderUrl, sheetId, sheetUrl, createdFolder, createdSheet };
+}
+
+async function syncDbToGoogleServer(db: DatabaseSchema): Promise<void> {
+  if (db.settings.googleDisconnected) return;
+  const mode = getServerGoogleSyncMode();
+  if (mode === 'unconfigured') return;
+
+  try {
+    if (mode === 'apps-script') {
+      const synced = await gasSync(buildSyncableDbView(db));
+      db.settings.googleSheetId = synced.sheetId || db.settings.googleSheetId;
+      db.settings.googleSheetUrl = synced.sheetUrl || db.settings.googleSheetUrl;
+      db.settings.googleDriveFolderId = synced.folderId || db.settings.googleDriveFolderId;
+      db.settings.googleDriveFolderUrl = synced.folderUrl || db.settings.googleDriveFolderUrl;
+      db.settings.googleLastSyncedAt = nowIso();
+    } else if (mode === 'service-account') {
+      const saToken = await getServiceAccountAccessToken();
+      let sheetId = getEffectiveGoogleSheetId(db.settings);
+      if (!sheetId) {
+        const targets = await ensureServiceAccountTargets(saToken, db);
+        sheetId = targets.sheetId;
+        db.settings.googleSheetId = targets.sheetId;
+        db.settings.googleSheetUrl = targets.sheetUrl;
+        db.settings.googleDriveFolderId = targets.folderId;
+        db.settings.googleDriveFolderUrl = targets.folderUrl;
+      }
+      if (sheetId) {
+        await syncDatabaseToSheets(saToken, sheetId, buildSyncableDbView(db));
+        db.settings.googleLastSyncedAt = nowIso();
+      }
+    }
+
+    cachedDb = db;
+    writeDbLocal(db);
+    if (HAS_KV) {
+      await kvSetString(KV_DB_KEY, JSON.stringify(db));
+    }
+  } catch {
+    // Do not fail primary save if Google sync encounters a temporary error
+  }
+}
+
+async function saveDb(db: DatabaseSchema, options?: { skipAutoGoogleSync?: boolean }): Promise<void> {
   cachedDb = db;
   writeDbLocal(db);
   if (HAS_KV) {
     await kvSetString(KV_DB_KEY, JSON.stringify(db));
   }
 
-  const googleToken = options?.skipAutoGoogleSync ? '' : options?.googleToken || getRequestGoogleToken();
-  const sheetId = getEffectiveGoogleSheetId(db.settings);
-  if (googleToken && sheetId) {
-    try {
-      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
-      db.settings.googleLastSyncedAt = nowIso();
-      cachedDb = db;
-      writeDbLocal(db);
-      if (HAS_KV) {
-        await kvSetString(KV_DB_KEY, JSON.stringify(db));
-      }
-    } catch {
-      // Do not fail primary save if Google OAuth token expired; user can re-sync after reconnecting
-    }
+  if (!options?.skipAutoGoogleSync) {
+    await syncDbToGoogleServer(db);
   }
 }
 
@@ -567,6 +689,7 @@ export async function initStorage(): Promise<void> {
       ensureDirectories();
       loadSessionsLocal();
 
+      let db: DatabaseSchema;
       if (HAS_KV) {
         const remoteDbRaw = await kvGetString(KV_DB_KEY);
         if (remoteDbRaw) {
@@ -574,12 +697,13 @@ export async function initStorage(): Promise<void> {
             const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
             cachedDb = parsed;
             writeDbLocal(parsed);
+            db = parsed;
           } catch {
-            // fallback to local db
+            db = loadDb();
           }
         } else {
-          const initialDb = loadDb();
-          await kvSetString(KV_DB_KEY, JSON.stringify(initialDb));
+          db = loadDb();
+          await kvSetString(KV_DB_KEY, JSON.stringify(db));
         }
 
         const remoteSessionsRaw = await kvGetString(KV_SESSIONS_KEY);
@@ -597,14 +721,75 @@ export async function initStorage(): Promise<void> {
           }
         }
       } else {
-        loadDb();
+        db = loadDb();
+      }
+
+      // Cold-start auto-restore from Google Sheets when server sync is configured and local DB is empty
+      const mode = getServerGoogleSyncMode();
+      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      if (mode !== 'unconfigured' && !db.settings.googleDisconnected && localLooksFresh) {
+        try {
+          if (mode === 'apps-script') {
+            const info = await gasInspect();
+            if (info.hasProjects || info.hasCustomSettings) {
+              const imported = await gasImport();
+              applyImportedSheetToDb(
+                db,
+                imported.data,
+                imported.sheetId,
+                imported.sheetUrl,
+                imported.folderId,
+                imported.folderUrl
+              );
+              await saveDb(db, { skipAutoGoogleSync: true });
+            } else if (info.sheetId) {
+              db.settings.googleSheetId = info.sheetId;
+              db.settings.googleSheetUrl = info.sheetUrl;
+              db.settings.googleDriveFolderId = info.folderId;
+              db.settings.googleDriveFolderUrl = info.folderUrl;
+              await saveDb(db, { skipAutoGoogleSync: true });
+            }
+          } else if (mode === 'service-account') {
+            const saToken = await getServiceAccountAccessToken();
+            let sheetId = getEffectiveGoogleSheetId(db.settings);
+            let sheetUrl = db.settings.googleSheetUrl || '';
+            let folderId = getEffectiveGoogleFolderId(db.settings);
+            let folderUrl = db.settings.googleDriveFolderUrl || '';
+
+            if (!folderId) {
+              const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
+              const discoveredFolder = await findExistingAppRootFolder(saToken, rootName);
+              if (discoveredFolder) {
+                folderId = discoveredFolder.id;
+                folderUrl = discoveredFolder.webViewLink;
+              }
+            }
+            if (!sheetId) {
+              const discoveredSheet = await findExistingAppSpreadsheet(saToken, folderId || undefined);
+              if (discoveredSheet) {
+                sheetId = discoveredSheet.spreadsheetId;
+                sheetUrl = discoveredSheet.spreadsheetUrl;
+              }
+            }
+            if (sheetId) {
+              const info = await inspectSpreadsheetHasData(saToken, sheetId);
+              if (info.hasProjects || info.hasCustomSettings) {
+                const imported = await readDatabaseFromSheets(saToken, sheetId);
+                applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
+                await saveDb(db, { skipAutoGoogleSync: true });
+              }
+            }
+          }
+        } catch {
+          // Non-fatal: continue booting with local DB if Google is temporarily unreachable
+        }
       }
     })();
   }
   await storageInitPromise;
 }
 
-async function resolveFileBuffer(file: FileRecord, googleToken?: string): Promise<Buffer | null> {
+async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
   try {
     const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) {
@@ -619,12 +804,20 @@ async function resolveFileBuffer(file: FileRecord, googleToken?: string): Promis
         return buf;
       }
     }
-    const token = googleToken || getRequestGoogleToken();
-    if (file.driveFileId && token) {
-      const buf = await downloadFileFromDrive(token, file.driveFileId);
-      fs.mkdirSync(path.dirname(absPath), { recursive: true });
-      fs.writeFileSync(absPath, buf);
-      return buf;
+    if (file.driveFileId) {
+      const mode = getServerGoogleSyncMode();
+      let buf: Buffer | null = null;
+      if (mode === 'apps-script') {
+        buf = await gasDownloadFile(file.driveFileId);
+      } else if (mode === 'service-account') {
+        const saToken = await getServiceAccountAccessToken();
+        buf = await downloadFileFromDrive(saToken, file.driveFileId);
+      }
+      if (buf && buf.length > 0) {
+        fs.mkdirSync(path.dirname(absPath), { recursive: true });
+        fs.writeFileSync(absPath, buf);
+        return buf;
+      }
     }
     return null;
   } catch {
@@ -656,6 +849,7 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
   const hasAdminPassword = Boolean(s.adminPasswordHash || getEnvAdminPassword());
   const sheetId = getEffectiveGoogleSheetId(s);
   const folderId = getEffectiveGoogleFolderId(s);
+  const syncMode = getServerGoogleSyncMode();
   return {
     systemName: s.systemName,
     schoolName: s.schoolName,
@@ -672,12 +866,14 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     projectStatuses: s.projectStatuses,
     hasAdminPassword,
     needsAdminSetup: !hasAdminPassword,
-    isEphemeralServerless: IS_VERCEL && !HAS_KV,
+    isEphemeralServerless: IS_VERCEL && !HAS_KV && syncMode === 'unconfigured',
     googleSheetId: sheetId,
     googleSheetUrl: sheetId ? s.googleSheetUrl || `https://docs.google.com/spreadsheets/d/${sheetId}/edit` : '',
     googleDriveFolderId: folderId,
     googleDriveFolderUrl: folderId ? s.googleDriveFolderUrl || `https://drive.google.com/drive/folders/${folderId}` : '',
     googleLastSyncedAt: s.googleLastSyncedAt || '',
+    googleSyncMode: syncMode,
+    googleConfigured: syncMode !== 'unconfigured',
     updatedAt: s.updatedAt,
   };
 }
@@ -787,14 +983,13 @@ function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 
-app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
+app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     await initStorage();
     if (HAS_KV) {
       await syncDbFromKv();
     }
-    const gToken = getRequestGoogleToken(req);
-    googleTokenAls.run(gToken, () => next());
+    next();
   } catch {
     res.status(500).json({ success: false, message: 'ไม่สามารถเริ่มต้นระบบจัดเก็บข้อมูลได้' });
   }
@@ -2587,18 +2782,10 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
       let driveFileId = '';
       let driveWebViewLink = '';
       let driveFolderId = '';
-      const googleToken = getRequestGoogleToken(req);
-      const rootFolderId = getEffectiveGoogleFolderId(db.settings);
-      if (googleToken && rootFolderId) {
-        try {
-          driveFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, folderPath);
-          const uploadedDrive = await uploadFileToDrive(googleToken, driveFolderId, originalName, uploaded.mimetype, fileBuffer);
-          driveFileId = uploadedDrive.id;
-          driveWebViewLink = uploadedDrive.webViewLink;
-        } catch {
-          // continue with local/KV storage if Drive upload fails
-        }
-      }
+      const uploadedDrive = await uploadBufferToGoogleServer(db, folderPath, originalName, uploaded.mimetype, fileBuffer);
+      driveFileId = uploadedDrive.driveFileId;
+      driveWebViewLink = uploadedDrive.driveWebViewLink;
+      driveFolderId = uploadedDrive.driveFolderId;
 
       const rec: FileRecord = {
         fileId,
@@ -2619,7 +2806,7 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
       };
       db.files.unshift(rec);
       addAuditLog(db, user, 'Upload File', `อัปโหลดภาพระบบ "${originalName}"`, fileId);
-      await saveDb(db, { googleToken });
+      await saveDb(db);
       res.json({
         success: true,
         message: 'อัปโหลดรูปภาพสำเร็จ',
@@ -2660,18 +2847,10 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
     let driveFileId = '';
     let driveWebViewLink = '';
     let driveFolderId = '';
-    const googleToken = getRequestGoogleToken(req);
-    const rootFolderId = getEffectiveGoogleFolderId(db.settings);
-    if (googleToken && rootFolderId) {
-      try {
-        driveFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, folderPath);
-        const uploadedDrive = await uploadFileToDrive(googleToken, driveFolderId, originalName, uploaded.mimetype, fileBuffer);
-        driveFileId = uploadedDrive.id;
-        driveWebViewLink = uploadedDrive.webViewLink;
-      } catch {
-        // continue with local/KV storage if Drive upload fails
-      }
-    }
+    const uploadedDrive = await uploadBufferToGoogleServer(db, folderPath, originalName, uploaded.mimetype, fileBuffer);
+    driveFileId = uploadedDrive.driveFileId;
+    driveWebViewLink = uploadedDrive.driveWebViewLink;
+    driveFolderId = uploadedDrive.driveFolderId;
 
     const record: FileRecord = {
       fileId,
@@ -2701,7 +2880,7 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
         : `อัปโหลดไฟล์ "${originalName}" ในโฟลเดอร์ ${folderPath}`,
       fileId
     );
-    await saveDb(db, { googleToken });
+    await saveDb(db);
 
     res.json({
       success: true,
@@ -2792,9 +2971,14 @@ app.delete('/api/files/:id', requireAuth, async (req: AuthenticatedRequest, res:
     const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
     if (HAS_KV) await kvDelKey(`${KV_FILE_PREFIX}${file.fileId}`);
-    const googleToken = getRequestGoogleToken(req);
-    if (file.driveFileId && googleToken) {
-      await trashDriveFile(googleToken, file.driveFileId);
+    if (file.driveFileId && !db.settings.googleDisconnected) {
+      const mode = getServerGoogleSyncMode();
+      if (mode === 'apps-script') {
+        await gasTrashFile(file.driveFileId);
+      } else if (mode === 'service-account') {
+        const saToken = await getServiceAccountAccessToken();
+        await trashDriveFile(saToken, file.driveFileId);
+      }
     }
   } catch {
     // ignore missing
@@ -2961,17 +3145,81 @@ app.get('/api/backup/download', requireAuth, requireRole('admin'), async (req: A
 });
 
 // ============================================================================
-// GOOGLE SHEETS & GOOGLE DRIVE AUTO-PROVISIONING AND FULL SYNC
+// GOOGLE SHEETS & GOOGLE DRIVE AUTO-PROVISIONING AND FULL SYNC (ZERO-LOGIN)
 // ============================================================================
-async function syncPendingFilesToDrive(db: DatabaseSchema, googleToken: string, rootFolderId: string): Promise<number> {
+async function uploadBufferToGoogleServer(
+  db: DatabaseSchema,
+  folderPath: string,
+  fileName: string,
+  mimeType: string,
+  fileBuffer: Buffer
+): Promise<{ driveFileId: string; driveWebViewLink: string; driveFolderId: string }> {
+  if (db.settings.googleDisconnected) {
+    return { driveFileId: '', driveWebViewLink: '', driveFolderId: '' };
+  }
+  const mode = getServerGoogleSyncMode();
+  if (mode === 'unconfigured') {
+    return { driveFileId: '', driveWebViewLink: '', driveFolderId: '' };
+  }
+  try {
+    if (mode === 'apps-script') {
+      const uploaded = await gasUploadFile(folderPath, fileName, mimeType, fileBuffer);
+      return {
+        driveFileId: uploaded.id,
+        driveWebViewLink: uploaded.webViewLink,
+        driveFolderId: uploaded.folderId,
+      };
+    }
+    const saToken = await getServiceAccountAccessToken();
+    let rootFolderId = getEffectiveGoogleFolderId(db.settings);
+    if (!rootFolderId) {
+      const targets = await ensureServiceAccountTargets(saToken, db);
+      rootFolderId = targets.folderId;
+      db.settings.googleDriveFolderId = targets.folderId;
+      db.settings.googleDriveFolderUrl = targets.folderUrl;
+      db.settings.googleSheetId = targets.sheetId;
+      db.settings.googleSheetUrl = targets.sheetUrl;
+    }
+    const driveFolderId = await ensureProjectDriveHierarchy(saToken, rootFolderId, folderPath);
+    const uploaded = await uploadFileToDrive(saToken, driveFolderId, fileName, mimeType, fileBuffer);
+    return {
+      driveFileId: uploaded.id,
+      driveWebViewLink: uploaded.webViewLink,
+      driveFolderId,
+    };
+  } catch {
+    return { driveFileId: '', driveWebViewLink: '', driveFolderId: '' };
+  }
+}
+
+async function syncPendingFilesViaServiceAccount(
+  db: DatabaseSchema,
+  saToken: string,
+  rootFolderId: string
+): Promise<number> {
   let uploadedCount = 0;
   for (const file of db.files) {
     if (file.driveFileId) continue;
-    const buf = await resolveFileBuffer(file, googleToken);
+    const buf = await resolveFileBuffer(file);
     if (!buf) continue;
-    const targetFolderId = await ensureProjectDriveHierarchy(googleToken, rootFolderId, file.folderPath || 'ทั่วไป');
-    const uploaded = await uploadFileToDrive(googleToken, targetFolderId, file.originalName, file.mimeType, buf);
+    const targetFolderId = await ensureProjectDriveHierarchy(saToken, rootFolderId, file.folderPath || 'ทั่วไป');
+    const uploaded = await uploadFileToDrive(saToken, targetFolderId, file.originalName, file.mimeType, buf);
     file.driveFolderId = targetFolderId;
+    file.driveFileId = uploaded.id;
+    file.driveWebViewLink = uploaded.webViewLink;
+    uploadedCount += 1;
+  }
+  return uploadedCount;
+}
+
+async function syncPendingFilesViaAppsScript(db: DatabaseSchema): Promise<number> {
+  let uploadedCount = 0;
+  for (const file of db.files) {
+    if (file.driveFileId) continue;
+    const buf = await resolveFileBuffer(file);
+    if (!buf) continue;
+    const uploaded = await gasUploadFile(file.folderPath || 'ทั่วไป', file.originalName, file.mimeType, buf);
+    file.driveFolderId = uploaded.folderId;
     file.driveFileId = uploaded.id;
     file.driveWebViewLink = uploaded.webViewLink;
     uploadedCount += 1;
@@ -3051,26 +3299,72 @@ function applyImportedSheetToDb(
   db.settings.updatedAt = now;
 }
 
+const UNCONFIGURED_GOOGLE_MESSAGE =
+  'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าการเชื่อม Google Sheets อัตโนมัติ (กรุณาตั้งค่า GOOGLE_APPS_SCRIPT_URL หรือ Google Service Account ในตัวแปรสภาพแวดล้อมของเซิร์ฟเวอร์)';
+
+app.get('/api/google/apps-script', requireAuth, requireRole('admin'), (_req: AuthenticatedRequest, res: Response) => {
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: { script: APPS_SCRIPT_TEMPLATE },
+  });
+});
+
 app.post('/api/google/import', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
-  const googleToken = getRequestGoogleToken(req);
-  if (!googleToken) {
-    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนดึงข้อมูล' });
+  const mode = getServerGoogleSyncMode();
+  if (mode === 'unconfigured') {
+    res.status(400).json({ success: false, message: UNCONFIGURED_GOOGLE_MESSAGE });
     return;
   }
 
   const db = loadDb();
   const user = req.authUser!;
   const b = (req.body || {}) as { sheetId?: string; folderId?: string };
-  const targetSheetId = String(b.sheetId || '').trim() || getEffectiveGoogleSheetId(db.settings);
-
-  if (!targetSheetId) {
-    res.status(400).json({ success: false, message: 'กรุณาระบุหรือเชื่อมต่อ Google Sheet ID ก่อนดึงข้อมูล' });
-    return;
-  }
 
   try {
-    const verifiedSheet = await verifySpreadsheet(googleToken, targetSheetId);
-    const imported = await readDatabaseFromSheets(googleToken, verifiedSheet.spreadsheetId);
+    if (mode === 'apps-script') {
+      const imported = await gasImport();
+      applyImportedSheetToDb(
+        db,
+        imported.data,
+        imported.sheetId,
+        imported.sheetUrl,
+        imported.folderId,
+        imported.folderUrl
+      );
+      addAuditLog(
+        db,
+        user,
+        'นำเข้าข้อมูลจาก Google Sheets',
+        `ดึงข้อมูลจาก Google Sheet (${imported.sheetId}) กลับเข้าสู่ระบบ (${db.projects.length} โครงการ)`,
+        imported.sheetId
+      );
+      await saveDb(db, { skipAutoGoogleSync: true });
+      res.json({
+        success: true,
+        message: `ดึงข้อมูลจาก Google Sheet สำเร็จ (${db.projects.length} โครงการ)`,
+        data: {
+          settings: toPublicSettings(db),
+          counts: {
+            projects: db.projects.length,
+            activities: db.activities.length,
+            expenses: db.expenses.length,
+            files: db.files.length,
+          },
+        },
+      });
+      return;
+    }
+
+    const targetSheetId = String(b.sheetId || '').trim() || getEffectiveGoogleSheetId(db.settings);
+    if (!targetSheetId) {
+      res.status(400).json({ success: false, message: 'กรุณาระบุ Google Sheet ID ก่อนดึงข้อมูล' });
+      return;
+    }
+
+    const saToken = await getServiceAccountAccessToken();
+    const verifiedSheet = await verifySpreadsheet(saToken, targetSheetId);
+    const imported = await readDatabaseFromSheets(saToken, verifiedSheet.spreadsheetId);
 
     const candidateFolderId =
       String(b.folderId || '').trim() ||
@@ -3081,7 +3375,7 @@ app.post('/api/google/import', requireAuth, requireRole('admin'), async (req: Au
     let folderUrl = '';
     if (candidateFolderId) {
       try {
-        const verifiedFolder = await verifyDriveFolder(googleToken, candidateFolderId);
+        const verifiedFolder = await verifyDriveFolder(saToken, candidateFolderId);
         folderId = verifiedFolder.id;
         folderUrl = verifiedFolder.webViewLink;
       } catch {
@@ -3128,9 +3422,9 @@ app.post('/api/google/import', requireAuth, requireRole('admin'), async (req: Au
 });
 
 app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const googleToken = getRequestGoogleToken(req);
-  if (!googleToken) {
-    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนดำเนินการ' });
+  const mode = getServerGoogleSyncMode();
+  if (mode === 'unconfigured') {
+    res.status(400).json({ success: false, message: UNCONFIGURED_GOOGLE_MESSAGE });
     return;
   }
 
@@ -3147,89 +3441,87 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
     let createdFolder = false;
     let createdSheet = false;
     let importedFromSheet = false;
+    let syncedFilesCount = 0;
 
-    const manualFolderId = String(b.folderId || '').trim();
-    const existingFolderId = !b.forceCreate ? getEffectiveGoogleFolderId(db.settings) : '';
-    let folderId = '';
-    let folderUrl = '';
+    if (mode === 'apps-script') {
+      const provisioned = await gasProvision();
+      const sheetId = provisioned.sheetId;
+      const sheetUrl = provisioned.sheetUrl;
+      const folderId = provisioned.folderId;
+      const folderUrl = provisioned.folderUrl;
 
-    if (manualFolderId) {
-      const verifiedFolder = await verifyDriveFolder(googleToken, manualFolderId);
-      folderId = verifiedFolder.id;
-      folderUrl = verifiedFolder.webViewLink;
-    } else if (existingFolderId) {
-      try {
-        const verifiedFolder = await verifyDriveFolder(googleToken, existingFolderId);
-        folderId = verifiedFolder.id;
-        folderUrl = verifiedFolder.webViewLink;
-      } catch {
-        // Stale or inaccessible folder ID: create a fresh root folder automatically
+      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      if (b.mode !== 'overwrite') {
+        const sheetInfo = await gasInspect();
+        if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings))) {
+          const imported = await gasImport();
+          applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
+          importedFromSheet = true;
+        }
       }
-    }
 
-    if (!folderId) {
-      const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
-      const discoveredFolder = !b.forceCreate ? await findExistingAppRootFolder(googleToken, rootName) : null;
-      if (discoveredFolder) {
-        folderId = discoveredFolder.id;
-        folderUrl = discoveredFolder.webViewLink;
-      } else {
-        const folder = await ensureDriveFolder(googleToken, rootName, undefined, { pmsAppRoot: 'true' });
-        folderId = folder.id;
-        folderUrl = folder.webViewLink;
-        createdFolder = true;
+      if (!importedFromSheet) {
+        db.settings.googleDisconnected = false;
+        db.settings.googleDriveFolderId = folderId;
+        db.settings.googleDriveFolderUrl = folderUrl;
+        db.settings.googleSheetId = sheetId;
+        db.settings.googleSheetUrl = sheetUrl;
+        db.settings.updatedAt = nowIso();
+
+        syncedFilesCount = await syncPendingFilesViaAppsScript(db);
+        await gasSync(buildSyncableDbView(db));
+        db.settings.googleLastSyncedAt = nowIso();
       }
+
+      addAuditLog(
+        db,
+        user,
+        importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheets' : 'สร้าง/ซิงค์ Google Sheets & Drive',
+        importedFromSheet
+          ? `ดึงข้อมูลจาก Google Sheet (${sheetId}) กลับเข้าสู่ระบบ (${db.projects.length} โครงการ)`
+          : `สร้าง/ซิงค์ฐานข้อมูล Google Sheets (${sheetId}) และโฟลเดอร์ Google Drive (${folderId}) เรียบร้อย`,
+        sheetId
+      );
+      await saveDb(db, { skipAutoGoogleSync: true });
+
+      res.json({
+        success: true,
+        message: importedFromSheet
+          ? `ดึงข้อมูลเดิมจาก Google Sheet กลับเข้าสู่ระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ)`
+          : 'สร้าง/เชื่อมต่อ Google Sheet (10 แท็บ) และโฟลเดอร์ Google Drive พร้อมบันทึกข้อมูลทั้งหมดแล้ว',
+        data: {
+          settings: toPublicSettings(db),
+          createdSheet: true,
+          createdFolder: true,
+          importedFromSheet,
+          syncedFilesCount,
+        },
+      });
+      return;
     }
 
-    const manualSheetId = String(b.sheetId || '').trim();
-    const existingSheetId = !b.forceCreate ? getEffectiveGoogleSheetId(db.settings) : '';
-    let sheetId = '';
-    let sheetUrl = '';
+    // Service Account flow
+    const saToken = await getServiceAccountAccessToken();
+    const targets = await ensureServiceAccountTargets(saToken, db, {
+      forceCreate: b.forceCreate,
+      manualFolderId: b.folderId,
+      manualSheetId: b.sheetId,
+    });
+    createdFolder = targets.createdFolder;
+    createdSheet = targets.createdSheet;
+    const { folderId, folderUrl, sheetId, sheetUrl } = targets;
 
-    if (manualSheetId) {
-      const verifiedSheet = await verifySpreadsheet(googleToken, manualSheetId);
-      sheetId = verifiedSheet.spreadsheetId;
-      sheetUrl = verifiedSheet.spreadsheetUrl;
-    } else if (existingSheetId) {
-      try {
-        const verifiedSheet = await verifySpreadsheet(googleToken, existingSheetId);
-        sheetId = verifiedSheet.spreadsheetId;
-        sheetUrl = verifiedSheet.spreadsheetUrl;
-      } catch {
-        // Stale or inaccessible spreadsheet ID: try auto-discovery or create a fresh 10-tab spreadsheet
-      }
-    }
-
-    if (!sheetId && !b.forceCreate) {
-      const discoveredSheet = await findExistingAppSpreadsheet(googleToken, folderId);
-      if (discoveredSheet) {
-        sheetId = discoveredSheet.spreadsheetId;
-        sheetUrl = discoveredSheet.spreadsheetUrl;
-      }
-    }
-
-    if (!sheetId) {
-      const sheetTitle = `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`;
-      const created = await createDatabaseSpreadsheet(googleToken, sheetTitle, folderId);
-      sheetId = created.spreadsheetId;
-      sheetUrl = created.spreadsheetUrl;
-      createdSheet = true;
-    }
-
-    // Never overwrite a populated existing Google Sheet when local DB has 0 projects (e.g., after container reset)
-    // unless caller explicitly passed mode === 'overwrite'
     const shouldInspectExistingSheet = !createdSheet && b.mode !== 'overwrite';
     if (shouldInspectExistingSheet) {
-      const sheetInfo = await inspectSpreadsheetHasData(googleToken, sheetId);
+      const sheetInfo = await inspectSpreadsheetHasData(saToken, sheetId);
       const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
       if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings))) {
-        const imported = await readDatabaseFromSheets(googleToken, sheetId);
+        const imported = await readDatabaseFromSheets(saToken, sheetId);
         applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
         importedFromSheet = true;
       }
     }
 
-    let syncedFilesCount = 0;
     if (!importedFromSheet) {
       db.settings.googleDisconnected = false;
       db.settings.googleDriveFolderId = folderId;
@@ -3238,8 +3530,8 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
       db.settings.googleSheetUrl = sheetUrl;
       db.settings.updatedAt = nowIso();
 
-      syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
-      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+      syncedFilesCount = await syncPendingFilesViaServiceAccount(db, saToken, folderId);
+      await syncDatabaseToSheets(saToken, sheetId, buildSyncableDbView(db));
       db.settings.googleLastSyncedAt = nowIso();
     }
 
@@ -3278,9 +3570,9 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
 });
 
 app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const googleToken = getRequestGoogleToken(req);
-  if (!googleToken) {
-    res.status(401).json({ success: false, message: 'กรุณาเชื่อมต่อบัญชี Google (Sign in with Google) ก่อนซิงค์ข้อมูล' });
+  const mode = getServerGoogleSyncMode();
+  if (mode === 'unconfigured') {
+    res.status(400).json({ success: false, message: UNCONFIGURED_GOOGLE_MESSAGE });
     return;
   }
 
@@ -3288,64 +3580,67 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
   const user = req.authUser!;
 
   try {
-    let folderId = getEffectiveGoogleFolderId(db.settings);
-    let folderUrl = db.settings.googleDriveFolderUrl || '';
-    if (folderId) {
-      try {
-        const verified = await verifyDriveFolder(googleToken, folderId);
-        folderId = verified.id;
-        folderUrl = verified.webViewLink;
-      } catch {
-        folderId = '';
-      }
-    }
-    if (!folderId) {
-      const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
-      const discoveredFolder = await findExistingAppRootFolder(googleToken, rootName);
-      if (discoveredFolder) {
-        folderId = discoveredFolder.id;
-        folderUrl = discoveredFolder.webViewLink;
-      } else {
-        const folder = await ensureDriveFolder(googleToken, rootName, undefined, { pmsAppRoot: 'true' });
-        folderId = folder.id;
-        folderUrl = folder.webViewLink;
-      }
-    }
-
-    let sheetId = getEffectiveGoogleSheetId(db.settings);
-    let sheetUrl = db.settings.googleSheetUrl || '';
-    if (sheetId) {
-      try {
-        const verified = await verifySpreadsheet(googleToken, sheetId);
-        sheetId = verified.spreadsheetId;
-        sheetUrl = verified.spreadsheetUrl;
-      } catch {
-        sheetId = '';
-      }
-    }
-    if (!sheetId) {
-      const discoveredSheet = await findExistingAppSpreadsheet(googleToken, folderId);
-      if (discoveredSheet) {
-        sheetId = discoveredSheet.spreadsheetId;
-        sheetUrl = discoveredSheet.spreadsheetUrl;
-      } else {
-        const created = await createDatabaseSpreadsheet(
-          googleToken,
-          `ฐานข้อมูล_${db.settings.systemName || 'ระบบบริหารจัดการโครงการ'}_${db.settings.schoolName || ''}`,
-          folderId
-        );
-        sheetId = created.spreadsheetId;
-        sheetUrl = created.spreadsheetUrl;
-      }
-    }
-
     let importedFromSheet = false;
     let syncedFilesCount = 0;
 
+    if (mode === 'apps-script') {
+      const sheetInfo = await gasInspect();
+      const sheetId = sheetInfo.sheetId;
+      const sheetUrl = sheetInfo.sheetUrl;
+      const folderId = sheetInfo.folderId;
+      const folderUrl = sheetInfo.folderUrl;
+
+      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      if (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings)) {
+        const imported = await gasImport();
+        applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
+        importedFromSheet = true;
+      } else {
+        db.settings.googleDisconnected = false;
+        db.settings.googleDriveFolderId = folderId;
+        db.settings.googleDriveFolderUrl = folderUrl;
+        db.settings.googleSheetId = sheetId;
+        db.settings.googleSheetUrl = sheetUrl;
+
+        syncedFilesCount = await syncPendingFilesViaAppsScript(db);
+        await gasSync(buildSyncableDbView(db));
+        db.settings.googleLastSyncedAt = nowIso();
+        db.settings.updatedAt = nowIso();
+      }
+
+      addAuditLog(
+        db,
+        user,
+        importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheets' : 'ซิงค์ Google Workspace',
+        importedFromSheet
+          ? `ดึงข้อมูลเดิมจาก Google Sheet (${sheetId}) กลับเข้าสู่ระบบอัตโนมัติ (${db.projects.length} โครงการ)`
+          : `ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และอัปโหลดไฟล์เพิ่ม ${syncedFilesCount} ไฟล์`,
+        sheetId
+      );
+      await saveDb(db, { skipAutoGoogleSync: true });
+
+      res.json({
+        success: true,
+        message: importedFromSheet
+          ? `พบข้อมูลเดิมใน Google Sheet จึงดึงข้อมูลกลับเข้าสู่ระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ)`
+          : 'ซิงค์ข้อมูลทั้งหมดไปยัง Google Sheets และ Google Drive สำเร็จ',
+        data: {
+          settings: toPublicSettings(db),
+          importedFromSheet,
+          syncedFilesCount,
+        },
+      });
+      return;
+    }
+
+    const saToken = await getServiceAccountAccessToken();
+    const targets = await ensureServiceAccountTargets(saToken, db);
+    const { folderId, folderUrl, sheetId, sheetUrl } = targets;
+
     const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
-    const sheetInfo = localLooksFresh ? await inspectSpreadsheetHasData(googleToken, sheetId) : null;
+    const sheetInfo = localLooksFresh ? await inspectSpreadsheetHasData(saToken, sheetId) : null;
     if (localLooksFresh && sheetInfo && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings)) {
-      const imported = await readDatabaseFromSheets(googleToken, sheetId);
+      const imported = await readDatabaseFromSheets(saToken, sheetId);
       applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
       importedFromSheet = true;
     } else {
@@ -3355,8 +3650,8 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
       db.settings.googleSheetId = sheetId;
       db.settings.googleSheetUrl = sheetUrl;
 
-      syncedFilesCount = await syncPendingFilesToDrive(db, googleToken, folderId);
-      await syncDatabaseToSheets(googleToken, sheetId, buildSyncableDbView(db));
+      syncedFilesCount = await syncPendingFilesViaServiceAccount(db, saToken, folderId);
+      await syncDatabaseToSheets(saToken, sheetId, buildSyncableDbView(db));
       db.settings.googleLastSyncedAt = nowIso();
       db.settings.updatedAt = nowIso();
     }

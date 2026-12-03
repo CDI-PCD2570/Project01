@@ -22,7 +22,6 @@ import {
   formatThaiDateTime,
   triggerBlobDownload,
 } from '../lib/api';
-import type { GoogleAuthSnapshot } from '../lib/googleAuth';
 import type {
   DepartmentRecord,
   LogRecord,
@@ -590,14 +589,12 @@ export function DepartmentsView({
 export function SettingsView({
   user,
   settings,
-  googleAuth,
   onSettingsSaved,
   onDataRestored,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
-  googleAuth: GoogleAuthSnapshot;
   onSettingsSaved: (updated: PublicSettings) => void;
   onDataRestored?: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
@@ -747,7 +744,6 @@ export function SettingsView({
       <GoogleWorkspacePanel
         user={user}
         settings={settings}
-        googleAuth={googleAuth}
         onSettingsSaved={(updated) => {
           onSettingsSaved(updated);
         }}

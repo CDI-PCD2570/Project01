@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ClipboardCheck,
+  Code2,
+  Copy,
   Database,
+  Download,
   DownloadCloud,
   ExternalLink,
   FolderOpen,
@@ -12,104 +16,93 @@ import {
   Unlink,
 } from 'lucide-react';
 import { apiFetch, formatThaiDateTime } from '../lib/api';
-import { GoogleUnauthorizedDomainError, googleSignIn, googleSignOut } from '../lib/googleAuth';
-import type { GoogleAuthSnapshot } from '../lib/googleAuth';
 import type { PublicSettings, UserRecord } from '../types';
 import { ConfirmationModal } from './UiKit';
-
-export function GoogleSignInButton({
-  onClick,
-  disabled,
-  label = 'Sign in with Google',
-}: {
-  onClick: () => void;
-  disabled?: boolean;
-  label?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-white border border-[#DADCE0] hover:bg-[#F8F9FA] active:bg-[#EFEFF1] text-[#3C4043] text-xs font-medium shadow-xs transition-all cursor-pointer disabled:opacity-60"
-    >
-      <span className="w-4 h-4 shrink-0 inline-block" aria-hidden="true">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="w-full h-full block">
-          <path
-            fill="#EA4335"
-            d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-          />
-          <path
-            fill="#4285F4"
-            d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-          />
-          <path
-            fill="#FBBC05"
-            d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-          />
-          <path
-            fill="#34A853"
-            d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-          />
-          <path fill="none" d="M0 0h48v48H0z" />
-        </svg>
-      </span>
-      <span>{label}</span>
-    </button>
-  );
-}
 
 export function GoogleWorkspacePanel({
   user,
   settings,
-  googleAuth,
   onSettingsSaved,
   onDataRestored,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
-  googleAuth: GoogleAuthSnapshot;
   onSettingsSaved: (updated: PublicSettings) => void;
   onDataRestored?: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [signingIn, setSigningIn] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [showManualIds, setShowManualIds] = useState(false);
   const [manualSheetId, setManualSheetId] = useState(settings.googleSheetId || '');
   const [manualFolderId, setManualFolderId] = useState(settings.googleDriveFolderId || '');
-  const [domainErrorInfo, setDomainErrorInfo] = useState<{ hostname: string; consoleUrl: string } | null>(null);
+  const [showScriptGuide, setShowScriptGuide] = useState(!settings.googleConfigured);
+  const [appsScriptCode, setAppsScriptCode] = useState('');
+  const [loadingScript, setLoadingScript] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
 
   const [confirmMode, setConfirmMode] = useState<
     null | 'provision' | 'sync' | 'import' | 'manualImport' | 'manualOverwrite' | 'disconnect'
   >(null);
 
+  const syncMode = settings.googleSyncMode || 'unconfigured';
+  const isConfigured = Boolean(settings.googleConfigured);
   const hasTargets = Boolean(settings.googleSheetId && settings.googleDriveFolderId);
 
-  const handleSignIn = async () => {
-    setSigningIn(true);
-    setDomainErrorInfo(null);
+  useEffect(() => {
+    setManualSheetId(settings.googleSheetId || '');
+    setManualFolderId(settings.googleDriveFolderId || '');
+  }, [settings.googleSheetId, settings.googleDriveFolderId]);
+
+  const loadAppsScript = async (): Promise<string> => {
+    if (appsScriptCode) return appsScriptCode;
+    setLoadingScript(true);
     try {
-      await googleSignIn();
-      notify('success', 'เชื่อมต่อบัญชี Google สำเร็จ', 'พร้อมซิงค์ข้อมูลอัตโนมัติไปยัง Google Sheets และ Google Drive');
-    } catch (err) {
-      if (err instanceof GoogleUnauthorizedDomainError) {
-        setDomainErrorInfo({ hostname: err.hostname, consoleUrl: err.consoleUrl });
+      const res = await apiFetch<{ script: string }>('/api/google/apps-script');
+      if (res.success && res.data?.script) {
+        setAppsScriptCode(res.data.script);
+        return res.data.script;
       }
-      notify(
-        'error',
-        'เชื่อมต่อบัญชี Google ไม่สำเร็จ',
-        err instanceof Error ? err.message : 'กรุณาอนุญาตการเปิดหน้าต่างป๊อปอัปและลองใหม่อีกครั้ง'
-      );
+      notify('error', 'ไม่สามารถโหลดโค้ด Google Apps Script ได้', res.message);
+      return '';
     } finally {
-      setSigningIn(false);
+      setLoadingScript(false);
     }
   };
 
-  const handleSignOut = async () => {
-    await googleSignOut();
-    notify('info', 'ออกจากบัญชี Google แล้ว');
+  useEffect(() => {
+    if (user.role === 'admin' && showScriptGuide && !appsScriptCode) {
+      loadAppsScript();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.role, showScriptGuide]);
+
+  const handleCopyScript = async () => {
+    const code = await loadAppsScript();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedScript(true);
+      notify('success', 'คัดลอกโค้ด Google Apps Script (Code.gs) แล้ว');
+      setTimeout(() => setCopiedScript(false), 2500);
+    } catch {
+      notify('warning', 'กรุณาคัดลอกจากกล่องโค้ดด้านล่างด้วยตนเอง');
+    }
+  };
+
+  const handleDownloadScript = async () => {
+    const code = await loadAppsScript();
+    if (!code) return;
+    const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Code.gs';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    notify('success', 'ดาวน์โหลดไฟล์ Code.gs เรียบร้อยแล้ว');
   };
 
   const executeConfirmedAction = async () => {
@@ -135,17 +128,19 @@ export function GoogleWorkspacePanel({
           ),
         });
         if (!res.success || !res.data) {
-          notify('error', 'สร้าง/เชื่อมต่อ Google Workspace ไม่สำเร็จ', res.message);
+          notify('error', 'สร้าง/เชื่อมต่อ Google Sheets ไม่สำเร็จ', res.message);
           return;
         }
         onSettingsSaved(res.data.settings);
-        setManualSheetId(res.data.settings.googleSheetId || '');
-        setManualFolderId(res.data.settings.googleDriveFolderId || '');
         setShowManualIds(false);
         if (res.data.importedFromSheet && onDataRestored) {
           await onDataRestored();
         }
-        notify('success', res.data.importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheet สำเร็จ' : 'บันทึกไปยัง Google Sheets & Drive สำเร็จ', res.message);
+        notify(
+          'success',
+          res.data.importedFromSheet ? 'นำเข้าข้อมูลจาก Google Sheet สำเร็จ' : 'บันทึกไปยัง Google Sheets & Drive สำเร็จ',
+          res.message
+        );
       } else if (mode === 'import' || mode === 'manualImport') {
         const res = await apiFetch<{
           settings: PublicSettings;
@@ -163,8 +158,6 @@ export function GoogleWorkspacePanel({
           return;
         }
         onSettingsSaved(res.data.settings);
-        setManualSheetId(res.data.settings.googleSheetId || '');
-        setManualFolderId(res.data.settings.googleDriveFolderId || '');
         setShowManualIds(false);
         if (onDataRestored) {
           await onDataRestored();
@@ -210,10 +203,10 @@ export function GoogleWorkspacePanel({
   const confirmCopy = (() => {
     if (confirmMode === 'provision') {
       return {
-        title: 'ยืนยันสร้าง/เชื่อมต่อ Google Sheet และ Google Drive',
+        title: 'ยืนยันสร้าง Google Sheet และ Google Drive อัตโนมัติ',
         message:
-          'ระบบจะสร้างหรือตรวจสอบโฟลเดอร์ Google Drive และไฟล์ Google Sheets (10 แท็บ) ในบัญชี Google ของท่าน หาก Sheet เดิมมีข้อมูลอยู่แล้วและระบบยังว่าง ระบบจะนำเข้าข้อมูลเดิมกลับมาให้อัตโนมัติ ต้องการดำเนินการหรือไม่?',
-        label: 'ยืนยันเชื่อมต่อ',
+          'ระบบจะสร้างหรือตรวจสอบโฟลเดอร์ Google Drive และไฟล์ Google Sheets (10 แท็บ) ในบัญชีเจ้าของสคริปต์/บริการโดยไม่ต้องล็อกอิน Google Account หาก Sheet เดิมมีข้อมูลอยู่แล้วและระบบยังว่าง ระบบจะนำเข้าข้อมูลเดิมกลับมาให้อัตโนมัติ ต้องการดำเนินการหรือไม่?',
+        label: 'สร้างและเชื่อมต่ออัตโนมัติ',
         tone: 'primary' as const,
       };
     }
@@ -230,7 +223,7 @@ export function GoogleWorkspacePanel({
       return {
         title: 'ยืนยันดึงข้อมูลจาก Google Sheet กลับเข้าสู่ระบบ',
         message:
-          'ระบบจะอ่านข้อมูลทั้งหมด (การตั้งค่า ฝ่ายงาน ผู้ใช้ โครงการ กิจกรรม เบิกจ่าย ความก้าวหน้า รายงาน และไฟล์) จาก Google Sheet ที่ระบุมาแทนที่ข้อมูลในเว็บ (รหัสผ่านเดิมของผู้ใช้จะยังคงอยู่) ต้องการดำเนินการหรือไม่?',
+          'ระบบจะอ่านข้อมูลทั้งหมด (การตั้งค่า ฝ่ายงาน ผู้ใช้ โครงการ กิจกรรม เบิกจ่าย ความก้าวหน้า รายงาน และไฟล์) จาก Google Sheet มาแทนที่ข้อมูลในเว็บ (รหัสผ่านเดิมของผู้ใช้จะยังคงอยู่) ต้องการดำเนินการหรือไม่?',
         label: 'ดึงข้อมูลเข้าสู่ระบบ',
         tone: 'primary' as const,
       };
@@ -262,73 +255,32 @@ export function GoogleWorkspacePanel({
           </div>
           <div>
             <h3 className="font-mitr font-semibold text-base text-[#262626]">
-              ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive
+              ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive (เชื่อมต่ออัตโนมัติ)
             </h3>
             <p className="text-xs text-[#777777] mt-0.5 leading-relaxed">
-              รองรับทั้งการบันทึกอัตโนมัติขึ้น Google Sheets / Google Drive และการดึงข้อมูลเดิมจาก Google Sheets กลับเข้าสู่ระบบได้ตลอดเวลา
+              ยกเลิกการล็อกอิน Google Account บนหน้าเว็บแล้ว — ระบบซิงค์ข้อมูลอัตโนมัติระดับเซิร์ฟเวอร์ไปยัง Google Sheets (10 แท็บ) และ Google Drive
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!googleAuth.connected ? (
-            <GoogleSignInButton
-              onClick={handleSignIn}
-              disabled={signingIn}
-              label={signingIn ? 'กำลังเชื่อมต่อ...' : 'Sign in with Google'}
-            />
-          ) : (
-            <div className="flex items-center gap-2 bg-[#F8F8F6] border border-[#ECECEC] px-3 py-1.5 rounded-xl">
+          {isConfigured ? (
+            <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
               <CheckCircle2 className="w-4 h-4 text-[#26B96E] shrink-0" />
-              <span className="text-xs text-[#262626] font-medium truncate max-w-[200px]">
-                {googleAuth.user?.email || 'เชื่อมต่อ Google แล้ว'}
+              <span className="text-xs text-emerald-900 font-medium">
+                {syncMode === 'apps-script'
+                  ? 'พร้อมซิงค์อัตโนมัติ (Apps Script)'
+                  : 'พร้อมซิงค์อัตโนมัติ (Service Account)'}
               </span>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="text-[11px] text-[#777777] hover:text-[#D12E73] ml-1 cursor-pointer"
-              >
-                ออก
-              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+              <Code2 className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="text-xs text-amber-900 font-medium">รอผูกสคริปต์ฝั่งเซิร์ฟเวอร์</span>
             </div>
           )}
         </div>
       </div>
-
-      {domainErrorInfo && (
-        <div className="rounded-[16px] bg-rose-50 border border-rose-200 p-4 space-y-2 text-xs text-rose-900">
-          <p className="font-mitr font-medium text-sm text-rose-800">
-            โดเมนปัจจุบันยังไม่ได้รับอนุญาตให้เข้าสู่ระบบ Google (auth/unauthorized-domain)
-          </p>
-          <p className="leading-relaxed">
-            กรุณาเปิด <strong>Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains</strong> แล้วเพิ่มโดเมนนี้:{' '}
-            <code className="px-2 py-0.5 rounded-md bg-white border border-rose-200 font-mono text-[11px] select-all">
-              {domainErrorInfo.hostname}
-            </code>
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(domainErrorInfo.hostname);
-                notify('info', 'คัดลอกชื่อโดเมนแล้ว', domainErrorInfo.hostname);
-              }}
-              className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-            >
-              คัดลอกโดเมน
-            </button>
-            <a
-              href={domainErrorInfo.consoleUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-pastel btn-danger px-3 py-1.5 text-xs"
-            >
-              เปิดตั้งค่า Firebase Authorized Domains
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-      )}
 
       {/* Current Linked Google Sheet & Folder Status */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -340,7 +292,7 @@ export function GoogleWorkspacePanel({
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#262626]">Google Sheets (ฐานข้อมูล 10 แท็บ)</p>
               <p className="text-[11px] text-[#777777] truncate">
-                {settings.googleSheetId ? `ID: ${settings.googleSheetId}` : 'ยังไม่ได้สร้างหรือเชื่อมต่อ Google Sheet'}
+                {settings.googleSheetId ? `ID: ${settings.googleSheetId}` : 'ยังไม่ได้สร้างหรือผูก Google Sheet'}
               </p>
             </div>
           </div>
@@ -367,7 +319,7 @@ export function GoogleWorkspacePanel({
               <p className="text-[11px] text-[#777777] truncate">
                 {settings.googleDriveFolderId
                   ? `Folder ID: ${settings.googleDriveFolderId}`
-                  : 'ยังไม่ได้สร้างโฟลเดอร์ Google Drive'}
+                  : 'ยังไม่ได้สร้างหรือผูกโฟลเดอร์ Google Drive'}
               </p>
             </div>
           </div>
@@ -388,15 +340,15 @@ export function GoogleWorkspacePanel({
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div className="text-xs text-[#777777]">
-          {hasTargets && !googleAuth.connected
-            ? 'หากรีเฟรชหน้าเว็บ กรุณากด “Sign in with Google” เพื่อเปิดใช้การซิงค์อัตโนมัติไปยัง Google Sheets ต่อเนื่อง'
-            : settings.googleLastSyncedAt
-              ? `ซิงค์ล่าสุด: ${formatThaiDateTime(settings.googleLastSyncedAt)}`
-              : 'เชื่อมต่อบัญชี Google แล้วกดสร้างอัตโนมัติได้เลย (ไม่ต้องตั้งค่า ID เอง)'}
+          {settings.googleLastSyncedAt
+            ? `ซิงค์ล่าสุด: ${formatThaiDateTime(settings.googleLastSyncedAt)}`
+            : isConfigured
+              ? 'กดสร้าง/ซิงค์อัตโนมัติได้ทันทีโดยไม่ต้องล็อกอิน Google Account'
+              : 'ติดตั้ง Google Apps Script (Code.gs) ด้านล่างเพียงครั้งเดียว เพื่อให้ระบบสร้าง Sheet และซิงค์ข้อมูลอัตโนมัติ'}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {googleAuth.connected && !hasTargets && (
+          {isConfigured && !hasTargets && (
             <button
               type="button"
               disabled={busyAction}
@@ -408,7 +360,7 @@ export function GoogleWorkspacePanel({
             </button>
           )}
 
-          {googleAuth.connected && hasTargets && (
+          {isConfigured && hasTargets && (
             <button
               type="button"
               disabled={busyAction}
@@ -420,7 +372,7 @@ export function GoogleWorkspacePanel({
             </button>
           )}
 
-          {googleAuth.connected && settings.googleSheetId && user.role === 'admin' && (
+          {isConfigured && (hasTargets || syncMode === 'apps-script') && user.role === 'admin' && (
             <button
               type="button"
               disabled={busyAction}
@@ -432,7 +384,7 @@ export function GoogleWorkspacePanel({
             </button>
           )}
 
-          {googleAuth.connected && (
+          {syncMode === 'service-account' && (
             <button
               type="button"
               onClick={() => setShowManualIds((v) => !v)}
@@ -440,6 +392,17 @@ export function GoogleWorkspacePanel({
             >
               <Link2 className="w-3.5 h-3.5" />
               กำหนด Sheet / Folder ID เอง
+            </button>
+          )}
+
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => setShowScriptGuide((v) => !v)}
+              className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+            >
+              <Code2 className="w-3.5 h-3.5 text-[#745CE9]" />
+              {showScriptGuide ? 'ซ่อนสคริปต์สร้างอัตโนมัติ (Code.gs)' : 'ดูสคริปต์สร้าง Google Sheet อัตโนมัติ'}
             </button>
           )}
 
@@ -457,8 +420,8 @@ export function GoogleWorkspacePanel({
         </div>
       </div>
 
-      {/* Optional Manual Sheet / Folder ID Form */}
-      {showManualIds && googleAuth.connected && (
+      {/* Optional Manual Sheet / Folder ID Form (Service Account mode only) */}
+      {showManualIds && syncMode === 'service-account' && (
         <div className="p-4 rounded-[16px] bg-[#F8F8F6] border border-[#ECECEC] space-y-3">
           <p className="text-xs font-medium text-[#262626]">
             เชื่อมกับ Google Sheet ID หรือ Google Drive Folder ID ที่มีอยู่แล้ว
@@ -510,6 +473,82 @@ export function GoogleWorkspacePanel({
         </div>
       )}
 
+      {/* Zero-Login Google Apps Script Auto-Creator Panel */}
+      {showScriptGuide && user.role === 'admin' && (
+        <div className="rounded-[18px] bg-[#F8F8F6] border border-[#ECECEC] p-4 sm:p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-mitr font-medium text-sm text-[#262626]">
+                สคริปต์สร้าง Google Sheet & Google Drive อัตโนมัติ (ไม่ต้องล็อกอิน Google Account)
+              </h4>
+              <p className="text-xs text-[#777777] mt-0.5">
+                ใช้ Google Apps Script สร้างไฟล์ Google Sheets ครบ 10 แท็บ และโฟลเดอร์ Google Drive ในบัญชีของท่านครั้งเดียว
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={loadingScript}
+                onClick={handleCopyScript}
+                className="btn-pastel btn-primary px-3.5 py-1.5 text-xs"
+              >
+                {copiedScript ? <ClipboardCheck className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedScript ? 'คัดลอกแล้ว' : 'คัดลอกโค้ด Code.gs'}
+              </button>
+              <button
+                type="button"
+                disabled={loadingScript}
+                onClick={handleDownloadScript}
+                className="btn-pastel btn-secondary px-3.5 py-1.5 text-xs"
+              >
+                <Download className="w-3.5 h-3.5" />
+                ดาวน์โหลด Code.gs
+              </button>
+              <a
+                href="https://script.google.com/home/start"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-pastel btn-success px-3.5 py-1.5 text-xs"
+              >
+                เปิด script.google.com
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-1 text-xs text-[#444444] leading-relaxed">
+            <li>
+              กด <strong>เปิด script.google.com</strong> แล้วสร้าง <strong>New project</strong> จากนั้นคัดลอกโค้ด{' '}
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">Code.gs</code> ด้านล่างไปวางทับทั้งหมดแล้วกดบันทึก
+            </li>
+            <li>
+              เลือกฟังก์ชัน{' '}
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">setupAutoSheetAndDrive</code>{' '}
+              ด้านบน แล้วกด <strong>Run</strong> (อนุญาตสิทธิ์ครั้งเดียว ระบบจะสร้าง Google Sheets 10 แท็บ และโฟลเดอร์ Google Drive ให้อัตโนมัติ)
+            </li>
+            <li>
+              กด <strong>Deploy &rarr; New deployment</strong> เลือกประเภท <strong>Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>)
+            </li>
+            <li>
+              นำ <strong>Web app URL</strong> ที่ได้ไปตั้งค่าในตัวแปรสภาพแวดล้อมของเซิร์ฟเวอร์{' '}
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">GOOGLE_APPS_SCRIPT_URL</code>{' '}
+              (เช่นใน Environment Variables ของโฮสต์ / Vercel / <code className="px-1.5 py-0.5 rounded bg-white border border-[#ECECEC]">.env</code>)
+            </li>
+          </ol>
+
+          <div className="rounded-[12px] bg-[#1F232B] text-[#E6EDF3] p-3 text-[11px] font-mono overflow-x-auto max-h-60">
+            {loadingScript ? (
+              <div className="flex items-center gap-2 py-6 justify-center text-[#A0AEC0]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                กำลังโหลดโค้ด Google Apps Script...
+              </div>
+            ) : (
+              <pre className="whitespace-pre leading-relaxed">{appsScriptCode}</pre>
+            )}
+          </div>
+        </div>
+      )}
+
       <ConfirmationModal
         open={Boolean(confirmMode)}
         onClose={() => setConfirmMode(null)}
@@ -522,4 +561,3 @@ export function GoogleWorkspacePanel({
     </div>
   );
 }
-

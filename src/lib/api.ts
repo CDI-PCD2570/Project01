@@ -1,5 +1,4 @@
 import type { ApiResponse } from '../types';
-import { getGoogleAccessToken } from './googleAuth';
 
 // Strictly in-memory token store (never localStorage or sessionStorage)
 let authToken: string | null = null;
@@ -19,10 +18,6 @@ export async function apiFetch<T = unknown>(
   const headers = new Headers(options.headers || {});
   if (authToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${authToken}`);
-  }
-  const googleToken = getGoogleAccessToken();
-  if (googleToken && !headers.has('X-Google-Access-Token')) {
-    headers.set('X-Google-Access-Token', googleToken);
   }
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -78,10 +73,6 @@ export async function apiUpload<T = unknown>(
   if (authToken) {
     headers.set('Authorization', `Bearer ${authToken}`);
   }
-  const googleToken = getGoogleAccessToken();
-  if (googleToken) {
-    headers.set('X-Google-Access-Token', googleToken);
-  }
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 60000);
 
@@ -129,10 +120,6 @@ export async function fetchProtectedBlob(url: string): Promise<{ blob: Blob; fil
   const headers = new Headers();
   if (authToken) {
     headers.set('Authorization', `Bearer ${authToken}`);
-  }
-  const googleToken = getGoogleAccessToken();
-  if (googleToken) {
-    headers.set('X-Google-Access-Token', googleToken);
   }
   const res = await fetch(url, { headers });
   if (!res.ok) {
