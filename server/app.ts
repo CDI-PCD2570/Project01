@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -343,8 +344,8 @@ function createDefaultDb(): DatabaseSchema {
       schoolName: 'โรงเรียนตัวอย่างราชการไทย',
       address: '99 ถนนราชดำเนิน แขวงบวรนิเวศ เขตพระนคร กรุงเทพมหานคร 10200',
       affiliation: 'สำนักงานคณะกรรมการการศึกษาขั้นพื้นฐาน',
-      logoUrl: '/src/assets/images/gov_emblem_logo_1796219211606.jpg',
-      bannerUrl: '/src/assets/images/gov_school_banner_1796219210864.jpg',
+      logoUrl: '',
+      bannerUrl: '',
       executiveName: 'ดร.สมชาย พัฒนากิจ',
       defaultFiscalYear: '2569',
       footerText: 'กลุ่มงานนโยบายและแผน · ระบบบริหารจัดการโครงการภาครัฐและสถานศึกษา',
@@ -385,7 +386,7 @@ let storageInitPromise: Promise<void> | null = null;
 function writeDbLocal(db: DatabaseSchema): void {
   ensureDirectories();
   const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+  fs.writeFileSync(tmpFile, JSON.stringify(db), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
   try {
     cachedDbMtimeMs = fs.statSync(DB_FILE).mtimeMs;
@@ -446,6 +447,21 @@ function getGoogleShareEmail(): string {
   return (process.env.GOOGLE_SHARE_EMAIL || '').trim();
 }
 
+const REMOVED_DEFAULT_ASSETS = new Set([
+  '/src/assets/images/gov_emblem_logo_1796219211606.jpg',
+  '/src/assets/images/gov_school_banner_1796219210864.jpg',
+]);
+
+function sanitizeAssetUrl(url: string | undefined): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return '';
+  if (REMOVED_DEFAULT_ASSETS.has(trimmed)) {
+    const diskPath = path.join(ROOT_DIR, trimmed.replace(/^\/+/, ''));
+    if (!fs.existsSync(diskPath)) return '';
+  }
+  return trimmed;
+}
+
 function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
   return {
     settings: {
@@ -453,8 +469,8 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
       schoolName: db.settings.schoolName,
       address: db.settings.address,
       affiliation: db.settings.affiliation,
-      logoUrl: db.settings.logoUrl,
-      bannerUrl: db.settings.bannerUrl,
+      logoUrl: sanitizeAssetUrl(db.settings.logoUrl),
+      bannerUrl: sanitizeAssetUrl(db.settings.bannerUrl),
       executiveName: db.settings.executiveName,
       defaultFiscalYear: db.settings.defaultFiscalYear,
       footerText: db.settings.footerText,
@@ -468,7 +484,7 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
     },
     users: db.users.map((u) => sanitizeUser(u, db.departments)),
     departments: db.departments,
-    projects: db.projects.map((p) => computeProjectMetrics(p, db)),
+    projects: computeAllProjectMetrics(db.projects, db),
     activities: db.activities,
     expenses: db.expenses,
     progress: db.progress,
@@ -571,44 +587,63 @@ async function ensureServiceAccountTargets(
   return { folderId, folderUrl, sheetId, sheetUrl, createdFolder, createdSheet };
 }
 
-async function syncDbToGoogleServer(db: DatabaseSchema): Promise<void> {
-  if (db.settings.googleDisconnected) return;
+async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, targetDb?: DatabaseSchema): Promise<void> {
+  const checkDb = targetDb || loadDb();
+  if (checkDb.settings.googleDisconnected) return;
   const mode = getServerGoogleSyncMode();
   if (mode === 'unconfigured') return;
 
   try {
+    let sheetId = '';
+    let sheetUrl = '';
+    let folderId = '';
+    let folderUrl = '';
+    let syncedAt = '';
+
     if (mode === 'apps-script') {
-      const synced = await gasSync(buildSyncableDbView(db));
-      db.settings.googleSheetId = synced.sheetId || db.settings.googleSheetId;
-      db.settings.googleSheetUrl = synced.sheetUrl || db.settings.googleSheetUrl;
-      db.settings.googleDriveFolderId = synced.folderId || db.settings.googleDriveFolderId;
-      db.settings.googleDriveFolderUrl = synced.folderUrl || db.settings.googleDriveFolderUrl;
-      db.settings.googleLastSyncedAt = nowIso();
+      const synced = await gasSync(snapshotView);
+      sheetId = synced.sheetId || '';
+      sheetUrl = synced.sheetUrl || '';
+      folderId = synced.folderId || '';
+      folderUrl = synced.folderUrl || '';
+      syncedAt = nowIso();
     } else if (mode === 'service-account') {
       const saToken = await getServiceAccountAccessToken();
-      let sheetId = getEffectiveGoogleSheetId(db.settings);
-      if (!sheetId) {
-        const targets = await ensureServiceAccountTargets(saToken, db);
+      let targetSheetId = getEffectiveGoogleSheetId(checkDb.settings);
+      if (!targetSheetId) {
+        const targets = await ensureServiceAccountTargets(saToken, checkDb);
+        targetSheetId = targets.sheetId;
         sheetId = targets.sheetId;
-        db.settings.googleSheetId = targets.sheetId;
-        db.settings.googleSheetUrl = targets.sheetUrl;
-        db.settings.googleDriveFolderId = targets.folderId;
-        db.settings.googleDriveFolderUrl = targets.folderUrl;
+        sheetUrl = targets.sheetUrl;
+        folderId = targets.folderId;
+        folderUrl = targets.folderUrl;
       }
-      if (sheetId) {
-        await syncDatabaseToSheets(saToken, sheetId, buildSyncableDbView(db));
-        db.settings.googleLastSyncedAt = nowIso();
+      if (targetSheetId) {
+        await syncDatabaseToSheets(saToken, targetSheetId, snapshotView);
+        syncedAt = nowIso();
       }
     }
 
-    cachedDb = db;
-    writeDbLocal(db);
-    if (HAS_KV) {
-      await kvSetString(KV_DB_KEY, JSON.stringify(db));
+    if (syncedAt) {
+      const liveDb = targetDb || loadDb();
+      if (sheetId) liveDb.settings.googleSheetId = sheetId;
+      if (sheetUrl) liveDb.settings.googleSheetUrl = sheetUrl;
+      if (folderId) liveDb.settings.googleDriveFolderId = folderId;
+      if (folderUrl) liveDb.settings.googleDriveFolderUrl = folderUrl;
+      liveDb.settings.googleLastSyncedAt = syncedAt;
+      cachedDb = liveDb;
+      writeDbLocal(liveDb);
+      if (HAS_KV) {
+        await kvSetString(KV_DB_KEY, JSON.stringify(liveDb));
+      }
     }
   } catch {
     // Do not fail primary save if Google sync encounters a temporary error
   }
+}
+
+async function syncDbToGoogleServer(db: DatabaseSchema): Promise<void> {
+  await syncDbSnapshotToGoogleServer(buildSyncableDbView(db), db);
 }
 
 const realtimeSubscribers = new Set<Response>();
@@ -616,6 +651,60 @@ let realtimeWatcherTimer: ReturnType<typeof setInterval> | null = null;
 let lastRemoteCheckAt = 0;
 let activeRemotePullPromise: Promise<boolean> | null = null;
 let activeGoogleSyncCount = 0;
+let googleSyncPending = false;
+let googleSyncWorker: Promise<void> | null = null;
+let googleSyncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function drainPendingBackgroundGoogleSync(): Promise<void> {
+  googleSyncPending = false;
+  if (googleSyncDebounceTimer) {
+    clearTimeout(googleSyncDebounceTimer);
+    googleSyncDebounceTimer = null;
+  }
+  if (googleSyncWorker) {
+    await googleSyncWorker;
+  }
+}
+
+function flushBackgroundGoogleSync(): Promise<void> {
+  if (googleSyncDebounceTimer) {
+    clearTimeout(googleSyncDebounceTimer);
+    googleSyncDebounceTimer = null;
+  }
+  if (googleSyncWorker) return googleSyncWorker;
+  if (!googleSyncPending) return Promise.resolve();
+
+  googleSyncWorker = (async () => {
+    while (googleSyncPending) {
+      googleSyncPending = false;
+      const currentDb = loadDb();
+      if (currentDb.settings.googleDisconnected || getServerGoogleSyncMode() === 'unconfigured') {
+        break;
+      }
+      activeGoogleSyncCount += 1;
+      try {
+        await syncDbSnapshotToGoogleServer(buildSyncableDbView(currentDb));
+        lastRemoteCheckAt = Date.now();
+      } finally {
+        activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
+      }
+    }
+  })().finally(() => {
+    googleSyncWorker = null;
+  });
+
+  return googleSyncWorker;
+}
+
+function scheduleBackgroundGoogleSync(delayMs = 150): void {
+  googleSyncPending = true;
+  if (googleSyncWorker) return;
+  if (googleSyncDebounceTimer) clearTimeout(googleSyncDebounceTimer);
+  googleSyncDebounceTimer = setTimeout(() => {
+    googleSyncDebounceTimer = null;
+    void flushBackgroundGoogleSync();
+  }, delayMs);
+}
 
 function getDbRevision(db: DatabaseSchema): string {
   return [
@@ -798,13 +887,17 @@ async function saveDb(
     broadcastRealtimeUpdate(db, 'local');
   }
 
-  if (!options?.skipAutoGoogleSync) {
-    activeGoogleSyncCount += 1;
-    try {
-      await syncDbToGoogleServer(db);
-      lastRemoteCheckAt = Date.now();
-    } finally {
-      activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
+  if (!options?.skipAutoGoogleSync && !db.settings.googleDisconnected && getServerGoogleSyncMode() !== 'unconfigured') {
+    if (IS_VERCEL) {
+      activeGoogleSyncCount += 1;
+      try {
+        await syncDbToGoogleServer(db);
+        lastRemoteCheckAt = Date.now();
+      } finally {
+        activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
+      }
+    } else {
+      scheduleBackgroundGoogleSync(150);
     }
   }
 }
@@ -829,7 +922,7 @@ async function persistSessions(removedToken?: string): Promise<void> {
   ensureDirectories();
   const now = Date.now();
   const merged = new Map<string, SessionEntry>();
-  if (fs.existsSync(SESSIONS_FILE)) {
+  if ((IS_VERCEL || sessionStore.size === 0) && fs.existsSync(SESSIONS_FILE)) {
     try {
       const diskArr = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8')) as SessionEntry[];
       for (const s of diskArr) {
@@ -844,11 +937,13 @@ async function persistSessions(removedToken?: string): Promise<void> {
   for (const s of sessionStore.values()) {
     if (s && s.token && s.expiresAt > now && s.token !== removedToken) {
       merged.set(s.token, s);
+    } else if (s && (s.expiresAt <= now || s.token === removedToken)) {
+      sessionStore.delete(s.token);
     }
   }
   const valid = Array.from(merged.values());
   const tmpFile = `${SESSIONS_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(valid, null, 2), 'utf-8');
+  fs.writeFileSync(tmpFile, JSON.stringify(valid), 'utf-8');
   fs.renameSync(tmpFile, SESSIONS_FILE);
   if (HAS_KV) {
     await kvSetString(KV_SESSIONS_KEY, JSON.stringify(valid));
@@ -910,10 +1005,16 @@ export async function initStorage(): Promise<void> {
         db = loadDb();
       }
 
-      // Cold-start / startup sync with Google Sheets (ensures AI Studio and Web App stay synchronized)
+      // Sync with Google Sheets: non-blocking background warm-up on persistent Node so first page load is instant
       const mode = getServerGoogleSyncMode();
       if (mode !== 'unconfigured' && !db.settings.googleDisconnected) {
-        await pullLatestFromGoogleIfStale({ force: true });
+        if (IS_VERCEL) {
+          await pullLatestFromGoogleIfStale({ force: true });
+        } else {
+          pullLatestFromGoogleIfStale({ force: true }).catch(() => {
+            // non-fatal background sync
+          });
+        }
       }
     })();
   }
@@ -986,8 +1087,8 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     schoolName: s.schoolName,
     address: s.address,
     affiliation: s.affiliation,
-    logoUrl: s.logoUrl,
-    bannerUrl: s.bannerUrl,
+    logoUrl: sanitizeAssetUrl(s.logoUrl),
+    bannerUrl: sanitizeAssetUrl(s.bannerUrl),
     executiveName: s.executiveName,
     defaultFiscalYear: s.defaultFiscalYear,
     footerText: s.footerText,
@@ -1031,14 +1132,114 @@ function addAuditLog(
   }
 }
 
+function buildProjectMetricIndexes(db: DatabaseSchema) {
+  const deptMap = new Map<string, string>();
+  for (const d of db.departments) deptMap.set(d.departmentId, d.name);
+
+  const actStats = new Map<string, { count: number; budget: number }>();
+  for (const a of db.activities) {
+    const cur = actStats.get(a.projectId);
+    const b = Number(a.budget || 0);
+    if (cur) {
+      cur.count += 1;
+      cur.budget += b;
+    } else {
+      actStats.set(a.projectId, { count: 1, budget: b });
+    }
+  }
+
+  const expStats = new Map<string, { count: number; spent: number }>();
+  for (const e of db.expenses) {
+    const cur = expStats.get(e.projectId);
+    const amt = Number(e.amount || 0);
+    if (cur) {
+      cur.count += 1;
+      cur.spent += amt;
+    } else {
+      expStats.set(e.projectId, { count: 1, spent: amt });
+    }
+  }
+
+  const fileCounts = new Map<string, number>();
+  for (const f of db.files) {
+    if (f.projectId) {
+      fileCounts.set(f.projectId, (fileCounts.get(f.projectId) || 0) + 1);
+    }
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayMs = today.getTime();
+
+  return { deptMap, actStats, expStats, fileCounts, todayMs };
+}
+
+function computeProjectMetricsWithIndex(
+  project: ProjectRecord,
+  idx: ReturnType<typeof buildProjectMetricIndexes>
+): ProjectRecord {
+  const act = idx.actStats.get(project.projectId);
+  const exp = idx.expStats.get(project.projectId);
+  const activityBudgetTotal = act?.budget || 0;
+  const spentAmount = exp?.spent || 0;
+  const budget = Number(project.budget || 0);
+  const remainingBudget = Math.max(0, budget - spentAmount);
+  const spentPercent = budget > 0 ? Math.min(100, Math.round((spentAmount / budget) * 1000) / 10) : 0;
+
+  const end = project.endDate ? new Date(project.endDate) : null;
+  const isCompleted = project.status === 'เสร็จสิ้น';
+  let isDelayed = false;
+  let isDueSoon = false;
+  if (end && !Number.isNaN(end.getTime()) && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
+    const diffDays = Math.ceil((end.getTime() - idx.todayMs) / (1000 * 60 * 60 * 24));
+    if (diffDays < 0) isDelayed = true;
+    else if (diffDays <= 14) isDueSoon = true;
+  }
+
+  return {
+    ...project,
+    departmentName: idx.deptMap.get(project.departmentId) || '-',
+    activityBudgetTotal,
+    spentAmount,
+    remainingBudget,
+    spentPercent,
+    activityCount: act?.count || 0,
+    expenseCount: exp?.count || 0,
+    fileCount: idx.fileCounts.get(project.projectId) || 0,
+    isDelayed,
+    isDueSoon,
+  };
+}
+
+function computeAllProjectMetrics(projects: ProjectRecord[], db: DatabaseSchema): ProjectRecord[] {
+  if (projects.length === 0) return [];
+  const idx = buildProjectMetricIndexes(db);
+  return projects.map((p) => computeProjectMetricsWithIndex(p, idx));
+}
+
 function computeProjectMetrics(project: ProjectRecord, db: DatabaseSchema): ProjectRecord {
   const dept = db.departments.find((d) => d.departmentId === project.departmentId);
-  const acts = db.activities.filter((a) => a.projectId === project.projectId);
-  const exps = db.expenses.filter((e) => e.projectId === project.projectId);
-  const files = db.files.filter((f) => f.projectId === project.projectId);
+  let activityBudgetTotal = 0;
+  let activityCount = 0;
+  for (const a of db.activities) {
+    if (a.projectId === project.projectId) {
+      activityCount += 1;
+      activityBudgetTotal += Number(a.budget || 0);
+    }
+  }
+  let spentAmount = 0;
+  let expenseCount = 0;
+  for (const e of db.expenses) {
+    if (e.projectId === project.projectId) {
+      expenseCount += 1;
+      spentAmount += Number(e.amount || 0);
+    }
+  }
+  let fileCount = 0;
+  for (const f of db.files) {
+    if (f.projectId === project.projectId) fileCount += 1;
+  }
 
-  const activityBudgetTotal = acts.reduce((sum, a) => sum + Number(a.budget || 0), 0);
-  const spentAmount = exps.reduce((sum, e) => sum + Number(e.amount || 0), 0);
   const budget = Number(project.budget || 0);
   const remainingBudget = Math.max(0, budget - spentAmount);
   const spentPercent = budget > 0 ? Math.min(100, Math.round((spentAmount / budget) * 1000) / 10) : 0;
@@ -1062,12 +1263,59 @@ function computeProjectMetrics(project: ProjectRecord, db: DatabaseSchema): Proj
     spentAmount,
     remainingBudget,
     spentPercent,
-    activityCount: acts.length,
-    expenseCount: exps.length,
-    fileCount: files.length,
+    activityCount,
+    expenseCount,
+    fileCount,
     isDelayed,
     isDueSoon,
   };
+}
+
+function buildNotificationsForProjects(
+  enriched: ProjectRecord[],
+  userRole: UserRole
+): DashboardData['notifications'] {
+  const notifications: DashboardData['notifications'] = [];
+  for (const p of enriched) {
+    if (p.isDelayed && notifications.length < 4) {
+      notifications.push({
+        id: `delay-${p.projectId}`,
+        type: 'danger',
+        title: 'โครงการเลยกำหนดสิ้นสุด',
+        detail: `${p.name} (ครบกำหนด ${p.endDate})`,
+        projectId: p.projectId,
+      });
+    }
+  }
+  let soonCount = 0;
+  for (const p of enriched) {
+    if (p.isDueSoon && soonCount < 4) {
+      soonCount += 1;
+      notifications.push({
+        id: `soon-${p.projectId}`,
+        type: 'warning',
+        title: 'โครงการใกล้ครบกำหนด',
+        detail: `${p.name} (ครบกำหนด ${p.endDate})`,
+        projectId: p.projectId,
+      });
+    }
+  }
+  if (userRole === 'head' || userRole === 'admin') {
+    let reviewCount = 0;
+    for (const p of enriched) {
+      if (p.approvalStatus === 'รอตรวจสอบ' && reviewCount < 4) {
+        reviewCount += 1;
+        notifications.push({
+          id: `review-${p.projectId}`,
+          type: 'info',
+          title: 'รอหัวหน้าฝ่ายตรวจสอบ',
+          detail: `${p.name} (${p.departmentName})`,
+          projectId: p.projectId,
+        });
+      }
+    }
+  }
+  return notifications;
 }
 
 function canViewProject(user: UserRecord, project: ProjectRecord): boolean {
@@ -1112,22 +1360,58 @@ function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
 // EXPRESS MIDDLEWARES
 // ============================================================================
 const app = express();
+app.set('etag', 'strong');
 app.use(express.json({ limit: '5mb' }));
 
 app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
+  const pathUrl = req.path || '';
+  const isRealtimeRoute = pathUrl.startsWith('/realtime/');
+  const isGoogleControlRoute = pathUrl.startsWith('/google/');
+  const isBrandingAsset = pathUrl.startsWith('/public/branding/');
+
+  if (!isRealtimeRoute && !pathUrl.startsWith('/backup/') && !pathUrl.includes('/download') && !pathUrl.includes('/view') && !isBrandingAsset) {
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (res.headersSent) return origJson(body);
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      if (acceptEncoding.includes('gzip')) {
+        const raw = JSON.stringify(body);
+        if (raw.length >= 2048) {
+          const gz = zlib.gzipSync(raw, { level: 5 });
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.send(gz);
+        }
+      }
+      return origJson(body);
+    }) as typeof res.json;
+  }
+
   try {
     await initStorage();
     if (HAS_KV) {
       await syncDbFromKv();
     }
-    const pathUrl = req.path || '';
-    const isRealtimeRoute = pathUrl.startsWith('/realtime/');
-    const isGoogleControlRoute = pathUrl.startsWith('/google/');
-    const isBrandingAsset = pathUrl.startsWith('/public/branding/');
 
     if (!isRealtimeRoute && !isGoogleControlRoute && !isBrandingAsset) {
-      const maxAgeMs = req.method === 'GET' ? 3500 : 800;
-      await pullLatestFromGoogleIfStale({ maxAgeMs });
+      if (!IS_VERCEL) {
+        if (req.method === 'GET') {
+          // Never stall read responses on external Google Apps Script roundtrips; refresh asynchronously
+          pullLatestFromGoogleIfStale({ maxAgeMs: 5000 }).catch(() => {
+            // background refresh
+          });
+        } else if (!pathUrl.startsWith('/auth/')) {
+          if (activeRemotePullPromise) {
+            await activeRemotePullPromise;
+          } else {
+            await pullLatestFromGoogleIfStale({ maxAgeMs: 12000 });
+          }
+        }
+      } else {
+        const maxAgeMs = req.method === 'GET' ? 10000 : 2500;
+        await pullLatestFromGoogleIfStale({ maxAgeMs });
+      }
     }
     next();
   } catch {
@@ -1228,6 +1512,7 @@ app.get('/api/bootstrap', (_req: Request, res: Response) => {
     data: {
       settings: toPublicSettings(db),
       departments: db.departments.filter((d) => d.status === 'active'),
+      revision: getDbRevision(db),
     },
   });
 });
@@ -1245,6 +1530,7 @@ app.get('/api/public/branding/:fileId', async (req: Request, res: Response) => {
     return;
   }
   res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
   res.send(buf);
 });
 
@@ -1412,8 +1698,34 @@ app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) 
   });
 });
 
+app.get('/api/app-context', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  const user = req.authUser!;
+  const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
+  const visibleUsers = user.role === 'admin' ? usersList : usersList.filter((u) => u.status === 'active');
+
+  const visibleProjectsRaw =
+    user.role === 'head'
+      ? db.projects.filter((p) => p.departmentId === user.departmentId)
+      : db.projects;
+  const enrichedProjects = computeAllProjectMetrics(visibleProjectsRaw, db);
+  const notifications = buildNotificationsForProjects(enrichedProjects, user.role);
+
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      settings: toPublicSettings(db),
+      departments: db.departments,
+      users: visibleUsers,
+      notifications,
+      revision: getDbRevision(db),
+    },
+  });
+});
+
 // ============================================================================
-// DASHBOARD ROUTE (Single batch read + in-memory aggregation)
+// DASHBOARD ROUTE (Single batch read + in-memory pre-indexed aggregation)
 // ============================================================================
 app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
@@ -1431,7 +1743,7 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
   if (departmentFilter) visibleProjects = visibleProjects.filter((p) => p.departmentId === departmentFilter);
   if (statusFilter) visibleProjects = visibleProjects.filter((p) => p.status === statusFilter);
 
-  const enriched = visibleProjects.map((p) => computeProjectMetrics(p, db));
+  const enriched = computeAllProjectMetrics(visibleProjects, db);
 
   const totalProjects = enriched.length;
   const inProgressProjects = enriched.filter((p) => p.status === 'กำลังดำเนินงาน').length;
@@ -1494,45 +1806,16 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
 
+  const projectNameMap = new Map(db.projects.map((p) => [p.projectId, p.name]));
   const recentExpenses = [...filteredExpenses]
     .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt))
     .slice(0, 6)
-    .map((e) => {
-      const proj = db.projects.find((p) => p.projectId === e.projectId);
-      return { ...e, projectName: proj?.name || '-' };
-    });
+    .map((e) => ({
+      ...e,
+      projectName: projectNameMap.get(e.projectId) || '-',
+    }));
 
-  const notifications: DashboardData['notifications'] = [];
-  for (const p of delayedProjectsList.slice(0, 4)) {
-    notifications.push({
-      id: `delay-${p.projectId}`,
-      type: 'danger',
-      title: 'โครงการเลยกำหนดสิ้นสุด',
-      detail: `${p.name} (ครบกำหนด ${p.endDate})`,
-      projectId: p.projectId,
-    });
-  }
-  for (const p of dueSoonProjectsList.slice(0, 4)) {
-    notifications.push({
-      id: `soon-${p.projectId}`,
-      type: 'warning',
-      title: 'โครงการใกล้ครบกำหนด',
-      detail: `${p.name} (ครบกำหนด ${p.endDate})`,
-      projectId: p.projectId,
-    });
-  }
-  if (user.role === 'head' || user.role === 'admin') {
-    const pending = enriched.filter((p) => p.approvalStatus === 'รอตรวจสอบ');
-    for (const p of pending.slice(0, 4)) {
-      notifications.push({
-        id: `review-${p.projectId}`,
-        type: 'info',
-        title: 'รอหัวหน้าฝ่ายตรวจสอบ',
-        detail: `${p.name} (${p.departmentName})`,
-        projectId: p.projectId,
-      });
-    }
-  }
+  const notifications = buildNotificationsForProjects(enriched, user.role);
 
   const payload: DashboardData = {
     summary: {
@@ -1656,7 +1939,10 @@ app.get('/api/departments/:id/export', requireAuth, requireRole('head', 'admin')
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลฝ่ายงาน' });
     return;
   }
-  const deptProjects = db.projects.filter((p) => p.departmentId === targetDeptId).map((p) => computeProjectMetrics(p, db));
+  const deptProjects = computeAllProjectMetrics(
+    db.projects.filter((p) => p.departmentId === targetDeptId),
+    db
+  );
   const csv = toCsv(deptProjects as unknown as Record<string, unknown>[], [
     { key: 'projectCode', label: 'รหัสโครงการ' },
     { key: 'name', label: 'ชื่อโครงการ' },
@@ -1810,9 +2096,10 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('admin'), asy
 app.get('/api/projects', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser!;
-  const visible = db.projects
-    .filter((p) => (user.role === 'head' ? p.departmentId === user.departmentId : true))
-    .map((p) => computeProjectMetrics(p, db));
+  const visible = computeAllProjectMetrics(
+    db.projects.filter((p) => (user.role === 'head' ? p.departmentId === user.departmentId : true)),
+    db
+  );
   res.json({ success: true, message: 'สำเร็จ', data: visible });
 });
 
@@ -1829,26 +2116,28 @@ app.get('/api/projects/:id', requireAuth, (req: AuthenticatedRequest, res: Respo
   }
 
   const enriched = computeProjectMetrics(project, db);
+  const actSpentMap = new Map<string, number>();
+  const projectExpensesRaw: ExpenseRecord[] = [];
+  for (const e of db.expenses) {
+    if (e.projectId === project.projectId) {
+      projectExpensesRaw.push(e);
+      if (e.activityId) {
+        actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+      }
+    }
+  }
+
   const activities = db.activities
     .filter((a) => a.projectId === project.projectId)
-    .map((a) => {
-      const actSpent = db.expenses
-        .filter((e) => e.activityId === a.activityId)
-        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
-      return { ...a, spentAmount: actSpent };
-    });
+    .map((a) => ({ ...a, spentAmount: actSpentMap.get(a.activityId) || 0 }));
 
-  const expenses = db.expenses
-    .filter((e) => e.projectId === project.projectId)
-    .map((e) => {
-      const act = activities.find((a) => a.activityId === e.activityId);
-      const file = db.files.find((f) => f.fileId === e.attachmentFileId);
-      return {
-        ...e,
-        activityName: act?.name || '-',
-        attachmentFileName: file?.originalName || '',
-      };
-    });
+  const actMap = new Map(activities.map((a) => [a.activityId, a.name]));
+  const fileMap = new Map(db.files.map((f) => [f.fileId, f.originalName]));
+  const expenses = projectExpensesRaw.map((e) => ({
+    ...e,
+    activityName: actMap.get(e.activityId) || '-',
+    attachmentFileName: fileMap.get(e.attachmentFileId) || '',
+  }));
 
   const progress = db.progress
     .filter((pr) => pr.projectId === project.projectId)
@@ -2167,18 +2456,20 @@ app.get('/api/activities', requireAuth, (req: AuthenticatedRequest, res: Respons
     visibleProjects.set(p.projectId, p);
   }
 
+  const actSpentMap = new Map<string, number>();
+  for (const e of db.expenses) {
+    if (e.activityId) {
+      actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+    }
+  }
+
   const list = db.activities
     .filter((a) => visibleProjects.has(a.projectId) && (!projectId || a.projectId === projectId))
-    .map((a) => {
-      const actSpent = db.expenses
-        .filter((e) => e.activityId === a.activityId)
-        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
-      return {
-        ...a,
-        projectName: visibleProjects.get(a.projectId)?.name || '-',
-        spentAmount: actSpent,
-      };
-    });
+    .map((a) => ({
+      ...a,
+      projectName: visibleProjects.get(a.projectId)?.name || '-',
+      spentAmount: actSpentMap.get(a.activityId) || 0,
+    }));
 
   res.json({ success: true, message: 'สำเร็จ', data: list });
 });
@@ -2371,19 +2662,19 @@ app.get('/api/expenses', requireAuth, (req: AuthenticatedRequest, res: Response)
     if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
     visibleProjects.set(p.projectId, p);
   }
+  const actMap = new Map(db.activities.map((a) => [a.activityId, a.name]));
+  const fileMap = new Map(db.files.map((f) => [f.fileId, f.originalName]));
   const list = db.expenses
     .filter((e) => visibleProjects.has(e.projectId))
     .map((e) => {
       const proj = visibleProjects.get(e.projectId)!;
-      const act = db.activities.find((a) => a.activityId === e.activityId);
-      const file = db.files.find((f) => f.fileId === e.attachmentFileId);
       return {
         ...e,
         projectName: proj.name,
         departmentId: proj.departmentId,
         fiscalYear: proj.fiscalYear,
-        activityName: act?.name || '-',
-        attachmentFileName: file?.originalName || '',
+        activityName: actMap.get(e.activityId) || '-',
+        attachmentFileName: fileMap.get(e.attachmentFileId) || '',
       };
     })
     .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt));
@@ -2859,25 +3150,24 @@ app.get('/api/files', requireAuth, (req: AuthenticatedRequest, res: Response) =>
   const user = req.authUser!;
   const projectId = String(req.query.projectId || '').trim();
   const visibleProjects = new Map<string, ProjectRecord>();
+  const allProjectsMap = new Map<string, ProjectRecord>();
   for (const p of db.projects) {
+    allProjectsMap.set(p.projectId, p);
     if (user.role === 'head' && p.departmentId !== user.departmentId) continue;
     visibleProjects.set(p.projectId, p);
   }
+  const deptMap = new Map(db.departments.map((d) => [d.departmentId, d.name]));
   const files = db.files
     .filter((f) => {
       if (f.category === 'branding') return false;
       if (projectId && f.projectId !== projectId) return false;
       return !f.projectId || visibleProjects.has(f.projectId);
     })
-    .map((f) => {
-      const proj = db.projects.find((p) => p.projectId === f.projectId);
-      const dept = db.departments.find((d) => d.departmentId === f.departmentId);
-      return {
-        ...f,
-        projectName: proj?.name || '-',
-        departmentName: dept?.name || '-',
-      };
-    })
+    .map((f) => ({
+      ...f,
+      projectName: allProjectsMap.get(f.projectId)?.name || '-',
+      departmentName: deptMap.get(f.departmentId) || '-',
+    }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   res.json({ success: true, message: 'สำเร็จ', data: files });
@@ -3060,6 +3350,7 @@ app.get('/api/files/:id/view', requireAuth, async (req: AuthenticatedRequest, re
   }
   res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
   res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.originalName)}`);
+  res.setHeader('Cache-Control', 'private, max-age=300');
   res.send(buf);
 });
 
@@ -3458,6 +3749,7 @@ app.post('/api/google/import', requireAuth, requireRole('admin'), async (req: Au
     return;
   }
 
+  await drainPendingBackgroundGoogleSync();
   const db = loadDb();
   const user = req.authUser!;
   const b = (req.body || {}) as { sheetId?: string; folderId?: string };
@@ -3569,6 +3861,7 @@ app.post('/api/google/provision', requireAuth, async (req: AuthenticatedRequest,
     return;
   }
 
+  await drainPendingBackgroundGoogleSync();
   const db = loadDb();
   const user = req.authUser!;
   const b = (req.body || {}) as {
@@ -3717,6 +4010,7 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
     return;
   }
 
+  await drainPendingBackgroundGoogleSync();
   const db = loadDb();
   const user = req.authUser!;
 
@@ -3828,6 +4122,7 @@ app.post('/api/google/sync', requireAuth, async (req: AuthenticatedRequest, res:
 });
 
 app.post('/api/google/disconnect', requireAuth, requireRole('admin'), async (req: AuthenticatedRequest, res: Response) => {
+  await drainPendingBackgroundGoogleSync();
   const db = loadDb();
   const user = req.authUser!;
   db.settings.googleDisconnected = true;
@@ -3844,7 +4139,13 @@ app.post('/api/google/disconnect', requireAuth, requireRole('admin'), async (req
 
 app.get('/api/realtime/status', async (req: Request, res: Response) => {
   const isForce = req.query.force === '1';
-  await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 1500 });
+  if (isForce || IS_VERCEL) {
+    await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 3500 });
+  } else {
+    pullLatestFromGoogleIfStale({ maxAgeMs: 3500 }).catch(() => {
+      // non-blocking background refresh
+    });
+  }
   const db = loadDb();
   const mode = getServerGoogleSyncMode();
   res.json({

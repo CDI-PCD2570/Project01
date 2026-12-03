@@ -74,9 +74,29 @@ export function ReportsView({
     }
   };
 
+  const activeObjectUrlsRef = React.useRef<string[]>([]);
+
+  const replaceImageUrls = (next: { fileId: string; name: string; url: string }[]) => {
+    for (const prevUrl of activeObjectUrlsRef.current) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    activeObjectUrlsRef.current = next.map((x) => x.url);
+    setImageUrls(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      for (const prevUrl of activeObjectUrlsRef.current) {
+        URL.revokeObjectURL(prevUrl);
+      }
+      activeObjectUrlsRef.current = [];
+    };
+  }, []);
+
   const loadProjectDetail = async (projectId: string, silent = false) => {
     if (!projectId) {
       setDetail(null);
+      replaceImageUrls([]);
       return;
     }
     const res = await apiFetch<ReportProjectDetail>(`/api/projects/${projectId}`);
@@ -114,16 +134,21 @@ export function ReportsView({
     }
 
     const imgs = res.data.files.filter((f) => f.mimeType.startsWith('image/')).slice(0, 4);
-    const loaded: { fileId: string; name: string; url: string }[] = [];
-    for (const f of imgs) {
-      try {
-        const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
-        loaded.push({ fileId: f.fileId, name: f.originalName, url: URL.createObjectURL(blob) });
-      } catch {
-        // skip
-      }
+    if (imgs.length === 0) {
+      replaceImageUrls([]);
+      return;
     }
-    setImageUrls(loaded);
+    const loadedResults = await Promise.all(
+      imgs.map(async (f) => {
+        try {
+          const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
+          return { fileId: f.fileId, name: f.originalName, url: URL.createObjectURL(blob) };
+        } catch {
+          return null;
+        }
+      })
+    );
+    replaceImageUrls(loadedResults.filter((x): x is { fileId: string; name: string; url: string } => x !== null));
   };
 
   useEffect(() => {

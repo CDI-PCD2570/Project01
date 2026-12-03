@@ -847,7 +847,7 @@ export function SettingsView({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[#262626]">Banner โรงเรียน (URL หรืออัปโหลดไฟล์)</label>
+            <label className="block text-xs font-medium text-[#262626]">Banner (URL หรืออัปโหลดไฟล์)</label>
             <div className="flex gap-2">
               <input
                 type="text"

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   Building2,
@@ -24,19 +24,34 @@ import {
 import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
 import {
   emitRealtimeRefresh,
+  setLastKnownRevision,
   startRealtimeSync,
   stopRealtimeSync,
 } from './lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
-import { DepartmentsView, LogsView, SettingsView, UsersView } from './components/AdminViews';
-import { DashboardView } from './components/DashboardView';
 import { LoginView } from './components/LoginView';
-import { ActivitiesView, BudgetsView, ExpensesView, FilesView, ProgressView } from './components/OperationsViews';
-import { ProjectDetailView } from './components/ProjectDetailView';
-import { ProjectsView } from './components/ProjectsView';
-import { ReportsView } from './components/ReportsView';
-import { ConfirmationModal, LoadingOverlay, ToastContainer } from './components/UiKit';
+import { ConfirmationModal, LoadingOverlay, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
+
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
+const ProjectDetailView = lazy(() =>
+  import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
+);
+const ActivitiesView = lazy(() =>
+  import('./components/OperationsViews').then((m) => ({ default: m.ActivitiesView }))
+);
+const BudgetsView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView })));
+const ExpensesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView })));
+const ProgressView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ProgressView })));
+const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const UsersView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.UsersView })));
+const DepartmentsView = lazy(() =>
+  import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
+);
+const SettingsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.SettingsView })));
+const LogsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.LogsView })));
 
 type ActiveView =
   | 'dashboard'
@@ -216,10 +231,17 @@ export default function App() {
 
     for (let attempt = 0; attempt < (silent ? 1 : 3); attempt++) {
       try {
-        const res = await apiFetch<{ settings: PublicSettings; departments: DepartmentRecord[] }>('/api/bootstrap');
+        const res = await apiFetch<{
+          settings: PublicSettings;
+          departments: DepartmentRecord[];
+          revision?: string;
+        }>('/api/bootstrap');
         if (res.success && res.data) {
           setSettings(res.data.settings);
           setDepartments(res.data.departments);
+          if (res.data.revision) {
+            setLastKnownRevision(res.data.revision);
+          }
           if (!silent) setBootLoading(false);
           return;
         }
@@ -228,7 +250,7 @@ export default function App() {
         lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
       }
       if (!silent && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 900));
       }
     }
 
@@ -242,15 +264,30 @@ export default function App() {
     loadBootstrap();
   }, [loadBootstrap]);
 
+  // Preload Dashboard chunk unobtrusively once initial shell is ready
+  useEffect(() => {
+    if (!bootLoading && !bootError) {
+      void import('./components/DashboardView');
+    }
+  }, [bootLoading, bootError]);
+
   const loadPostLoginContext = useCallback(async () => {
-    const [dRes, uRes, dashRes] = await Promise.all([
-      apiFetch<DepartmentRecord[]>('/api/departments'),
-      apiFetch<UserRecord[]>('/api/users'),
-      apiFetch<DashboardData>('/api/dashboard'),
-    ]);
-    if (dRes.success && dRes.data) setDepartments(dRes.data);
-    if (uRes.success && uRes.data) setUsers(uRes.data);
-    if (dashRes.success && dashRes.data) setNotifications(dashRes.data.notifications);
+    const res = await apiFetch<{
+      settings: PublicSettings;
+      departments: DepartmentRecord[];
+      users: UserRecord[];
+      notifications: DashboardData['notifications'];
+      revision?: string;
+    }>('/api/app-context');
+    if (res.success && res.data) {
+      setSettings(res.data.settings);
+      setDepartments(res.data.departments);
+      setUsers(res.data.users);
+      setNotifications(res.data.notifications);
+      if (res.data.revision) {
+        setLastKnownRevision(res.data.revision);
+      }
+    }
   }, []);
 
   const currentUserRef = React.useRef<UserRecord | null>(null);
@@ -647,102 +684,111 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 p-3 sm:p-6">
-          {activeView === 'dashboard' && (
-            <DashboardView
-              user={currentUser}
-              settings={settings}
-              departments={departments}
-              onOpenProject={openProjectDetail}
-              onNavigate={navigateTo}
-              notify={notify}
-            />
-          )}
-          {activeView === 'projects' && (
-            <ProjectsView
-              user={currentUser}
-              settings={settings}
-              departments={departments}
-              users={users}
-              onOpenProject={openProjectDetail}
-              notify={notify}
-            />
-          )}
-          {activeView === 'project-detail' && selectedProjectId && (
-            <ProjectDetailView
-              projectId={selectedProjectId}
-              user={currentUser}
-              settings={settings}
-              departments={departments}
-              users={users}
-              onBack={() => navigateTo('projects')}
-              onOpenReportPrint={openReportForProject}
-              notify={notify}
-            />
-          )}
-          {activeView === 'activities' && (
-            <ActivitiesView
-              user={currentUser}
-              settings={settings}
-              onOpenProject={openProjectDetail}
-              notify={notify}
-            />
-          )}
-          {activeView === 'budgets' && (
-            <BudgetsView
-              user={currentUser}
-              settings={settings}
-              departments={departments}
-              onOpenProject={openProjectDetail}
-            />
-          )}
-          {activeView === 'expenses' && (
-            <ExpensesView
-              user={currentUser}
-              settings={settings}
-              departments={departments}
-              onOpenProject={openProjectDetail}
-              notify={notify}
-            />
-          )}
-          {activeView === 'progress' && (
-            <ProgressView
-              user={currentUser}
-              onOpenProject={openProjectDetail}
-              notify={notify}
-            />
-          )}
-          {activeView === 'reports' && (
-            <ReportsView
-              initialProjectId={reportProjectId}
-              user={currentUser}
-              settings={settings}
-              notify={notify}
-            />
-          )}
-          {activeView === 'files' && <FilesView user={currentUser} settings={settings} notify={notify} />}
-          {activeView === 'users' && currentUser.role === 'admin' && (
-            <UsersView
-              departments={departments}
-              onUsersChanged={loadPostLoginContext}
-              notify={notify}
-            />
-          )}
-          {activeView === 'departments' && currentUser.role === 'admin' && (
-            <DepartmentsView
-              onDepartmentsChanged={loadPostLoginContext}
-              notify={notify}
-            />
-          )}
-          {activeView === 'settings' && currentUser.role === 'admin' && (
-            <SettingsView
-              user={currentUser}
-              settings={settings}
-              onSettingsSaved={(updated) => setSettings(updated)}
-              onDataRestored={loadPostLoginContext}
-              notify={notify}
-            />
-          )}
-          {activeView === 'logs' && currentUser.role === 'admin' && <LogsView />}
+          <Suspense
+            fallback={
+              <div className="space-y-5">
+                <SkeletonCards count={4} />
+                <SkeletonTable rows={5} />
+              </div>
+            }
+          >
+            {activeView === 'dashboard' && (
+              <DashboardView
+                user={currentUser}
+                settings={settings}
+                departments={departments}
+                onOpenProject={openProjectDetail}
+                onNavigate={navigateTo}
+                notify={notify}
+              />
+            )}
+            {activeView === 'projects' && (
+              <ProjectsView
+                user={currentUser}
+                settings={settings}
+                departments={departments}
+                users={users}
+                onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'project-detail' && selectedProjectId && (
+              <ProjectDetailView
+                projectId={selectedProjectId}
+                user={currentUser}
+                settings={settings}
+                departments={departments}
+                users={users}
+                onBack={() => navigateTo('projects')}
+                onOpenReportPrint={openReportForProject}
+                notify={notify}
+              />
+            )}
+            {activeView === 'activities' && (
+              <ActivitiesView
+                user={currentUser}
+                settings={settings}
+                onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'budgets' && (
+              <BudgetsView
+                user={currentUser}
+                settings={settings}
+                departments={departments}
+                onOpenProject={openProjectDetail}
+              />
+            )}
+            {activeView === 'expenses' && (
+              <ExpensesView
+                user={currentUser}
+                settings={settings}
+                departments={departments}
+                onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'progress' && (
+              <ProgressView
+                user={currentUser}
+                onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'reports' && (
+              <ReportsView
+                initialProjectId={reportProjectId}
+                user={currentUser}
+                settings={settings}
+                notify={notify}
+              />
+            )}
+            {activeView === 'files' && <FilesView user={currentUser} settings={settings} notify={notify} />}
+            {activeView === 'users' && currentUser.role === 'admin' && (
+              <UsersView
+                departments={departments}
+                onUsersChanged={loadPostLoginContext}
+                notify={notify}
+              />
+            )}
+            {activeView === 'departments' && currentUser.role === 'admin' && (
+              <DepartmentsView
+                onDepartmentsChanged={loadPostLoginContext}
+                notify={notify}
+              />
+            )}
+            {activeView === 'settings' && currentUser.role === 'admin' && (
+              <SettingsView
+                user={currentUser}
+                settings={settings}
+                onSettingsSaved={(updated) => setSettings(updated)}
+                onDataRestored={loadPostLoginContext}
+                notify={notify}
+              />
+            )}
+            {activeView === 'logs' && currentUser.role === 'admin' && <LogsView />}
+          </Suspense>
         </main>
 
         <ConfirmationModal
