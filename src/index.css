@@ -50,7 +50,7 @@
   border: 1px solid #ECECEC;
   border-radius: 22px;
   box-shadow: 0 8px 30px -8px rgba(38, 38, 38, 0.06);
-  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .pastel-card-interactive {
@@ -58,20 +58,20 @@
 }
 
 .pastel-card-interactive:hover {
-  transform: translateY(-5px);
+  transform: translateY(-4px);
   box-shadow: 0 18px 38px -10px rgba(38, 38, 38, 0.12);
 }
 
 .pastel-card-interactive .card-icon-box {
-  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .pastel-card-interactive:hover .card-icon-box {
-  transform: scale(1.08) rotate(4deg);
+  transform: scale(1.07) rotate(3deg);
 }
 
 .pastel-card-interactive .card-arrow {
-  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .pastel-card-interactive:hover .card-arrow {
@@ -92,9 +92,9 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
-              filter 220ms ease;
+  transition: transform 130ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 130ms cubic-bezier(0.16, 1, 0.3, 1),
+              filter 130ms ease;
 }
 
 .btn-pastel::after {
@@ -106,7 +106,7 @@
   height: 100%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
   transform: skewX(-20deg);
-  transition: left 480ms ease;
+  transition: left 320ms ease;
   pointer-events: none;
 }
 
@@ -115,12 +115,12 @@
 }
 
 .btn-pastel:hover:not(:disabled) {
-  transform: translateY(-2.5px);
+  transform: translateY(-2px);
   filter: brightness(1.04);
 }
 
 .btn-pastel:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .btn-pastel:disabled {
@@ -129,7 +129,7 @@
 }
 
 .btn-pastel .btn-icon {
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn-pastel:hover:not(:disabled) .btn-icon {
@@ -200,26 +200,26 @@
 
 /* Sidebar Menu Animations */
 .sidebar-item {
-  transition: background-color 200ms ease, color 200ms ease, transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sidebar-item .sidebar-icon {
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sidebar-item .sidebar-label {
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sidebar-item:hover .sidebar-icon {
-  transform: scale(1.1);
+  transform: scale(1.08);
 }
 .sidebar-item:hover .sidebar-label {
-  transform: translateX(3px);
+  transform: translateX(2px);
 }
 
 /* Keyframes: Modal, Toast, Content Fade, Skeleton */
 @keyframes modalIn {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
@@ -230,7 +230,7 @@
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translateX(16px);
   }
   to {
     opacity: 1;
@@ -241,7 +241,7 @@
 @keyframes contentReveal {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -255,21 +255,21 @@
 }
 
 .animate-modal-in {
-  animation: modalIn 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: modalIn 120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-toast-in {
-  animation: toastIn 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: toastIn 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-content-in {
-  animation: contentReveal 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: contentReveal 130ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .skeleton-shimmer {
   background: linear-gradient(90deg, #F1F1EE 25%, #FAF9F6 50%, #F1F1EE 75%);
   background-size: 800px 100%;
-  animation: shimmer 1.4s infinite linear;
+  animation: shimmer 1s infinite linear;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1402,10 +1402,10 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
             // background refresh
           });
         } else if (!pathUrl.startsWith('/auth/')) {
+          // Never stall user Save/Create/Delete clicks on external Google Apps Script roundtrips;
+          // only serialize against an already running pull so mutations return in <5ms.
           if (activeRemotePullPromise) {
             await activeRemotePullPromise;
-          } else {
-            await pullLatestFromGoogleIfStale({ maxAgeMs: 12000 });
           }
         }
       } else {

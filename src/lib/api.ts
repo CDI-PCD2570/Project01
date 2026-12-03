@@ -3,7 +3,35 @@ import type { ApiResponse } from '../types';
 // Strictly in-memory token store (never localStorage or sessionStorage)
 let authToken: string | null = null;
 
+// In-memory SWR GET cache + in-flight deduplication for zero-latency tab navigation
+const getCache = new Map<string, unknown>();
+const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
+
+export function getCachedApiData<T>(url: string): T | undefined {
+  return getCache.has(url) ? (getCache.get(url) as T) : undefined;
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    getCache.clear();
+    return;
+  }
+  for (const key of Array.from(getCache.keys())) {
+    if (key.startsWith(prefix)) {
+      getCache.delete(key);
+    }
+  }
+}
+
+export function clearApiCache(): void {
+  getCache.clear();
+  inflightGets.clear();
+}
+
 export function setAuthToken(token: string | null): void {
+  if (token !== authToken) {
+    clearApiCache();
+  }
   authToken = token;
 }
 
@@ -11,10 +39,17 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
-export async function apiFetch<T = unknown>(
+export function preloadApiGet<T = unknown>(url: string): void {
+  if (!authToken) return;
+  if (getCache.has(url) || inflightGets.has(url)) return;
+  void apiFetch<T>(url);
+}
+
+async function executeApiFetch<T = unknown>(
   url: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> {
+  const method = (options.method || 'GET').toUpperCase();
   const headers = new Headers(options.headers || {});
   if (authToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${authToken}`);
@@ -51,6 +86,14 @@ export async function apiFetch<T = unknown>(
         message: json.message || `เกิดข้อผิดพลาด (${res.status})`,
       };
     }
+
+    if (json.success && !url.startsWith('/api/realtime/')) {
+      if (method === 'GET' && json.data !== undefined) {
+        getCache.set(url, json.data);
+      } else if (method !== 'GET') {
+        invalidateApiCache();
+      }
+    }
     return json;
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
@@ -63,6 +106,28 @@ export async function apiFetch<T = unknown>(
   } finally {
     window.clearTimeout(timeoutId);
   }
+}
+
+export async function apiFetch<T = unknown>(
+  url: string,
+  options: RequestInit = {}
+): Promise<ApiResponse<T>> {
+  const method = (options.method || 'GET').toUpperCase();
+  const isDedupableGet = method === 'GET' && !options.signal && !url.startsWith('/api/realtime/');
+  if (isDedupableGet) {
+    const existing = inflightGets.get(url);
+    if (existing) {
+      return existing as Promise<ApiResponse<T>>;
+    }
+    const promise = executeApiFetch<T>(url, options).finally(() => {
+      if (inflightGets.get(url) === promise) {
+        inflightGets.delete(url);
+      }
+    });
+    inflightGets.set(url, promise as Promise<ApiResponse<unknown>>);
+    return promise;
+  }
+  return executeApiFetch<T>(url, options);
 }
 
 export async function apiUpload<T = unknown>(
@@ -101,6 +166,9 @@ export async function apiUpload<T = unknown>(
         success: false,
         message: json.message || `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})`,
       };
+    }
+    if (json.success) {
+      invalidateApiCache();
     }
     return json;
   } catch (err) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { apiFetch } from './api';
+import { apiFetch, invalidateApiCache } from './api';
 
 interface RealtimeStatusPayload {
   revision: string;
@@ -34,6 +34,7 @@ export function getLastKnownRevision(): string {
 }
 
 export function emitRealtimeRefresh(): void {
+  invalidateApiCache();
   for (const cb of Array.from(refreshSubscribers)) {
     try {
       cb();

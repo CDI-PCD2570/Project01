@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
+import { apiFetch, getAuthToken, preloadApiGet, setAuthToken } from './lib/api';
 import {
   emitRealtimeRefresh,
   setLastKnownRevision,
@@ -67,6 +67,73 @@ type ActiveView =
   | 'departments'
   | 'settings'
   | 'logs';
+
+function preloadViewAssets(viewId: ActiveView, user: UserRecord | null): void {
+  switch (viewId) {
+    case 'dashboard': {
+      void import('./components/DashboardView');
+      if (user) {
+        const dashUrl =
+          user.role === 'head'
+            ? `/api/dashboard?departmentId=${encodeURIComponent(user.departmentId)}`
+            : '/api/dashboard?';
+        preloadApiGet(dashUrl);
+      }
+      break;
+    }
+    case 'projects':
+      void import('./components/ProjectsView');
+      preloadApiGet('/api/projects');
+      break;
+    case 'project-detail':
+      void import('./components/ProjectDetailView');
+      break;
+    case 'activities':
+      void import('./components/OperationsViews');
+      preloadApiGet('/api/activities');
+      preloadApiGet('/api/projects');
+      break;
+    case 'budgets':
+      void import('./components/OperationsViews');
+      preloadApiGet('/api/projects');
+      break;
+    case 'expenses':
+      void import('./components/OperationsViews');
+      preloadApiGet('/api/expenses');
+      preloadApiGet('/api/projects');
+      preloadApiGet('/api/activities');
+      break;
+    case 'progress':
+      void import('./components/OperationsViews');
+      preloadApiGet('/api/progress');
+      preloadApiGet('/api/projects');
+      break;
+    case 'files':
+      void import('./components/OperationsViews');
+      preloadApiGet('/api/files');
+      preloadApiGet('/api/projects');
+      break;
+    case 'reports':
+      void import('./components/ReportsView');
+      preloadApiGet('/api/projects');
+      break;
+    case 'users':
+      void import('./components/AdminViews');
+      preloadApiGet('/api/users');
+      break;
+    case 'departments':
+      void import('./components/AdminViews');
+      preloadApiGet('/api/departments');
+      break;
+    case 'settings':
+      void import('./components/AdminViews');
+      break;
+    case 'logs':
+      void import('./components/AdminViews');
+      preloadApiGet('/api/logs');
+      break;
+  }
+}
 
 interface MenuItem {
   id: ActiveView;
@@ -271,6 +338,31 @@ export default function App() {
     }
   }, [bootLoading, bootError]);
 
+  // Preload core view bundles in idle time after login so tab navigation is instant
+  useEffect(() => {
+    if (!currentUser) return;
+    const role = currentUser.role;
+    const prefetchAll = () => {
+      void import('./components/ProjectsView');
+      void import('./components/OperationsViews');
+      void import('./components/ReportsView');
+      void import('./components/ProjectDetailView');
+      if (role === 'admin') {
+        void import('./components/AdminViews');
+      }
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 1200 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(prefetchAll, 350);
+    return () => window.clearTimeout(timer);
+  }, [currentUser]);
+
   const loadPostLoginContext = useCallback(async () => {
     const res = await apiFetch<{
       settings: PublicSettings;
@@ -309,9 +401,14 @@ export default function App() {
   }, [bootLoading, bootError, currentUser, loadBootstrap, loadPostLoginContext]);
 
   const handleLoginSuccess = async (user: UserRecord, latestSettings: PublicSettings) => {
+    const dashUrl =
+      user.role === 'head'
+        ? `/api/dashboard?departmentId=${encodeURIComponent(user.departmentId)}`
+        : '/api/dashboard?';
     setCurrentUser(user);
     setSettings(latestSettings);
     setActiveView('dashboard');
+    preloadApiGet(dashUrl);
     await loadPostLoginContext();
   };
 
@@ -481,6 +578,8 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
+              onMouseEnter={() => preloadViewAssets(item.id, currentUser)}
+              onFocus={() => preloadViewAssets(item.id, currentUser)}
               title={sidebarCollapsed && !isMobile ? item.label : undefined}
               className={`sidebar-item w-full flex items-center gap-3 px-3.5 py-2.5 rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                 isActive ? item.activeGrad : `text-[#262626] ${item.pastelBg}`

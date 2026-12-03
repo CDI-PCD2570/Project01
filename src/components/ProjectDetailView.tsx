@@ -27,6 +27,7 @@ import {
   formatCurrency,
   formatThaiDate,
   formatThaiDateTime,
+  getCachedApiData,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -72,8 +73,12 @@ export function ProjectDetailView({
   onOpenReportPrint: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [bundle, setBundle] = useState<ProjectDetailBundle | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [bundle, setBundle] = useState<ProjectDetailBundle | null>(
+    () => getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`) ?? null
+  );
+  const [loading, setLoading] = useState(
+    () => !getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`)
+  );
   const [tab, setTab] = useState<'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report'>('info');
 
   // Edit Project Modal state
@@ -248,7 +253,31 @@ export function ProjectDetailView({
   useEffect(() => {
     reviewDirtyRef.current = false;
     reportDirtyRef.current = false;
-    void loadDetail(false);
+    const cached = getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`);
+    if (cached) {
+      setBundle(cached);
+      setLoading(false);
+      setApprovalStatusState(cached.project.approvalStatus);
+      setReviewCommentState(cached.project.reviewComment || '');
+      const latestReport = cached.reports[0];
+      if (latestReport) {
+        setReportFormState({
+          reportId: latestReport.reportId,
+          title: latestReport.title,
+          docNumber: latestReport.docNumber,
+          summary: latestReport.summary,
+          kpiResult: latestReport.kpiResult,
+          problems: latestReport.problems,
+          recommendations: latestReport.recommendations,
+          preparedBy: latestReport.preparedBy,
+          approvedBy: latestReport.approvedBy,
+          status: latestReport.status,
+        });
+      }
+      void loadDetail(true);
+    } else {
+      void loadDetail(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 

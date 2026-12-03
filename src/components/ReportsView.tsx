@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FileText, Printer } from 'lucide-react';
-import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate } from '../lib/api';
+import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate, getCachedApiData } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type {
   ActivityRecord,
@@ -32,10 +32,14 @@ export function ReportsView({
   settings: PublicSettings;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId || '');
-  const [detail, setDetail] = useState<ReportProjectDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedProjects = getCachedApiData<ProjectRecord[]>('/api/projects');
+  const resolvedInitialId = initialProjectId || cachedProjects?.[0]?.projectId || '';
+  const [projects, setProjects] = useState<ProjectRecord[]>(() => cachedProjects ?? []);
+  const [selectedProjectId, setSelectedProjectId] = useState(resolvedInitialId);
+  const [detail, setDetail] = useState<ReportProjectDetail | null>(
+    () => (resolvedInitialId ? getCachedApiData<ReportProjectDetail>(`/api/projects/${resolvedInitialId}`) ?? null : null)
+  );
+  const [loading, setLoading] = useState(() => !cachedProjects);
   const [saving, setSaving] = useState(false);
   const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
 
@@ -64,10 +68,8 @@ export function ReportsView({
       const res = await apiFetch<ProjectRecord[]>('/api/projects');
       if (res.success && res.data) {
         setProjects(res.data);
-        if (!silent) {
-          if (initialProjectId) setSelectedProjectId(initialProjectId);
-          else if (res.data[0]) setSelectedProjectId(res.data[0].projectId);
-        }
+        if (initialProjectId) setSelectedProjectId(initialProjectId);
+        else if (!selectedProjectId && res.data[0]) setSelectedProjectId(res.data[0].projectId);
       }
     } finally {
       if (!silent) setLoading(false);
@@ -152,13 +154,19 @@ export function ReportsView({
   };
 
   useEffect(() => {
-    void loadProjects(false);
+    void loadProjects(Boolean(getCachedApiData('/api/projects')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialProjectId]);
 
   useEffect(() => {
     isDirtyRef.current = false;
-    void loadProjectDetail(selectedProjectId, false);
+    const cachedDetail = selectedProjectId
+      ? getCachedApiData<ReportProjectDetail>(`/api/projects/${selectedProjectId}`)
+      : undefined;
+    if (cachedDetail) {
+      setDetail(cachedDetail);
+    }
+    void loadProjectDetail(selectedProjectId, Boolean(cachedDetail));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProjectId, settings.executiveName, user.fullName]);
 

@@ -20,6 +20,7 @@ import {
   apiUpload,
   fetchProtectedBlob,
   formatThaiDateTime,
+  getCachedApiData,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -45,8 +46,10 @@ export function UsersView({
   onUsersChanged: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [users, setUsers] = useState<UserRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [users, setUsers] = useState<UserRecord[]>(
+    () => getCachedApiData<UserRecord[]>('/api/users') ?? []
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData('/api/users'));
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<UserRecord | null>(null);
@@ -74,7 +77,7 @@ export function UsersView({
   };
 
   useEffect(() => {
-    loadUsers();
+    void loadUsers(Boolean(getCachedApiData('/api/users')));
   }, []);
 
   useRealtimeRefresh(() => {
@@ -398,8 +401,10 @@ export function DepartmentsView({
   onDepartmentsChanged: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [list, setList] = useState<DepartmentRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [list, setList] = useState<DepartmentRecord[]>(
+    () => getCachedApiData<DepartmentRecord[]>('/api/departments') ?? []
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData('/api/departments'));
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<DepartmentRecord | null>(null);
   const [form, setForm] = useState({ name: '', description: '', status: 'active' as 'active' | 'inactive' });
@@ -416,7 +421,7 @@ export function DepartmentsView({
   };
 
   useEffect(() => {
-    loadList();
+    void loadList(Boolean(getCachedApiData('/api/departments')));
   }, []);
 
   useRealtimeRefresh(() => {
@@ -968,8 +973,10 @@ export function SettingsView({
 // 4. AUDIT LOGS VIEW (Admin only)
 // ============================================================================
 export function LogsView() {
-  const [logs, setLogs] = useState<LogRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [logs, setLogs] = useState<LogRecord[]>(
+    () => getCachedApiData<LogRecord[]>('/api/logs') ?? []
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData('/api/logs'));
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
@@ -984,7 +991,7 @@ export function LogsView() {
   };
 
   useEffect(() => {
-    void loadLogs();
+    void loadLogs(Boolean(getCachedApiData('/api/logs')));
   }, []);
 
   useRealtimeRefresh(() => {

@@ -14,10 +14,18 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatCurrency, formatNumber, formatThaiDate } from '../lib/api';
+import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
 import { SkeletonCards, SkeletonTable, StatusIndicator } from './UiKit';
+
+function buildDashboardUrl(fy: string, dept: string, st: string): string {
+  const qs = new URLSearchParams();
+  if (fy) qs.set('fiscalYear', fy);
+  if (dept) qs.set('departmentId', dept);
+  if (st) qs.set('status', st);
+  return `/api/dashboard?${qs.toString()}`;
+}
 
 export function DashboardView({
   user,
@@ -34,21 +42,21 @@ export function DashboardView({
   onNavigate: (view: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const initialDept = user.role === 'head' ? user.departmentId : '';
+  const initialDashUrl = buildDashboardUrl('', initialDept, '');
   const [fiscalYear, setFiscalYear] = useState('');
-  const [departmentId, setDepartmentId] = useState(user.role === 'head' ? user.departmentId : '');
+  const [departmentId, setDepartmentId] = useState(initialDept);
   const [status, setStatus] = useState('');
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardData | null>(
+    () => getCachedApiData<DashboardData>(initialDashUrl) ?? null
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData<DashboardData>(initialDashUrl));
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
 
   const loadDashboard = async (fy = fiscalYear, dept = departmentId, st = status, silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const qs = new URLSearchParams();
-      if (fy) qs.set('fiscalYear', fy);
-      if (dept) qs.set('departmentId', dept);
-      if (st) qs.set('status', st);
-      const res = await apiFetch<DashboardData>(`/api/dashboard?${qs.toString()}`);
+      const res = await apiFetch<DashboardData>(buildDashboardUrl(fy, dept, st));
       if (!res.success || !res.data) {
         if (!silent) notify('error', 'โหลดข้อมูล Dashboard ไม่สำเร็จ', res.message);
         return;
@@ -62,7 +70,15 @@ export function DashboardView({
   };
 
   useEffect(() => {
-    loadDashboard();
+    const url = buildDashboardUrl(fiscalYear, departmentId, status);
+    const cached = getCachedApiData<DashboardData>(url);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+      void loadDashboard(fiscalYear, departmentId, status, true);
+    } else {
+      void loadDashboard(fiscalYear, departmentId, status, data !== null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fiscalYear, departmentId, status]);
 

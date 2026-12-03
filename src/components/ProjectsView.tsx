@@ -16,6 +16,7 @@ import {
   fetchProtectedBlob,
   formatCurrency,
   formatThaiDate,
+  getCachedApiData,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -69,8 +70,10 @@ export function ProjectsView({
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData<ProjectRecord[]>('/api/projects'));
 
   // Filters & Sort
   const [search, setSearch] = useState('');
@@ -137,7 +140,7 @@ export function ProjectsView({
   };
 
   useEffect(() => {
-    loadProjects();
+    void loadProjects(Boolean(getCachedApiData<ProjectRecord[]>('/api/projects')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

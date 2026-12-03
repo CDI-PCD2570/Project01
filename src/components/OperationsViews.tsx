@@ -24,6 +24,7 @@ import {
   formatCurrency,
   formatThaiDate,
   formatThaiDateTime,
+  getCachedApiData,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -64,9 +65,15 @@ export function ActivitiesView({
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [activities, setActivities] = useState<ActivityRecord[]>([]);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [activities, setActivities] = useState<ActivityRecord[]>(
+    () => getCachedApiData<ActivityRecord[]>('/api/activities') ?? []
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !(getCachedApiData('/api/activities') && getCachedApiData('/api/projects'))
+  );
   const [search, setSearch] = useState('');
   const [filterProject, setFilterProject] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -106,7 +113,8 @@ export function ActivitiesView({
   };
 
   useEffect(() => {
-    void loadData(false);
+    const hasCached = Boolean(getCachedApiData('/api/activities') && getCachedApiData('/api/projects'));
+    void loadData(hasCached);
   }, []);
 
   useRealtimeRefresh(() => {
@@ -535,8 +543,10 @@ export function BudgetsView({
   user: UserRecord;
   onOpenProject: (projectId: string) => void;
 }) {
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [loading, setLoading] = useState(() => !getCachedApiData('/api/projects'));
   const [fiscalYear, setFiscalYear] = useState('');
   const [deptId, setDeptId] = useState(user.role === 'head' ? user.departmentId : '');
 
@@ -551,7 +561,7 @@ export function BudgetsView({
   };
 
   useEffect(() => {
-    void loadProjects(false);
+    void loadProjects(Boolean(getCachedApiData('/api/projects')));
   }, []);
 
   useRealtimeRefresh(() => {
@@ -696,10 +706,18 @@ export function ExpensesView({
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [activities, setActivities] = useState<ActivityRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(
+    () => getCachedApiData<ExpenseRecord[]>('/api/expenses') ?? []
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [activities, setActivities] = useState<ActivityRecord[]>(
+    () => getCachedApiData<ActivityRecord[]>('/api/activities') ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !(getCachedApiData('/api/expenses') && getCachedApiData('/api/projects') && getCachedApiData('/api/activities'))
+  );
 
   const [search, setSearch] = useState('');
   const [filterFY, setFilterFY] = useState('');
@@ -745,7 +763,10 @@ export function ExpensesView({
   };
 
   useEffect(() => {
-    void loadData(false);
+    const hasCached = Boolean(
+      getCachedApiData('/api/expenses') && getCachedApiData('/api/projects') && getCachedApiData('/api/activities')
+    );
+    void loadData(hasCached);
   }, []);
 
   useRealtimeRefresh(() => {
@@ -1215,9 +1236,15 @@ export function ProgressView({
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [items, setItems] = useState<ProgressRecord[]>([]);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<ProgressRecord[]>(
+    () => getCachedApiData<ProgressRecord[]>('/api/progress') ?? []
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !(getCachedApiData('/api/progress') && getCachedApiData('/api/projects'))
+  );
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProgress, setEditingProgress] = useState<ProgressRecord | null>(null);
   const [saving, setSaving] = useState(false);
@@ -1249,7 +1276,8 @@ export function ProgressView({
   };
 
   useEffect(() => {
-    void loadData(false);
+    const hasCached = Boolean(getCachedApiData('/api/progress') && getCachedApiData('/api/projects'));
+    void loadData(hasCached);
   }, []);
 
   useRealtimeRefresh(() => {
@@ -1593,10 +1621,21 @@ export function FilesView({
   settings?: PublicSettings;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
-  const [files, setFiles] = useState<FileRecord[]>([]);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [files, setFiles] = useState<FileRecord[]>(
+    () => getCachedApiData<FileRecord[]>('/api/files') ?? []
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>(
+    () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !(getCachedApiData('/api/files') && getCachedApiData('/api/projects'))
+  );
+  const [selectedProjectId, setSelectedProjectId] = useState(() => {
+    const cachedProjs = getCachedApiData<ProjectRecord[]>('/api/projects');
+    if (!cachedProjs) return '';
+    const editable = user ? cachedProjs.filter((p) => canEditProject(user, p)) : cachedProjs;
+    return editable[0]?.projectId || '';
+  });
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<FileRecord | null>(null);
@@ -1619,7 +1658,7 @@ export function FilesView({
       if (pRes.success && pRes.data) {
         setProjects(pRes.data);
         const editable = user ? pRes.data.filter((p) => canEditProject(user, p)) : pRes.data;
-        if (!silent && !selectedProjectId && editable[0]) setSelectedProjectId(editable[0].projectId);
+        if (!selectedProjectId && editable[0]) setSelectedProjectId(editable[0].projectId);
       }
     } finally {
       if (!silent) setLoading(false);
@@ -1627,7 +1666,8 @@ export function FilesView({
   };
 
   useEffect(() => {
-    void loadData(false);
+    const hasCached = Boolean(getCachedApiData('/api/files') && getCachedApiData('/api/projects'));
+    void loadData(hasCached);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
