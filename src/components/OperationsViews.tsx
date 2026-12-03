@@ -26,6 +26,7 @@ import {
   formatThaiDateTime,
   triggerBlobDownload,
 } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type {
   ActivityRecord,
   DepartmentRecord,
@@ -90,8 +91,8 @@ export function ActivitiesView({
   });
   const [deleteTarget, setDeleteTarget] = useState<ActivityRecord | null>(null);
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [aRes, pRes] = await Promise.all([
         apiFetch<ActivityRecord[]>('/api/activities'),
@@ -100,13 +101,17 @@ export function ActivitiesView({
       if (aRes.success && aRes.data) setActivities(aRes.data);
       if (pRes.success && pRes.data) setProjects(pRes.data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadData(true);
+  });
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
@@ -535,14 +540,23 @@ export function BudgetsView({
   const [fiscalYear, setFiscalYear] = useState('');
   const [deptId, setDeptId] = useState(user.role === 'head' ? user.departmentId : '');
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
+  const loadProjects = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
       const res = await apiFetch<ProjectRecord[]>('/api/projects');
       if (res.success && res.data) setProjects(res.data);
-      setLoading(false);
-    })();
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadProjects(false);
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadProjects(true);
+  });
 
   const filtered = projects.filter((p) => {
     if (fiscalYear && p.fiscalYear !== fiscalYear) return false;
@@ -714,8 +728,8 @@ export function ExpensesView({
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExpenseRecord | null>(null);
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [eRes, pRes, aRes] = await Promise.all([
         apiFetch<ExpenseRecord[]>('/api/expenses'),
@@ -726,13 +740,17 @@ export function ExpensesView({
       if (pRes.success && pRes.data) setProjects(pRes.data);
       if (aRes.success && aRes.data) setActivities(aRes.data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadData(true);
+  });
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
@@ -1216,8 +1234,8 @@ export function ProgressView({
   const [commentTarget, setCommentTarget] = useState<ProgressRecord | null>(null);
   const [commentText, setCommentText] = useState('');
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [prRes, pRes] = await Promise.all([
         apiFetch<ProgressRecord[]>('/api/progress'),
@@ -1226,13 +1244,17 @@ export function ProgressView({
       if (prRes.success && prRes.data) setItems(prRes.data);
       if (pRes.success && pRes.data) setProjects(pRes.data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadData(true);
+  });
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
@@ -1586,8 +1608,8 @@ export function FilesView({
     [projects, user]
   );
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [fRes, pRes] = await Promise.all([
         apiFetch<FileRecord[]>('/api/files'),
@@ -1597,17 +1619,21 @@ export function FilesView({
       if (pRes.success && pRes.data) {
         setProjects(pRes.data);
         const editable = user ? pRes.data.filter((p) => canEditProject(user, p)) : pRes.data;
-        if (!selectedProjectId && editable[0]) setSelectedProjectId(editable[0].projectId);
+        if (!silent && !selectedProjectId && editable[0]) setSelectedProjectId(editable[0].projectId);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadData(true);
+  });
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

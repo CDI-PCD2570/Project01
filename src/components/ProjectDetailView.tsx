@@ -29,6 +29,7 @@ import {
   formatThaiDateTime,
   triggerBlobDownload,
 } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type {
   ActivityRecord,
   ApprovalStatus,
@@ -105,9 +106,19 @@ export function ProjectDetailView({
   });
 
   // Review state (Head / Admin)
-  const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('รอตรวจสอบ');
-  const [reviewComment, setReviewComment] = useState('');
+  const reviewDirtyRef = React.useRef(false);
+  const [approvalStatus, setApprovalStatusState] = useState<ApprovalStatus>('รอตรวจสอบ');
+  const [reviewComment, setReviewCommentState] = useState('');
   const [savingReview, setSavingReview] = useState(false);
+
+  const setApprovalStatus = (val: ApprovalStatus) => {
+    reviewDirtyRef.current = true;
+    setApprovalStatusState(val);
+  };
+  const setReviewComment = (val: string) => {
+    reviewDirtyRef.current = true;
+    setReviewCommentState(val);
+  };
 
   // Activity Modal
   const [actModalOpen, setActModalOpen] = useState(false);
@@ -169,8 +180,9 @@ export function ProjectDetailView({
   const [deleteFileTarget, setDeleteFileTarget] = useState<FileRecord | null>(null);
 
   // Report Form
+  const reportDirtyRef = React.useRef(false);
   const [savingReport, setSavingReport] = useState(false);
-  const [reportForm, setReportForm] = useState({
+  const [reportForm, setReportFormState] = useState({
     reportId: '',
     title: '',
     docNumber: '',
@@ -183,51 +195,66 @@ export function ProjectDetailView({
     status: 'ฉบับร่าง' as ReportRecord['status'],
   });
 
-  const loadDetail = async () => {
-    setLoading(true);
+  const setReportForm: typeof setReportFormState = (updater) => {
+    reportDirtyRef.current = true;
+    setReportFormState(updater);
+  };
+
+  const loadDetail = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await apiFetch<ProjectDetailBundle>(`/api/projects/${projectId}`);
       if (!res.success || !res.data) {
-        notify('error', 'โหลดรายละเอียดโครงการไม่สำเร็จ', res.message);
+        if (!silent) notify('error', 'โหลดรายละเอียดโครงการไม่สำเร็จ', res.message);
         return;
       }
       setBundle(res.data);
-      setApprovalStatus(res.data.project.approvalStatus);
-      setReviewComment(res.data.project.reviewComment || '');
+      if (!silent || !reviewDirtyRef.current) {
+        setApprovalStatusState(res.data.project.approvalStatus);
+        setReviewCommentState(res.data.project.reviewComment || '');
+      }
 
-      const latestReport = res.data.reports[0];
-      if (latestReport) {
-        setReportForm({
-          reportId: latestReport.reportId,
-          title: latestReport.title,
-          docNumber: latestReport.docNumber,
-          summary: latestReport.summary,
-          kpiResult: latestReport.kpiResult,
-          problems: latestReport.problems,
-          recommendations: latestReport.recommendations,
-          preparedBy: latestReport.preparedBy,
-          approvedBy: latestReport.approvedBy,
-          status: latestReport.status,
-        });
-      } else {
-        setReportForm((prev) => ({
-          ...prev,
-          title: `รายงานผลการดำเนินงาน ${res.data!.project.name}`,
-          preparedBy: res.data!.project.responsibleName || user.fullName,
-          approvedBy: settings.executiveName,
-        }));
+      if (!silent || !reportDirtyRef.current) {
+        const latestReport = res.data.reports[0];
+        if (latestReport) {
+          setReportFormState({
+            reportId: latestReport.reportId,
+            title: latestReport.title,
+            docNumber: latestReport.docNumber,
+            summary: latestReport.summary,
+            kpiResult: latestReport.kpiResult,
+            problems: latestReport.problems,
+            recommendations: latestReport.recommendations,
+            preparedBy: latestReport.preparedBy,
+            approvedBy: latestReport.approvedBy,
+            status: latestReport.status,
+          });
+        } else {
+          setReportFormState((prev) => ({
+            ...prev,
+            title: `รายงานผลการดำเนินงาน ${res.data!.project.name}`,
+            preparedBy: res.data!.project.responsibleName || user.fullName,
+            approvedBy: settings.executiveName,
+          }));
+        }
       }
     } catch {
-      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถโหลดข้อมูลโครงการได้');
+      if (!silent) notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถโหลดข้อมูลโครงการได้');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadDetail();
+    reviewDirtyRef.current = false;
+    reportDirtyRef.current = false;
+    void loadDetail(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  useRealtimeRefresh(() => {
+    void loadDetail(true);
+  });
 
   if (loading || !bundle) {
     return (
@@ -332,6 +359,7 @@ export function ProjectDetailView({
         notify('error', 'บันทึกผลตรวจสอบไม่สำเร็จ', res.message);
         return;
       }
+      reviewDirtyRef.current = false;
       notify('success', 'บันทึกผลการตรวจสอบเรียบร้อย');
       await loadDetail();
     } finally {
@@ -590,8 +618,9 @@ export function ProjectDetailView({
         notify('error', 'บันทึกรายงานผลไม่สำเร็จ', res.message);
         return;
       }
+      reportDirtyRef.current = false;
       if (res.data?.reportId) {
-        setReportForm((prev) => ({ ...prev, reportId: res.data!.reportId }));
+        setReportFormState((prev) => ({ ...prev, reportId: res.data!.reportId }));
       }
       notify('success', 'บันทึกรายงานผลโครงการเรียบร้อยแล้ว');
       await loadDetail();

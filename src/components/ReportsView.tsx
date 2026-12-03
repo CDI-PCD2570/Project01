@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FileText, Printer } from 'lucide-react';
 import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type {
   ActivityRecord,
   ExpenseRecord,
@@ -38,7 +39,8 @@ export function ReportsView({
   const [saving, setSaving] = useState(false);
   const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
 
-  const [form, setForm] = useState({
+  const isDirtyRef = React.useRef(false);
+  const [form, setFormState] = useState({
     reportId: '',
     title: '',
     docNumber: '',
@@ -51,77 +53,96 @@ export function ReportsView({
     status: 'ฉบับร่าง' as ReportRecord['status'],
   });
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
+  const setForm: typeof setFormState = (updater) => {
+    isDirtyRef.current = true;
+    setFormState(updater);
+  };
+
+  const loadProjects = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
       const res = await apiFetch<ProjectRecord[]>('/api/projects');
       if (res.success && res.data) {
         setProjects(res.data);
-        if (initialProjectId) setSelectedProjectId(initialProjectId);
-        else if (res.data[0]) setSelectedProjectId(res.data[0].projectId);
+        if (!silent) {
+          if (initialProjectId) setSelectedProjectId(initialProjectId);
+          else if (res.data[0]) setSelectedProjectId(res.data[0].projectId);
+        }
       }
-      setLoading(false);
-    })();
-  }, [initialProjectId]);
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
 
-  useEffect(() => {
-    if (!selectedProjectId) {
+  const loadProjectDetail = async (projectId: string, silent = false) => {
+    if (!projectId) {
       setDetail(null);
       return;
     }
-    let active = true;
-    (async () => {
-      const res = await apiFetch<ReportProjectDetail>(`/api/projects/${selectedProjectId}`);
-      if (!active) return;
-      if (res.success && res.data) {
-        setDetail(res.data);
-        const existing = res.data.reports[0];
-        if (existing) {
-          setForm({
-            reportId: existing.reportId,
-            title: existing.title,
-            docNumber: existing.docNumber,
-            summary: existing.summary,
-            kpiResult: existing.kpiResult,
-            problems: existing.problems,
-            recommendations: existing.recommendations,
-            preparedBy: existing.preparedBy,
-            approvedBy: existing.approvedBy,
-            status: existing.status,
-          });
-        } else {
-          setForm({
-            reportId: '',
-            title: `รายงานผลการดำเนินงาน ${res.data.project.name}`,
-            docNumber: `ศธ 04000/${res.data.project.projectCode}`,
-            summary: '',
-            kpiResult: res.data.project.kpi || '',
-            problems: '',
-            recommendations: '',
-            preparedBy: res.data.project.responsibleName || user.fullName,
-            approvedBy: settings.executiveName,
-            status: 'ฉบับร่าง',
-          });
-        }
-
-        const imgs = res.data.files.filter((f) => f.mimeType.startsWith('image/')).slice(0, 4);
-        const loaded: { fileId: string; name: string; url: string }[] = [];
-        for (const f of imgs) {
-          try {
-            const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
-            loaded.push({ fileId: f.fileId, name: f.originalName, url: URL.createObjectURL(blob) });
-          } catch {
-            // skip
-          }
-        }
-        if (active) setImageUrls(loaded);
+    const res = await apiFetch<ReportProjectDetail>(`/api/projects/${projectId}`);
+    if (!res.success || !res.data) return;
+    setDetail(res.data);
+    if (!silent || !isDirtyRef.current) {
+      const existing = res.data.reports[0];
+      if (existing) {
+        setFormState({
+          reportId: existing.reportId,
+          title: existing.title,
+          docNumber: existing.docNumber,
+          summary: existing.summary,
+          kpiResult: existing.kpiResult,
+          problems: existing.problems,
+          recommendations: existing.recommendations,
+          preparedBy: existing.preparedBy,
+          approvedBy: existing.approvedBy,
+          status: existing.status,
+        });
+      } else {
+        setFormState({
+          reportId: '',
+          title: `รายงานผลการดำเนินงาน ${res.data.project.name}`,
+          docNumber: `ศธ 04000/${res.data.project.projectCode}`,
+          summary: '',
+          kpiResult: res.data.project.kpi || '',
+          problems: '',
+          recommendations: '',
+          preparedBy: res.data.project.responsibleName || user.fullName,
+          approvedBy: settings.executiveName,
+          status: 'ฉบับร่าง',
+        });
       }
-    })();
+    }
 
-    return () => {
-      active = false;
-    };
+    const imgs = res.data.files.filter((f) => f.mimeType.startsWith('image/')).slice(0, 4);
+    const loaded: { fileId: string; name: string; url: string }[] = [];
+    for (const f of imgs) {
+      try {
+        const { blob } = await fetchProtectedBlob(`/api/files/${f.fileId}/view`);
+        loaded.push({ fileId: f.fileId, name: f.originalName, url: URL.createObjectURL(blob) });
+      } catch {
+        // skip
+      }
+    }
+    setImageUrls(loaded);
+  };
+
+  useEffect(() => {
+    void loadProjects(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProjectId]);
+
+  useEffect(() => {
+    isDirtyRef.current = false;
+    void loadProjectDetail(selectedProjectId, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProjectId, settings.executiveName, user.fullName]);
+
+  useRealtimeRefresh(() => {
+    void loadProjects(true);
+    if (selectedProjectId) {
+      void loadProjectDetail(selectedProjectId, true);
+    }
+  });
 
   const canMutate = Boolean(
     detail &&
@@ -150,9 +171,10 @@ export function ReportsView({
         notify('error', 'บันทึกรายงานไม่สำเร็จ', res.message);
         return;
       }
+      isDirtyRef.current = false;
       if (res.data?.reportId) {
         const savedReport = res.data;
-        setForm((prev) => ({ ...prev, reportId: savedReport.reportId }));
+        setFormState((prev) => ({ ...prev, reportId: savedReport.reportId }));
         setDetail((prev) => (prev ? { ...prev, reports: [savedReport] } : prev));
       }
       notify('success', 'บันทึกรายงานผลโครงการสำเร็จ');

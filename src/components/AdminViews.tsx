@@ -22,6 +22,7 @@ import {
   formatThaiDateTime,
   triggerBlobDownload,
 } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type {
   DepartmentRecord,
   LogRecord,
@@ -62,19 +63,23 @@ export function UsersView({
   const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);
   const [newPassword, setNewPassword] = useState('');
 
-  const loadUsers = async () => {
-    setLoading(true);
+  const loadUsers = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await apiFetch<UserRecord[]>('/api/users');
       if (res.success && res.data) setUsers(res.data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadUsers();
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadUsers(true);
+  });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -400,19 +405,23 @@ export function DepartmentsView({
   const [form, setForm] = useState({ name: '', description: '', status: 'active' as 'active' | 'inactive' });
   const [deleteTarget, setDeleteTarget] = useState<DepartmentRecord | null>(null);
 
-  const loadList = async () => {
-    setLoading(true);
+  const loadList = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await apiFetch<DepartmentRecord[]>('/api/departments');
       if (res.success && res.data) setList(res.data);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadList();
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadList(true);
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -964,14 +973,23 @@ export function LogsView() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
+  const loadLogs = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
       const res = await apiFetch<LogRecord[]>('/api/logs');
       if (res.success && res.data) setLogs(res.data);
-      setLoading(false);
-    })();
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadLogs();
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadLogs(true);
+  });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

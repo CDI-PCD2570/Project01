@@ -18,6 +18,7 @@ import {
   formatThaiDate,
   triggerBlobDownload,
 } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type { DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from '../types';
 import {
   ConfirmationModal,
@@ -119,19 +120,19 @@ export function ProjectsView({
 
   const [form, setForm] = useState<ProjectFormState>(buildInitialForm);
 
-  const loadProjects = async () => {
-    setLoading(true);
+  const loadProjects = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await apiFetch<ProjectRecord[]>('/api/projects');
       if (res.success && res.data) {
         setProjects(res.data);
-      } else {
+      } else if (!silent) {
         notify('error', 'โหลดโครงการไม่สำเร็จ', res.message);
       }
     } catch {
-      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถโหลดรายการโครงการได้');
+      if (!silent) notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถโหลดรายการโครงการได้');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -139,6 +140,10 @@ export function ProjectsView({
     loadProjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useRealtimeRefresh(() => {
+    void loadProjects(true);
+  });
 
   const canEditProject = (p: ProjectRecord) => {
     if (user.role === 'admin') return true;

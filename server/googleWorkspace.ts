@@ -969,10 +969,12 @@ export function parseSheetInspectRows(
   projectCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
+  remoteUpdatedAt: string;
 } {
   let sheetSchoolName = '';
   let hasCustomSettings = false;
   let projectCount = 0;
+  let remoteUpdatedAt = '';
 
   const settingsObjs = rowsToObjects(settingsRows);
   if (settingsObjs.length > 0) {
@@ -984,6 +986,8 @@ export function parseSheetInspectRows(
     if ((map.get('systemName') || '').trim() && map.get('systemName')!.trim() !== 'ระบบบริหารจัดการโครงการ') {
       hasCustomSettings = true;
     }
+    const sysRow = settingsObjs.find((o) => o.key === 'systemName') || settingsObjs[0];
+    remoteUpdatedAt = (sysRow?.updatedAt || '').trim();
   }
 
   const projectObjs = rowsToObjects(projectsRows);
@@ -994,6 +998,7 @@ export function parseSheetInspectRows(
     projectCount,
     hasCustomSettings,
     sheetSchoolName,
+    remoteUpdatedAt,
   };
 }
 
@@ -1005,6 +1010,7 @@ export async function inspectSpreadsheetHasData(
   projectCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
+  remoteUpdatedAt: string;
 }> {
   const meta = await verifySpreadsheet(accessToken, spreadsheetId);
   const tabSet = new Set(meta.sheetTitles);
@@ -1012,7 +1018,7 @@ export async function inspectSpreadsheetHasData(
   if (tabSet.has('Settings')) ranges.push('Settings!A1:C25');
   if (tabSet.has('Projects')) ranges.push('Projects!A1:C200');
   if (ranges.length === 0) {
-    return { hasProjects: false, projectCount: 0, hasCustomSettings: false, sheetSchoolName: '' };
+    return { hasProjects: false, projectCount: 0, hasCustomSettings: false, sheetSchoolName: '', remoteUpdatedAt: '' };
   }
 
   const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
@@ -1345,6 +1351,7 @@ export async function gasInspect(): Promise<{
   projectCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
+  remoteUpdatedAt: string;
 }> {
   const res = await callAppsScript<{
     sheetId: string;

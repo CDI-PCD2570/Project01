@@ -15,6 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatNumber, formatThaiDate } from '../lib/api';
+import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
 import { SkeletonCards, SkeletonTable, StatusIndicator } from './UiKit';
 
@@ -40,8 +41,8 @@ export function DashboardView({
   const [loading, setLoading] = useState(true);
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
 
-  const loadDashboard = async (fy = fiscalYear, dept = departmentId, st = status) => {
-    setLoading(true);
+  const loadDashboard = async (fy = fiscalYear, dept = departmentId, st = status, silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (fy) qs.set('fiscalYear', fy);
@@ -49,14 +50,14 @@ export function DashboardView({
       if (st) qs.set('status', st);
       const res = await apiFetch<DashboardData>(`/api/dashboard?${qs.toString()}`);
       if (!res.success || !res.data) {
-        notify('error', 'โหลดข้อมูล Dashboard ไม่สำเร็จ', res.message);
+        if (!silent) notify('error', 'โหลดข้อมูล Dashboard ไม่สำเร็จ', res.message);
         return;
       }
       setData(res.data);
     } catch {
-      notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถดึงข้อมูลสรุป Dashboard ได้');
+      if (!silent) notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถดึงข้อมูลสรุป Dashboard ได้');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -64,6 +65,10 @@ export function DashboardView({
     loadDashboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fiscalYear, departmentId, status]);
+
+  useRealtimeRefresh(() => {
+    void loadDashboard(fiscalYear, departmentId, status, true);
+  });
 
   const handleClearFilters = () => {
     setFiscalYear('');

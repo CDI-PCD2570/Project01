@@ -611,15 +611,201 @@ async function syncDbToGoogleServer(db: DatabaseSchema): Promise<void> {
   }
 }
 
-async function saveDb(db: DatabaseSchema, options?: { skipAutoGoogleSync?: boolean }): Promise<void> {
+const realtimeSubscribers = new Set<Response>();
+let realtimeWatcherTimer: ReturnType<typeof setInterval> | null = null;
+let lastRemoteCheckAt = 0;
+let activeRemotePullPromise: Promise<boolean> | null = null;
+let activeGoogleSyncCount = 0;
+
+function getDbRevision(db: DatabaseSchema): string {
+  return [
+    db.settings.updatedAt || '',
+    db.projects.length,
+    db.activities.length,
+    db.expenses.length,
+    db.progress.length,
+    db.reports.length,
+    db.files.length,
+    db.departments.length,
+    db.users.length,
+    db.logs.length,
+  ].join('|');
+}
+
+function broadcastRealtimeUpdate(db: DatabaseSchema, source: 'local' | 'remote'): void {
+  if (realtimeSubscribers.size === 0) return;
+  const payload = JSON.stringify({
+    revision: getDbRevision(db),
+    updatedAt: db.settings.updatedAt,
+    googleLastSyncedAt: db.settings.googleLastSyncedAt || '',
+    source,
+  });
+  for (const res of Array.from(realtimeSubscribers)) {
+    try {
+      res.write(`event: db:updated\ndata: ${payload}\n\n`);
+    } catch {
+      realtimeSubscribers.delete(res);
+    }
+  }
+}
+
+async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?: boolean }): Promise<boolean> {
+  const mode = getServerGoogleSyncMode();
+  const currentDb = loadDb();
+  if (mode === 'unconfigured' || currentDb.settings.googleDisconnected) return false;
+  if (activeGoogleSyncCount > 0) return false;
+
+  const maxAgeMs = options?.maxAgeMs ?? 3500;
+  if (!options?.force && Date.now() - lastRemoteCheckAt < maxAgeMs) {
+    return false;
+  }
+  if (activeRemotePullPromise) {
+    return activeRemotePullPromise;
+  }
+
+  activeRemotePullPromise = (async () => {
+    try {
+      lastRemoteCheckAt = Date.now();
+      const db = loadDb();
+      if (db.settings.googleDisconnected || activeGoogleSyncCount > 0) return false;
+
+      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      const localUpdatedMs = Date.parse(db.settings.updatedAt || '');
+
+      if (mode === 'apps-script') {
+        const info = await gasInspect();
+        const remoteMs = Date.parse(info.remoteUpdatedAt || '');
+        const remoteIsNewer =
+          Boolean(info.remoteUpdatedAt) &&
+          !Number.isNaN(remoteMs) &&
+          (Number.isNaN(localUpdatedMs) || remoteMs > localUpdatedMs + 50);
+
+        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasCustomSettings))) {
+          const imported = await gasImport();
+          applyImportedSheetToDb(
+            db,
+            imported.data,
+            imported.sheetId,
+            imported.sheetUrl,
+            imported.folderId,
+            imported.folderUrl
+          );
+          if (info.remoteUpdatedAt) {
+            db.settings.updatedAt = info.remoteUpdatedAt;
+          }
+          await saveDb(db, { skipAutoGoogleSync: true, skipTimestampUpdate: true, broadcast: false });
+          broadcastRealtimeUpdate(db, 'remote');
+          return true;
+        }
+
+        if (info.sheetId && (!db.settings.googleSheetId || (localLooksFresh && !info.sheetSchoolName))) {
+          db.settings.googleSheetId = info.sheetId;
+          db.settings.googleSheetUrl = info.sheetUrl;
+          db.settings.googleDriveFolderId = info.folderId;
+          db.settings.googleDriveFolderUrl = info.folderUrl;
+          if (!info.sheetSchoolName) {
+            await syncDbToGoogleServer(db);
+          } else {
+            await saveDb(db, { skipAutoGoogleSync: true, skipTimestampUpdate: true, broadcast: false });
+          }
+        }
+        return false;
+      }
+
+      if (mode === 'service-account') {
+        const saToken = await getServiceAccountAccessToken();
+        let sheetId = getEffectiveGoogleSheetId(db.settings);
+        let sheetUrl = db.settings.googleSheetUrl || '';
+        let folderId = getEffectiveGoogleFolderId(db.settings);
+        let folderUrl = db.settings.googleDriveFolderUrl || '';
+
+        if (!folderId) {
+          const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
+          const discoveredFolder = await findExistingAppRootFolder(saToken, rootName);
+          if (discoveredFolder) {
+            folderId = discoveredFolder.id;
+            folderUrl = discoveredFolder.webViewLink;
+          }
+        }
+        if (!sheetId) {
+          const discoveredSheet = await findExistingAppSpreadsheet(saToken, folderId || undefined);
+          if (discoveredSheet) {
+            sheetId = discoveredSheet.spreadsheetId;
+            sheetUrl = discoveredSheet.spreadsheetUrl;
+          }
+        }
+        if (!sheetId) return false;
+
+        const info = await inspectSpreadsheetHasData(saToken, sheetId);
+        const remoteMs = Date.parse(info.remoteUpdatedAt || '');
+        const remoteIsNewer =
+          Boolean(info.remoteUpdatedAt) &&
+          !Number.isNaN(remoteMs) &&
+          (Number.isNaN(localUpdatedMs) || remoteMs > localUpdatedMs + 50);
+
+        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasCustomSettings))) {
+          const imported = await readDatabaseFromSheets(saToken, sheetId);
+          applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
+          if (info.remoteUpdatedAt) {
+            db.settings.updatedAt = info.remoteUpdatedAt;
+          }
+          await saveDb(db, { skipAutoGoogleSync: true, skipTimestampUpdate: true, broadcast: false });
+          broadcastRealtimeUpdate(db, 'remote');
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      activeRemotePullPromise = null;
+    }
+  })();
+
+  return activeRemotePullPromise;
+}
+
+function ensureRealtimeWatcher(): void {
+  if (IS_VERCEL || realtimeWatcherTimer || realtimeSubscribers.size === 0) return;
+  realtimeWatcherTimer = setInterval(() => {
+    if (realtimeSubscribers.size === 0) {
+      if (realtimeWatcherTimer) {
+        clearInterval(realtimeWatcherTimer);
+        realtimeWatcherTimer = null;
+      }
+      return;
+    }
+    pullLatestFromGoogleIfStale({ maxAgeMs: 3500 }).catch(() => {
+      // non-fatal background sync check
+    });
+  }, 4000);
+}
+
+async function saveDb(
+  db: DatabaseSchema,
+  options?: { skipAutoGoogleSync?: boolean; skipTimestampUpdate?: boolean; broadcast?: boolean }
+): Promise<void> {
+  if (!options?.skipTimestampUpdate) {
+    db.settings.updatedAt = nowIso();
+  }
   cachedDb = db;
   writeDbLocal(db);
   if (HAS_KV) {
     await kvSetString(KV_DB_KEY, JSON.stringify(db));
   }
 
+  if (options?.broadcast !== false) {
+    broadcastRealtimeUpdate(db, 'local');
+  }
+
   if (!options?.skipAutoGoogleSync) {
-    await syncDbToGoogleServer(db);
+    activeGoogleSyncCount += 1;
+    try {
+      await syncDbToGoogleServer(db);
+      lastRemoteCheckAt = Date.now();
+    } finally {
+      activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
+    }
   }
 }
 
@@ -724,69 +910,10 @@ export async function initStorage(): Promise<void> {
         db = loadDb();
       }
 
-      // Cold-start auto-restore from Google Sheets when server sync is configured and local DB is empty
+      // Cold-start / startup sync with Google Sheets (ensures AI Studio and Web App stay synchronized)
       const mode = getServerGoogleSyncMode();
-      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
-      if (mode !== 'unconfigured' && !db.settings.googleDisconnected && localLooksFresh) {
-        try {
-          if (mode === 'apps-script') {
-            const info = await gasInspect();
-            if (info.hasProjects || info.hasCustomSettings) {
-              const imported = await gasImport();
-              applyImportedSheetToDb(
-                db,
-                imported.data,
-                imported.sheetId,
-                imported.sheetUrl,
-                imported.folderId,
-                imported.folderUrl
-              );
-              await saveDb(db, { skipAutoGoogleSync: true });
-            } else if (info.sheetId) {
-              db.settings.googleSheetId = info.sheetId;
-              db.settings.googleSheetUrl = info.sheetUrl;
-              db.settings.googleDriveFolderId = info.folderId;
-              db.settings.googleDriveFolderUrl = info.folderUrl;
-              if (!info.sheetSchoolName) {
-                await syncDbToGoogleServer(db);
-              } else {
-                await saveDb(db, { skipAutoGoogleSync: true });
-              }
-            }
-          } else if (mode === 'service-account') {
-            const saToken = await getServiceAccountAccessToken();
-            let sheetId = getEffectiveGoogleSheetId(db.settings);
-            let sheetUrl = db.settings.googleSheetUrl || '';
-            let folderId = getEffectiveGoogleFolderId(db.settings);
-            let folderUrl = db.settings.googleDriveFolderUrl || '';
-
-            if (!folderId) {
-              const rootName = `ระบบบริหารจัดการโครงการ - ${db.settings.schoolName || 'หน่วยงาน'}`;
-              const discoveredFolder = await findExistingAppRootFolder(saToken, rootName);
-              if (discoveredFolder) {
-                folderId = discoveredFolder.id;
-                folderUrl = discoveredFolder.webViewLink;
-              }
-            }
-            if (!sheetId) {
-              const discoveredSheet = await findExistingAppSpreadsheet(saToken, folderId || undefined);
-              if (discoveredSheet) {
-                sheetId = discoveredSheet.spreadsheetId;
-                sheetUrl = discoveredSheet.spreadsheetUrl;
-              }
-            }
-            if (sheetId) {
-              const info = await inspectSpreadsheetHasData(saToken, sheetId);
-              if (info.hasProjects || info.hasCustomSettings) {
-                const imported = await readDatabaseFromSheets(saToken, sheetId);
-                applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
-                await saveDb(db, { skipAutoGoogleSync: true });
-              }
-            }
-          }
-        } catch {
-          // Non-fatal: continue booting with local DB if Google is temporarily unreachable
-        }
+      if (mode !== 'unconfigured' && !db.settings.googleDisconnected) {
+        await pullLatestFromGoogleIfStale({ force: true });
       }
     })();
   }
@@ -987,11 +1114,20 @@ function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 
-app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
+app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
   try {
     await initStorage();
     if (HAS_KV) {
       await syncDbFromKv();
+    }
+    const pathUrl = req.path || '';
+    const isRealtimeRoute = pathUrl.startsWith('/realtime/');
+    const isGoogleControlRoute = pathUrl.startsWith('/google/');
+    const isBrandingAsset = pathUrl.startsWith('/public/branding/');
+
+    if (!isRealtimeRoute && !isGoogleControlRoute && !isBrandingAsset) {
+      const maxAgeMs = req.method === 'GET' ? 3500 : 800;
+      await pullLatestFromGoogleIfStale({ maxAgeMs });
     }
     next();
   } catch {
@@ -1001,7 +1137,8 @@ app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
 
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : queryToken;
   if (!token) {
     res.status(401).json({ success: false, message: 'กรุณาเข้าสู่ระบบก่อนดำเนินการ' });
     return;
@@ -3703,6 +3840,62 @@ app.post('/api/google/disconnect', requireAuth, requireRole('admin'), async (req
   addAuditLog(db, user, 'ยกเลิกการเชื่อม Google Sheet/Drive', 'ยกเลิกการผูก Google Sheet และ Google Drive ออกจากระบบ', 'SETTINGS');
   await saveDb(db, { skipAutoGoogleSync: true });
   res.json({ success: true, message: 'ยกเลิกการเชื่อมต่อฐานข้อมูล Google Sheet และ Drive เรียบร้อยแล้ว', data: toPublicSettings(db) });
+});
+
+app.get('/api/realtime/status', async (req: Request, res: Response) => {
+  const isForce = req.query.force === '1';
+  await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 1500 });
+  const db = loadDb();
+  const mode = getServerGoogleSyncMode();
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      revision: getDbRevision(db),
+      updatedAt: db.settings.updatedAt,
+      googleLastSyncedAt: db.settings.googleLastSyncedAt || '',
+      googleSyncMode: mode,
+      googleConfigured: mode !== 'unconfigured',
+    },
+  });
+});
+
+app.get('/api/realtime/stream', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  realtimeSubscribers.add(res);
+  ensureRealtimeWatcher();
+
+  const db = loadDb();
+  res.write(
+    `event: ready\ndata: ${JSON.stringify({
+      revision: getDbRevision(db),
+      updatedAt: db.settings.updatedAt,
+      googleLastSyncedAt: db.settings.googleLastSyncedAt || '',
+    })}\n\n`
+  );
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      realtimeSubscribers.delete(res);
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    realtimeSubscribers.delete(res);
+    if (realtimeSubscribers.size === 0 && realtimeWatcherTimer) {
+      clearInterval(realtimeWatcherTimer);
+      realtimeWatcherTimer = null;
+    }
+  });
 });
 
 app.use('/api', (_req: Request, res: Response) => {

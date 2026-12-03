@@ -21,7 +21,12 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { apiFetch, setAuthToken } from './lib/api';
+import { apiFetch, getAuthToken, setAuthToken } from './lib/api';
+import {
+  emitRealtimeRefresh,
+  startRealtimeSync,
+  stopRealtimeSync,
+} from './lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord, UserRole } from './types';
 import { DepartmentsView, LogsView, SettingsView, UsersView } from './components/AdminViews';
 import { DashboardView } from './components/DashboardView';
@@ -201,31 +206,36 @@ export default function App() {
     []
   );
 
-  const loadBootstrap = useCallback(async () => {
-    setBootLoading(true);
-    setBootError(null);
+  const loadBootstrap = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setBootLoading(true);
+      setBootError(null);
+    }
     let lastError = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้';
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < (silent ? 1 : 3); attempt++) {
       try {
         const res = await apiFetch<{ settings: PublicSettings; departments: DepartmentRecord[] }>('/api/bootstrap');
         if (res.success && res.data) {
           setSettings(res.data.settings);
           setDepartments(res.data.departments);
-          setBootLoading(false);
+          if (!silent) setBootLoading(false);
           return;
         }
         lastError = res.message || lastError;
       } catch {
         lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
       }
-      if (attempt < 2) {
+      if (!silent && attempt < 2) {
         await new Promise((r) => setTimeout(r, 1200));
       }
     }
 
-    setBootError(lastError);
-    setBootLoading(false);
+    if (!silent) {
+      setBootError(lastError);
+      setBootLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -243,6 +253,24 @@ export default function App() {
     if (dashRes.success && dashRes.data) setNotifications(dashRes.data.notifications);
   }, []);
 
+  const currentUserRef = React.useRef<UserRecord | null>(null);
+  currentUserRef.current = currentUser;
+
+  useEffect(() => {
+    if (bootLoading || bootError) return;
+    const token = currentUser ? getAuthToken() : null;
+    startRealtimeSync(token, async () => {
+      await loadBootstrap({ silent: true });
+      if (currentUserRef.current) {
+        await loadPostLoginContext();
+        emitRealtimeRefresh();
+      }
+    });
+    return () => {
+      stopRealtimeSync();
+    };
+  }, [bootLoading, bootError, currentUser, loadBootstrap, loadPostLoginContext]);
+
   const handleLoginSuccess = async (user: UserRecord, latestSettings: PublicSettings) => {
     setCurrentUser(user);
     setSettings(latestSettings);
@@ -251,6 +279,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    stopRealtimeSync();
     await apiFetch('/api/auth/logout', { method: 'POST' });
     setAuthToken(null);
     setCurrentUser(null);
