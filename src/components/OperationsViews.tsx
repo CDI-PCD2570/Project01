@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Download,
   Edit3,
@@ -124,8 +124,10 @@ export function ActivitiesView({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return activities.filter((a) => {
       if (q && !a.name.toLowerCase().includes(q) && !a.activityCode.toLowerCase().includes(q) && !(a.projectName || '').toLowerCase().includes(q)) {
         return false;
@@ -134,7 +136,7 @@ export function ActivitiesView({
       if (filterStatus && a.status !== filterStatus) return false;
       return true;
     });
-  }, [activities, search, filterProject, filterStatus]);
+  }, [activities, deferredSearch, filterProject, filterStatus]);
 
   const pageSize = 8;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -146,15 +148,21 @@ export function ActivitiesView({
     try {
       const payload = { ...form, budget: Number(form.budget), progressPercent: Number(form.progressPercent) };
       const res = editing
-        ? await apiFetch(`/api/activities/${editing.activityId}`, { method: 'PUT', body: JSON.stringify(payload) })
-        : await apiFetch('/api/activities', { method: 'POST', body: JSON.stringify(payload) });
+        ? await apiFetch<ActivityRecord>(`/api/activities/${editing.activityId}`, { method: 'PUT', body: JSON.stringify(payload) })
+        : await apiFetch<ActivityRecord>('/api/activities', { method: 'POST', body: JSON.stringify(payload) });
       if (!res.success) {
         notify('error', 'บันทึกกิจกรรมไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editing ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมสำเร็จ');
+      const saved = res.data;
+      if (saved) {
+        setActivities((prev) =>
+          editing ? prev.map((a) => (a.activityId === saved.activityId ? saved : a)) : [saved, ...prev]
+        );
+      }
       setModalOpen(false);
-      await loadData();
+      notify('success', editing ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมสำเร็จ');
+      void loadData(true);
     } finally {
       setSaving(false);
     }
@@ -162,14 +170,16 @@ export function ActivitiesView({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const res = await apiFetch(`/api/activities/${deleteTarget.activityId}`, { method: 'DELETE' });
+    const targetId = deleteTarget.activityId;
+    const res = await apiFetch(`/api/activities/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบกิจกรรมไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบกิจกรรมสำเร็จ');
+    setActivities((prev) => prev.filter((a) => a.activityId !== targetId));
     setDeleteTarget(null);
-    await loadData();
+    notify('success', 'ลบกิจกรรมสำเร็จ');
+    void loadData(true);
   };
 
   return (
@@ -776,8 +786,10 @@ export function ExpensesView({
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return expenses.filter((e) => {
       if (q && !e.description.toLowerCase().includes(q) && !(e.projectName || '').toLowerCase().includes(q) && !e.itemNo.toLowerCase().includes(q)) {
         return false;
@@ -789,7 +801,7 @@ export function ExpensesView({
       if (dateTo && e.date > dateTo) return false;
       return true;
     });
-  }, [expenses, search, filterFY, filterDept, filterCat, dateFrom, dateTo]);
+  }, [expenses, deferredSearch, filterFY, filterDept, filterCat, dateFrom, dateTo]);
 
   const pageSize = 8;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -814,16 +826,22 @@ export function ExpensesView({
       }
       const payload = { ...form, amount: Number(form.amount), attachmentFileId };
       const res = editing
-        ? await apiFetch(`/api/expenses/${editing.expenseId}`, { method: 'PUT', body: JSON.stringify(payload) })
-        : await apiFetch('/api/expenses', { method: 'POST', body: JSON.stringify(payload) });
+        ? await apiFetch<ExpenseRecord>(`/api/expenses/${editing.expenseId}`, { method: 'PUT', body: JSON.stringify(payload) })
+        : await apiFetch<ExpenseRecord>('/api/expenses', { method: 'POST', body: JSON.stringify(payload) });
       if (!res.success) {
         notify('error', 'บันทึกรายการเบิกจ่ายไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editing ? 'แก้ไขการเบิกจ่ายสำเร็จ' : 'บันทึกรายการเบิกจ่ายสำเร็จ');
+      const saved = res.data;
+      if (saved) {
+        setExpenses((prev) =>
+          editing ? prev.map((x) => (x.expenseId === saved.expenseId ? saved : x)) : [saved, ...prev]
+        );
+      }
       setModalOpen(false);
       setUploadFile(null);
-      await loadData();
+      notify('success', editing ? 'แก้ไขการเบิกจ่ายสำเร็จ' : 'บันทึกรายการเบิกจ่ายสำเร็จ');
+      void loadData(true);
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลได้');
     } finally {
@@ -833,14 +851,16 @@ export function ExpensesView({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const res = await apiFetch(`/api/expenses/${deleteTarget.expenseId}`, { method: 'DELETE' });
+    const targetId = deleteTarget.expenseId;
+    const res = await apiFetch(`/api/expenses/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบรายการเบิกจ่ายและปรับปรุงยอดคงเหลือแล้ว');
+    setExpenses((prev) => prev.filter((x) => x.expenseId !== targetId));
     setDeleteTarget(null);
-    await loadData();
+    notify('success', 'ลบรายการเบิกจ่ายและปรับปรุงยอดคงเหลือแล้ว');
+    void loadData(true);
   };
 
   const selectedProj = projects.find((p) => p.projectId === form.projectId);
@@ -1293,11 +1313,11 @@ export function ProgressView({
     try {
       const payload = { ...form, progressPercent: Number(form.progressPercent) };
       const res = editingProgress
-        ? await apiFetch(`/api/progress/${editingProgress.progressId}`, {
+        ? await apiFetch<ProgressRecord>(`/api/progress/${editingProgress.progressId}`, {
             method: 'PUT',
             body: JSON.stringify(payload),
           })
-        : await apiFetch('/api/progress', {
+        : await apiFetch<ProgressRecord>('/api/progress', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
@@ -1305,10 +1325,16 @@ export function ProgressView({
         notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editingProgress ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
+      const saved = res.data;
+      if (saved) {
+        setItems((prev) =>
+          editingProgress ? prev.map((it) => (it.progressId === saved.progressId ? saved : it)) : [saved, ...prev]
+        );
+      }
       setModalOpen(false);
       setEditingProgress(null);
-      await loadData();
+      notify('success', editingProgress ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
+      void loadData(true);
     } finally {
       setSaving(false);
     }
@@ -1316,20 +1342,23 @@ export function ProgressView({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const res = await apiFetch(`/api/progress/${deleteTarget.progressId}`, { method: 'DELETE' });
+    const targetId = deleteTarget.progressId;
+    const res = await apiFetch(`/api/progress/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบรายการความก้าวหน้าไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    setItems((prev) => prev.filter((it) => it.progressId !== targetId));
     setDeleteTarget(null);
-    await loadData();
+    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    void loadData(true);
   };
 
   const handleSaveComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentTarget) return;
-    const res = await apiFetch(`/api/progress/${commentTarget.progressId}/comment`, {
+    const targetId = commentTarget.progressId;
+    const res = await apiFetch(`/api/progress/${targetId}/comment`, {
       method: 'POST',
       body: JSON.stringify({ reviewComment: commentText }),
     });
@@ -1337,9 +1366,12 @@ export function ProgressView({
       notify('error', 'บันทึกความเห็นไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'บันทึกความคิดเห็นเรียบร้อยแล้ว');
+    setItems((prev) =>
+      prev.map((it) => (it.progressId === targetId ? { ...it, reviewComment: commentText } : it))
+    );
     setCommentTarget(null);
-    await loadData();
+    notify('success', 'บันทึกความคิดเห็นเรียบร้อยแล้ว');
+    void loadData(true);
   };
 
   return (
@@ -1693,8 +1725,11 @@ export function FilesView({
         notify('error', 'อัปโหลดไม่สำเร็จ', res.message);
         return;
       }
+      if (res.data) {
+        setFiles((prev) => [res.data!, ...prev]);
+      }
       notify('success', 'อัปโหลดไฟล์สำเร็จ');
-      await loadData();
+      void loadData(true);
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -1722,14 +1757,16 @@ export function FilesView({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const res = await apiFetch(`/api/files/${deleteTarget.fileId}`, { method: 'DELETE' });
+    const targetId = deleteTarget.fileId;
+    const res = await apiFetch(`/api/files/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบไฟล์ไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบไฟล์สำเร็จ');
+    setFiles((prev) => prev.filter((f) => f.fileId !== targetId));
     setDeleteTarget(null);
-    await loadData();
+    notify('success', 'ลบไฟล์สำเร็จ');
+    void loadData(true);
   };
 
   return (
@@ -1841,9 +1878,9 @@ export function FilesView({
       >
         {previewUrl && previewFile && (
           previewFile.mimeType.startsWith('image/') ? (
-            <img src={previewUrl} alt={previewFile.originalName} className="max-h-[68vh] mx-auto rounded-2xl object-contain" />
+            <img src={previewUrl} alt={previewFile.originalName} className="max-h-[calc(100dvh-10rem)] mx-auto rounded-2xl object-contain" />
           ) : previewFile.mimeType === 'application/pdf' ? (
-            <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[68vh] rounded-xl border border-[#ECECEC]" />
+            <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[calc(100dvh-10rem)] rounded-xl border border-[#ECECEC]" />
           ) : (
             <div className="text-center py-10 space-y-3">
               <p className="text-sm text-[#777777]">กรุณาดาวน์โหลดเพื่อเปิดไฟล์เอกสารชนิดนี้</p>

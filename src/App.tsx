@@ -623,7 +623,7 @@ export default function App() {
       {/* Mobile Drawer Sidebar */}
       {mobileMenuOpen && (
         <div
-          className="no-print fixed inset-0 z-50 bg-[#262626]/35 backdrop-blur-xs md:hidden"
+          className="no-print fixed inset-0 z-50 bg-[#262626]/40 md:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileMenuOpen(false);
           }}

@@ -368,9 +368,12 @@ export function ProjectDetailView({
         notify('error', 'แก้ไขโครงการไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', 'แก้ไขข้อมูลโครงการเรียบร้อยแล้ว');
+      if (res.data) {
+        setBundle((prev) => (prev ? { ...prev, project: res.data! } : prev));
+      }
       setEditProjModalOpen(false);
-      await loadDetail();
+      notify('success', 'แก้ไขข้อมูลโครงการเรียบร้อยแล้ว');
+      void loadDetail(true);
     } finally {
       setSavingProject(false);
     }
@@ -389,8 +392,16 @@ export function ProjectDetailView({
         return;
       }
       reviewDirtyRef.current = false;
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              project: { ...prev.project, approvalStatus, reviewComment },
+            }
+          : prev
+      );
       notify('success', 'บันทึกผลการตรวจสอบเรียบร้อย');
-      await loadDetail();
+      void loadDetail(true);
     } finally {
       setSavingReview(false);
     }
@@ -436,11 +447,11 @@ export function ProjectDetailView({
   const handleSaveActivity = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = editingAct
-      ? await apiFetch(`/api/activities/${editingAct.activityId}`, {
+      ? await apiFetch<ActivityRecord>(`/api/activities/${editingAct.activityId}`, {
           method: 'PUT',
           body: JSON.stringify({ ...actForm, budget: Number(actForm.budget), progressPercent: Number(actForm.progressPercent) }),
         })
-      : await apiFetch('/api/activities', {
+      : await apiFetch<ActivityRecord>('/api/activities', {
           method: 'POST',
           body: JSON.stringify({ ...actForm, projectId: project.projectId, budget: Number(actForm.budget), progressPercent: Number(actForm.progressPercent) }),
         });
@@ -448,21 +459,38 @@ export function ProjectDetailView({
       notify('error', 'บันทึกกิจกรรมไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', editingAct ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมย่อยสำเร็จ');
+    const savedAct = res.data;
+    if (savedAct) {
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              activities: editingAct
+                ? prev.activities.map((a) => (a.activityId === savedAct.activityId ? savedAct : a))
+                : [savedAct, ...prev.activities],
+            }
+          : prev
+      );
+    }
     setActModalOpen(false);
-    await loadDetail();
+    notify('success', editingAct ? 'แก้ไขกิจกรรมสำเร็จ' : 'เพิ่มกิจกรรมย่อยสำเร็จ');
+    void loadDetail(true);
   };
 
   const handleDeleteActivity = async () => {
     if (!deleteActTarget) return;
-    const res = await apiFetch(`/api/activities/${deleteActTarget.activityId}`, { method: 'DELETE' });
+    const targetId = deleteActTarget.activityId;
+    const res = await apiFetch(`/api/activities/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบกิจกรรมไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบกิจกรรมสำเร็จ');
+    setBundle((prev) =>
+      prev ? { ...prev, activities: prev.activities.filter((a) => a.activityId !== targetId) } : prev
+    );
     setDeleteActTarget(null);
-    await loadDetail();
+    notify('success', 'ลบกิจกรรมสำเร็จ');
+    void loadDetail(true);
   };
 
   // Expense handlers
@@ -492,11 +520,11 @@ export function ProjectDetailView({
         attachmentFileId,
       };
       const res = editingExp
-        ? await apiFetch(`/api/expenses/${editingExp.expenseId}`, {
+        ? await apiFetch<ExpenseRecord>(`/api/expenses/${editingExp.expenseId}`, {
             method: 'PUT',
             body: JSON.stringify(payload),
           })
-        : await apiFetch('/api/expenses', {
+        : await apiFetch<ExpenseRecord>('/api/expenses', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
@@ -504,10 +532,23 @@ export function ProjectDetailView({
         notify('error', 'บันทึกการเบิกจ่ายไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editingExp ? 'แก้ไขรายการเบิกจ่ายสำเร็จ' : 'บันทึกรายการเบิกจ่ายสำเร็จ');
+      const savedExp = res.data;
+      if (savedExp) {
+        setBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                expenses: editingExp
+                  ? prev.expenses.map((x) => (x.expenseId === savedExp.expenseId ? savedExp : x))
+                  : [savedExp, ...prev.expenses],
+              }
+            : prev
+        );
+      }
       setExpModalOpen(false);
       setExpUploadFile(null);
-      await loadDetail();
+      notify('success', editingExp ? 'แก้ไขรายการเบิกจ่ายสำเร็จ' : 'บันทึกรายการเบิกจ่ายสำเร็จ');
+      void loadDetail(true);
     } catch (err) {
       notify('error', 'เกิดข้อผิดพลาด', err instanceof Error ? err.message : 'ไม่สามารถบันทึกข้อมูลได้');
     }
@@ -515,14 +556,18 @@ export function ProjectDetailView({
 
   const handleDeleteExpense = async () => {
     if (!deleteExpTarget) return;
-    const res = await apiFetch(`/api/expenses/${deleteExpTarget.expenseId}`, { method: 'DELETE' });
+    const targetId = deleteExpTarget.expenseId;
+    const res = await apiFetch(`/api/expenses/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบรายการไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบรายการเบิกจ่ายและคำนวณงบใหม่แล้ว');
+    setBundle((prev) =>
+      prev ? { ...prev, expenses: prev.expenses.filter((x) => x.expenseId !== targetId) } : prev
+    );
     setDeleteExpTarget(null);
-    await loadDetail();
+    notify('success', 'ลบรายการเบิกจ่ายและคำนวณงบใหม่แล้ว');
+    void loadDetail(true);
   };
 
   // Progress handler
@@ -543,11 +588,11 @@ export function ProjectDetailView({
         attachmentFileIds,
       };
       const res = editingProg
-        ? await apiFetch(`/api/progress/${editingProg.progressId}`, {
+        ? await apiFetch<ProgressRecord>(`/api/progress/${editingProg.progressId}`, {
             method: 'PUT',
             body: JSON.stringify(payload),
           })
-        : await apiFetch('/api/progress', {
+        : await apiFetch<ProgressRecord>('/api/progress', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
@@ -555,12 +600,25 @@ export function ProjectDetailView({
         notify('error', 'บันทึกความก้าวหน้าไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editingProg ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
+      const savedProg = res.data;
+      if (savedProg) {
+        setBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                progress: editingProg
+                  ? prev.progress.map((pr) => (pr.progressId === savedProg.progressId ? savedProg : pr))
+                  : [savedProg, ...prev.progress],
+              }
+            : prev
+        );
+      }
       setProgModalOpen(false);
       setEditingProg(null);
       setProgImageFile(null);
       setProgDocFile(null);
-      await loadDetail();
+      notify('success', editingProg ? 'แก้ไขความก้าวหน้าสำเร็จ' : 'บันทึกความก้าวหน้าสำเร็จ');
+      void loadDetail(true);
     } catch (err) {
       notify('error', 'เกิดข้อผิดพลาด', err instanceof Error ? err.message : 'อัปโหลดไฟล์ไม่สำเร็จ');
     } finally {
@@ -570,14 +628,18 @@ export function ProjectDetailView({
 
   const handleDeleteProgress = async () => {
     if (!deleteProgTarget) return;
-    const res = await apiFetch(`/api/progress/${deleteProgTarget.progressId}`, { method: 'DELETE' });
+    const targetId = deleteProgTarget.progressId;
+    const res = await apiFetch(`/api/progress/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบรายการความก้าวหน้าไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    setBundle((prev) =>
+      prev ? { ...prev, progress: prev.progress.filter((pr) => pr.progressId !== targetId) } : prev
+    );
     setDeleteProgTarget(null);
-    await loadDetail();
+    notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
+    void loadDetail(true);
   };
 
   // File handlers
@@ -588,7 +650,7 @@ export function ProjectDetailView({
     try {
       await uploadSingleFile(picked, picked.type.startsWith('image/') ? 'image' : 'document');
       notify('success', 'อัปโหลดไฟล์สำเร็จ', `จัดเก็บ "${picked.name}" ในโฟลเดอร์โครงการแล้ว`);
-      await loadDetail();
+      void loadDetail(true);
     } catch (err) {
       notify('error', 'อัปโหลดไม่สำเร็จ', err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');
     } finally {
@@ -619,14 +681,18 @@ export function ProjectDetailView({
 
   const handleDeleteFile = async () => {
     if (!deleteFileTarget) return;
-    const res = await apiFetch(`/api/files/${deleteFileTarget.fileId}`, { method: 'DELETE' });
+    const targetId = deleteFileTarget.fileId;
+    const res = await apiFetch(`/api/files/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบไฟล์ไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบไฟล์สำเร็จ');
+    setBundle((prev) =>
+      prev ? { ...prev, files: prev.files.filter((f) => f.fileId !== targetId) } : prev
+    );
     setDeleteFileTarget(null);
-    await loadDetail();
+    notify('success', 'ลบไฟล์สำเร็จ');
+    void loadDetail(true);
   };
 
   // Report handler
@@ -652,7 +718,7 @@ export function ProjectDetailView({
         setReportFormState((prev) => ({ ...prev, reportId: res.data!.reportId }));
       }
       notify('success', 'บันทึกรายงานผลโครงการเรียบร้อยแล้ว');
-      await loadDetail();
+      void loadDetail(true);
     } finally {
       setSavingReport(false);
     }
@@ -2059,7 +2125,7 @@ export function ProjectDetailView({
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-[#ECECEC]">
+          <div className="sticky bottom-0 bg-white flex justify-end gap-2 pt-3 pb-1 border-t border-[#ECECEC]">
             <button type="button" onClick={() => setEditProjModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
               ยกเลิก
             </button>
@@ -2083,9 +2149,9 @@ export function ProjectDetailView({
         {previewUrl && previewFile && (
           <div className="space-y-4">
             {previewFile.mimeType.startsWith('image/') ? (
-              <img src={previewUrl} alt={previewFile.originalName} className="max-h-[68vh] mx-auto rounded-2xl object-contain" />
+              <img src={previewUrl} alt={previewFile.originalName} className="max-h-[calc(100dvh-10rem)] mx-auto rounded-2xl object-contain" />
             ) : previewFile.mimeType === 'application/pdf' ? (
-              <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[68vh] rounded-xl border border-[#ECECEC]" />
+              <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[calc(100dvh-10rem)] rounded-xl border border-[#ECECEC]" />
             ) : (
               <div className="text-center py-10 space-y-3">
                 <p className="text-sm text-[#777777]">ไม่สามารถแสดงตัวอย่างไฟล์ประเภทนี้ในเบราว์เซอร์ได้โดยตรง</p>

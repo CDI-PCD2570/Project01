@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -84,8 +84,10 @@ export function UsersView({
     void loadUsers(true);
   });
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return users.filter(
       (u) =>
         !q ||
@@ -93,12 +95,12 @@ export function UsersView({
         u.fullName.toLowerCase().includes(q) ||
         (u.departmentName || '').toLowerCase().includes(q)
     );
-  }, [users, search]);
+  }, [users, deferredSearch]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = editing
-      ? await apiFetch(`/api/users/${editing.userId}`, {
+      ? await apiFetch<UserRecord>(`/api/users/${editing.userId}`, {
           method: 'PUT',
           body: JSON.stringify({
             fullName: form.fullName,
@@ -108,7 +110,7 @@ export function UsersView({
             status: form.status,
           }),
         })
-      : await apiFetch('/api/users', {
+      : await apiFetch<UserRecord>('/api/users', {
           method: 'POST',
           body: JSON.stringify(form),
         });
@@ -116,10 +118,16 @@ export function UsersView({
       notify('error', 'บันทึกผู้ใช้งานไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', editing ? 'อัปเดตผู้ใช้งานสำเร็จ' : 'เพิ่มผู้ใช้งานสำเร็จ');
+    const saved = res.data;
+    if (saved) {
+      setUsers((prev) =>
+        editing ? prev.map((u) => (u.userId === saved.userId ? saved : u)) : [saved, ...prev]
+      );
+    }
     setModalOpen(false);
-    await loadUsers();
-    await onUsersChanged();
+    notify('success', editing ? 'อัปเดตผู้ใช้งานสำเร็จ' : 'เพิ่มผู้ใช้งานสำเร็จ');
+    void loadUsers(true);
+    void onUsersChanged();
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
@@ -431,29 +439,37 @@ export function DepartmentsView({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = editing
-      ? await apiFetch(`/api/departments/${editing.departmentId}`, { method: 'PUT', body: JSON.stringify(form) })
-      : await apiFetch('/api/departments', { method: 'POST', body: JSON.stringify(form) });
+      ? await apiFetch<DepartmentRecord>(`/api/departments/${editing.departmentId}`, { method: 'PUT', body: JSON.stringify(form) })
+      : await apiFetch<DepartmentRecord>('/api/departments', { method: 'POST', body: JSON.stringify(form) });
     if (!res.success) {
       notify('error', 'บันทึกฝ่ายงานไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', editing ? 'แก้ไขฝ่ายงานสำเร็จ' : 'เพิ่มฝ่ายงานสำเร็จ');
+    const saved = res.data;
+    if (saved) {
+      setList((prev) =>
+        editing ? prev.map((d) => (d.departmentId === saved.departmentId ? saved : d)) : [...prev, saved]
+      );
+    }
     setModalOpen(false);
-    await loadList();
-    await onDepartmentsChanged();
+    notify('success', editing ? 'แก้ไขฝ่ายงานสำเร็จ' : 'เพิ่มฝ่ายงานสำเร็จ');
+    void loadList(true);
+    void onDepartmentsChanged();
   };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const res = await apiFetch(`/api/departments/${deleteTarget.departmentId}`, { method: 'DELETE' });
+    const targetId = deleteTarget.departmentId;
+    const res = await apiFetch(`/api/departments/${targetId}`, { method: 'DELETE' });
     if (!res.success) {
       notify('error', 'ลบฝ่ายงานไม่สำเร็จ', res.message);
       return;
     }
-    notify('success', 'ลบฝ่ายงานเรียบร้อยแล้ว');
+    setList((prev) => prev.filter((d) => d.departmentId !== targetId));
     setDeleteTarget(null);
-    await loadList();
-    await onDepartmentsChanged();
+    notify('success', 'ลบฝ่ายงานเรียบร้อยแล้ว');
+    void loadList(true);
+    void onDepartmentsChanged();
   };
 
   const handleExport = async (d: DepartmentRecord) => {
@@ -998,8 +1014,10 @@ export function LogsView() {
     void loadLogs(true);
   });
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return logs.filter(
       (l) =>
         !q ||
@@ -1008,7 +1026,7 @@ export function LogsView() {
         l.userFullName.toLowerCase().includes(q) ||
         l.username.toLowerCase().includes(q)
     );
-  }, [logs, search]);
+  }, [logs, deferredSearch]);
 
   const pageSize = 12;
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));

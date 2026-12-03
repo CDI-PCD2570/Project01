@@ -150,18 +150,33 @@ function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`.toUpperCase();
 }
 
+function scryptAsync(plain: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(plain, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
 function hashPassword(plain: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
   return `${salt}:${derived}`;
 }
 
-function verifyPasswordHash(plain: string, storedHash: string): boolean {
+async function hashPasswordAsync(plain: string): Promise<string> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = (await scryptAsync(plain, salt)).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+async function verifyPasswordHashAsync(plain: string, storedHash: string): Promise<boolean> {
   if (!storedHash || !storedHash.includes(':')) return false;
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex) return false;
   const keyBuf = Buffer.from(keyHex, 'hex');
-  const derivedBuf = crypto.scryptSync(plain, salt, 64);
+  const derivedBuf = await scryptAsync(plain, salt);
   if (keyBuf.length !== derivedBuf.length) return false;
   return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
@@ -696,7 +711,7 @@ function flushBackgroundGoogleSync(): Promise<void> {
   return googleSyncWorker;
 }
 
-function scheduleBackgroundGoogleSync(delayMs = 150): void {
+function scheduleBackgroundGoogleSync(delayMs = 40): void {
   googleSyncPending = true;
   if (googleSyncWorker) return;
   if (googleSyncDebounceTimer) clearTimeout(googleSyncDebounceTimer);
@@ -897,7 +912,7 @@ async function saveDb(
         activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
       }
     } else {
-      scheduleBackgroundGoogleSync(150);
+      scheduleBackgroundGoogleSync(40);
     }
   }
 }
@@ -1341,13 +1356,13 @@ function canMutateProject(user: UserRecord, project: ProjectRecord): boolean {
   );
 }
 
-function verifyAdminPassword(plain: string, db: DatabaseSchema): boolean {
+async function verifyAdminPasswordAsync(plain: string, db: DatabaseSchema): Promise<boolean> {
   // ลำดับการตรวจ Password Admin:
   // 1. ตรวจว่ามี Password Admin ใน Settings หรือไม่
   // 2. ถ้ามี ให้ใช้ค่าจาก Settings
   // 3. ถ้ายังไม่มี ให้ใช้ ADMIN_PASSWORD (process.env)
   if (db.settings.adminPasswordHash) {
-    return verifyPasswordHash(plain, db.settings.adminPasswordHash);
+    return verifyPasswordHashAsync(plain, db.settings.adminPasswordHash);
   }
   const envAdminPass = getEnvAdminPassword();
   if (envAdminPass) {
@@ -1546,7 +1561,7 @@ app.post('/api/auth/setup-admin', async (req: Request, res: Response) => {
     res.status(400).json({ success: false, message: 'รหัสผ่าน Admin ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
     return;
   }
-  const hash = hashPassword(password);
+  const hash = await hashPasswordAsync(password);
   db.settings.adminPasswordHash = hash;
   db.settings.updatedAt = nowIso();
   let adminUser = db.users.find((u) => u.role === 'admin' && u.username === 'admin');
@@ -1637,11 +1652,13 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 
   let valid = false;
   if (user.role === 'admin' && user.username.toLowerCase() === 'admin') {
-    valid = verifyAdminPassword(rawPassword, db) || (trimmedPassword !== rawPassword && verifyAdminPassword(trimmedPassword, db));
+    valid =
+      (await verifyAdminPasswordAsync(rawPassword, db)) ||
+      (trimmedPassword !== rawPassword && (await verifyAdminPasswordAsync(trimmedPassword, db)));
   } else {
     valid =
-      verifyPasswordHash(rawPassword, user.passwordHash) ||
-      (trimmedPassword !== rawPassword && verifyPasswordHash(trimmedPassword, user.passwordHash));
+      (await verifyPasswordHashAsync(rawPassword, user.passwordHash)) ||
+      (trimmedPassword !== rawPassword && (await verifyPasswordHashAsync(trimmedPassword, user.passwordHash)));
   }
 
   if (!valid) {
@@ -2009,7 +2026,7 @@ app.post('/api/users', requireAuth, requireRole('admin'), async (req: Authentica
   const newUser: InternalUser = {
     userId: generateId('USR'),
     username,
-    passwordHash: hashPassword(password),
+    passwordHash: await hashPasswordAsync(password),
     fullName,
     position,
     departmentId,
@@ -2078,7 +2095,7 @@ app.post('/api/users/:id/reset-password', requireAuth, requireRole('admin'), asy
     res.status(400).json({ success: false, message: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 4 ตัวอักษร' });
     return;
   }
-  const hashed = hashPassword(newPassword);
+  const hashed = await hashPasswordAsync(newPassword);
   target.passwordHash = hashed;
   target.updatedAt = nowIso();
   if (target.username === 'admin' && target.role === 'admin') {
@@ -3470,7 +3487,7 @@ app.put('/api/settings', requireAuth, requireRole('admin'), async (req: Authenti
       res.status(400).json({ success: false, message: 'รหัสผ่าน Admin ใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร' });
       return;
     }
-    const hashed = hashPassword(newAdminPassword);
+    const hashed = await hashPasswordAsync(newAdminPassword);
     db.settings.adminPasswordHash = hashed;
     const adminUser = db.users.find((u) => u.username === 'admin' && u.role === 'admin');
     if (adminUser) {
@@ -4139,11 +4156,11 @@ app.post('/api/google/disconnect', requireAuth, requireRole('admin'), async (req
 
 app.get('/api/realtime/status', async (req: Request, res: Response) => {
   const isForce = req.query.force === '1';
-  if (isForce || IS_VERCEL) {
+  if (IS_VERCEL || (isForce && realtimeSubscribers.size === 0)) {
     await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 3500 });
   } else {
-    pullLatestFromGoogleIfStale({ maxAgeMs: 3500 }).catch(() => {
-      // non-blocking background refresh
+    pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 3500 }).catch(() => {
+      // non-blocking background refresh; SSE pushes db:updated if remote changed
     });
   }
   const db = loadDb();

@@ -69,7 +69,7 @@ export function ToastContainer({
 export function LoadingOverlay({ visible, label = 'กำลังประมวลผลข้อมูล...' }: { visible: boolean; label?: string }) {
   if (!visible) return null;
   return (
-    <div className="fixed inset-0 z-[90] bg-white/60 backdrop-blur-xs flex items-center justify-center no-print">
+    <div className="fixed inset-0 z-[90] bg-white/75 flex items-center justify-center no-print">
       <div className="bg-white border border-[#ECECEC] rounded-[22px] px-7 py-5 shadow-[0_18px_45px_-12px_rgba(38,38,38,0.16)] flex items-center gap-4 animate-modal-in">
         <div className="w-10 h-10 rounded-xl grad-purple flex items-center justify-center text-white">
           <Loader2 className="w-5 h-5 animate-spin" />
@@ -117,6 +117,7 @@ export function Modal({
   title,
   subtitle,
   maxWidth = 'max-w-2xl',
+  size,
   children,
 }: {
   open: boolean;
@@ -124,44 +125,84 @@ export function Modal({
   title: string;
   subtitle?: string;
   maxWidth?: string;
+  size?: 'full' | 'compact';
   children: React.ReactNode;
 }) {
+  const isCompact = size === 'compact' || (size !== 'full' && maxWidth === 'max-w-md');
+
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
+  if (isCompact) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#262626]/40 overflow-y-auto overscroll-contain no-print"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          className={`w-full ${maxWidth} bg-white border border-[#ECECEC] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(38,38,38,0.22)] animate-modal-in my-auto max-h-[92vh] flex flex-col`}
+        >
+          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#ECECEC] shrink-0">
+            <div>
+              <h3 className="font-mitr font-semibold text-lg text-[#262626]">{title}</h3>
+              {subtitle && <p className="text-xs text-[#777777] mt-0.5">{subtitle}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] flex items-center justify-center text-[#777777] hover:text-[#262626] transition-colors cursor-pointer shrink-0"
+              aria-label="ปิดหน้าต่าง"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="p-6 overflow-y-auto overscroll-contain flex-1">{children}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#262626]/35 backdrop-blur-xs overflow-y-auto no-print"
+      className="fixed inset-0 z-50 flex flex-col bg-[#262626]/40 sm:p-2 no-print"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className={`w-full ${maxWidth} bg-white border border-[#ECECEC] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(38,38,38,0.22)] animate-modal-in my-auto max-h-[92vh] flex flex-col`}
-      >
-        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#ECECEC]">
-          <div>
-            <h3 className="font-mitr font-semibold text-lg text-[#262626]">{title}</h3>
-            {subtitle && <p className="text-xs text-[#777777] mt-0.5">{subtitle}</p>}
+      <div className="w-full h-full bg-white border border-[#ECECEC] sm:rounded-[20px] shadow-[0_24px_60px_-12px_rgba(38,38,38,0.22)] animate-modal-in flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-[#ECECEC] bg-white shrink-0">
+          <div className="min-w-0">
+            <h3 className="font-mitr font-semibold text-lg sm:text-xl text-[#262626] truncate">{title}</h3>
+            {subtitle && <p className="text-xs sm:text-sm text-[#777777] mt-0.5 truncate">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] flex items-center justify-center text-[#777777] hover:text-[#262626] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F8F8F6] hover:bg-[#ECECEC] text-xs sm:text-sm font-mitr font-medium text-[#555555] hover:text-[#262626] transition-colors cursor-pointer shrink-0"
             aria-label="ปิดหน้าต่าง"
           >
             <X className="w-4 h-4" />
+            <span className="hidden sm:inline">ปิดหน้าต่าง</span>
           </button>
         </div>
-        <div className="p-6 overflow-y-auto flex-1">{children}</div>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-8 py-5 sm:py-6">
+          <div className="w-full">{children}</div>
+        </div>
       </div>
     </div>
   );

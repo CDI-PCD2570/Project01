@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Copy,
@@ -231,9 +231,15 @@ export function ProjectsView({
         notify('error', 'บันทึกโครงการไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', editingProject ? 'แก้ไขโครงการสำเร็จ' : 'สร้างโครงการสำเร็จ');
+      const saved = res.data;
+      if (saved) {
+        setProjects((prev) =>
+          editingProject ? prev.map((p) => (p.projectId === saved.projectId ? saved : p)) : [saved, ...prev]
+        );
+      }
       setFormOpen(false);
-      await loadProjects();
+      notify('success', editingProject ? 'แก้ไขโครงการสำเร็จ' : 'สร้างโครงการสำเร็จ');
+      void loadProjects(true);
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลได้');
     } finally {
@@ -248,8 +254,11 @@ export function ProjectsView({
         notify('error', 'คัดลอกโครงการไม่สำเร็จ', res.message);
         return;
       }
+      if (res.data) {
+        setProjects((prev) => [res.data!, ...prev]);
+      }
       notify('success', 'คัดลอกโครงการสำเร็จ', `สร้างสำเนาของ "${p.name}" แล้ว`);
-      await loadProjects();
+      void loadProjects(true);
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถคัดลอกโครงการได้');
     }
@@ -257,16 +266,18 @@ export function ProjectsView({
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
+    const targetId = deleteTarget.projectId;
     setDeleting(true);
     try {
-      const res = await apiFetch(`/api/projects/${deleteTarget.projectId}`, { method: 'DELETE' });
+      const res = await apiFetch(`/api/projects/${targetId}`, { method: 'DELETE' });
       if (!res.success) {
         notify('error', 'ลบโครงการไม่สำเร็จ', res.message);
         return;
       }
-      notify('success', 'ลบโครงการเรียบร้อยแล้ว');
+      setProjects((prev) => prev.filter((p) => p.projectId !== targetId));
       setDeleteTarget(null);
-      await loadProjects();
+      notify('success', 'ลบโครงการเรียบร้อยแล้ว');
+      void loadProjects(true);
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถลบโครงการได้');
     } finally {
@@ -286,8 +297,10 @@ export function ProjectsView({
     }
   };
 
+  const deferredSearch = useDeferredValue(search);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return projects
       .filter((p) => {
         if (q) {
@@ -314,7 +327,7 @@ export function ProjectsView({
         else cmp = a.createdAt.localeCompare(b.createdAt);
         return sortDir === 'asc' ? cmp : -cmp;
       });
-  }, [projects, search, filterFiscalYear, filterDept, filterResponsible, filterStatus, filterStartFrom, filterEndTo, sortBy, sortDir]);
+  }, [projects, deferredSearch, filterFiscalYear, filterDept, filterResponsible, filterStatus, filterStartFrom, filterEndTo, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -963,7 +976,7 @@ export function ProjectsView({
             </div>
           </div>
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-[#ECECEC]">
+          <div className="sticky bottom-0 bg-white flex justify-end gap-3 pt-4 pb-1 border-t border-[#ECECEC]">
             <button
               type="button"
               onClick={() => setFormOpen(false)}
