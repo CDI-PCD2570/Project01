@@ -33,7 +33,7 @@ import {
   startRealtimeSync,
   stopRealtimeSync,
 } from './lib/realtime';
-import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from './types';
+import type { DashboardData, DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from './types';
 import { LoginView } from './components/LoginView';
 import { ConfirmationModal, LoadingOverlay, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
@@ -244,33 +244,89 @@ const MENU_ITEMS: MenuItem[] = [
   },
 ];
 
-function useLiveThaiNow() {
+const thaiFullDateFormatter = new Intl.DateTimeFormat('th-TH', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const thaiShortDateFormatter = new Intl.DateTimeFormat('th-TH', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+const thaiTimeFormatter = new Intl.DateTimeFormat('th-TH', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const LiveThaiClock = React.memo(function LiveThaiClock({
+  mode,
+}: {
+  mode: 'sidebar-full' | 'sidebar-mini' | 'header';
+}) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const dateText = now.toLocaleDateString('th-TH', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
-  const shortDateText = now.toLocaleDateString('th-TH', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-  const timeText = now.toLocaleTimeString('th-TH', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  const dateText = thaiFullDateFormatter.format(now);
+  const timeText = thaiTimeFormatter.format(now);
 
-  return { dateText, shortDateText, timeText };
-}
+  if (mode === 'sidebar-mini') {
+    return (
+      <div
+        className="rounded-[14px] border py-2 px-1 flex flex-col items-center justify-center text-center bg-white/10 border-white/12"
+        title={`${dateText} · ${timeText} น.`}
+      >
+        <Clock className="w-4 h-4 mb-0.5 text-[#F26B1D]" />
+        <span className="text-[11px] font-mitr font-semibold tabular-nums text-[#F3F0E6]">
+          {timeText.slice(0, 5)}
+        </span>
+      </div>
+    );
+  }
+
+  if (mode === 'sidebar-full') {
+    return (
+      <div className="rounded-[14px] border px-3.5 py-2.5 space-y-1 bg-white/10 border-white/12">
+        <div className="flex items-center gap-2 text-[#F26B1D]">
+          <Clock className="w-4 h-4 shrink-0" />
+          <span className="font-mitr font-semibold text-sm tabular-nums text-[#F3F0E6]">
+            {timeText} น.
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[#F3F0E6]/75">
+          <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#F26B1D]" />
+          <span className="truncate">{dateText}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const shortDateText = thaiShortDateFormatter.format(now);
+  return (
+    <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#FAF8F2] border border-[#DFD9C8]">
+      <div className="w-8 h-8 rounded-lg bg-[#1C2B4F] text-[#F26B1D] flex items-center justify-center shrink-0">
+        <Clock className="w-4 h-4" />
+      </div>
+      <div className="text-left">
+        <p className="text-xs font-mitr font-semibold text-[#1C2B4F] tabular-nums leading-tight">
+          {timeText} น.
+        </p>
+        <p className="text-[11px] text-[#515D7D] leading-tight hidden sm:block">
+          {dateText}
+        </p>
+        <p className="text-[10px] text-[#515D7D] leading-tight sm:hidden">
+          {shortDateText}
+        </p>
+      </div>
+    </div>
+  );
+});
 
 interface StartupPayload {
   settings: PublicSettings;
@@ -278,6 +334,7 @@ interface StartupPayload {
   users: UserRecord[];
   notifications: DashboardData['notifications'];
   dashboard: DashboardData;
+  projects?: ProjectRecord[];
   authUser: UserRecord | null;
   isAdmin: boolean;
   revision?: string;
@@ -303,7 +360,6 @@ export default function App() {
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
 
-  const { dateText, shortDateText, timeText } = useLiveThaiNow();
   const protectedUnlocked = Boolean(unlockedActor);
   const activeActor = unlockedActor || PUBLIC_USER;
 
@@ -326,6 +382,9 @@ export default function App() {
     setCachedApiData('/api/dashboard?', data.dashboard);
     setCachedApiData('/api/departments', data.departments);
     setCachedApiData('/api/users', data.users);
+    if (data.projects) {
+      setCachedApiData('/api/projects', data.projects);
+    }
     if (data.isAdmin && data.authUser) {
       setUnlockedActor(data.authUser);
     }
@@ -372,7 +431,7 @@ export default function App() {
     void loadStartup();
   }, [loadStartup]);
 
-  // Preload view bundles unobtrusively right after startup so tab navigation is instant
+  // Preload all view bundles & core operational endpoints unobtrusively right after startup so tab navigation is instant
   useEffect(() => {
     if (bootLoading || bootError) return;
     void import('./components/DashboardView');
@@ -384,18 +443,27 @@ export default function App() {
       void import('./components/ProjectDetailView');
       void import('./components/AdminViews');
       preloadApiGet('/api/projects');
+      preloadApiGet('/api/activities');
+      preloadApiGet('/api/expenses');
+      preloadApiGet('/api/progress');
+      preloadApiGet('/api/files');
+      preloadApiGet('/api/reports');
+      if (protectedUnlocked) {
+        preloadApiGet('/api/departments');
+        preloadApiGet('/api/logs');
+      }
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 900 });
+      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 600 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(prefetchAll, 250);
+    const timer = window.setTimeout(prefetchAll, 120);
     return () => window.clearTimeout(timer);
-  }, [bootLoading, bootError]);
+  }, [bootLoading, bootError, protectedUnlocked]);
 
   const loadAppContext = useCallback(async () => {
     const res = await apiFetch<{
@@ -434,6 +502,8 @@ export default function App() {
     setUnlockedActor(user);
     setSettings(latestSettings);
     await loadAppContext();
+    preloadApiGet('/api/departments');
+    preloadApiGet('/api/logs');
     emitRealtimeRefresh();
   };
 
@@ -591,6 +661,7 @@ export default function App() {
                 onClick={() => navigateTo(item.id)}
                 onMouseEnter={() => preloadViewAssets(item.id, protectedUnlocked)}
                 onFocus={() => preloadViewAssets(item.id, protectedUnlocked)}
+                onTouchStart={() => preloadViewAssets(item.id, protectedUnlocked)}
                 title={isCollapsed ? item.label : undefined}
                 className={`sidebar-item w-full flex items-center rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                   isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3.5 py-2.5'
@@ -624,30 +695,7 @@ export default function App() {
 
         {/* Live Real-Time Date, Time & Thai Year */}
         <div className="p-3 border-t border-white/12">
-          {!isCollapsed ? (
-            <div className="rounded-[14px] border px-3.5 py-2.5 space-y-1 bg-white/10 border-white/12">
-              <div className="flex items-center gap-2 text-[#F26B1D]">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span className="font-mitr font-semibold text-sm tabular-nums text-[#F3F0E6]">
-                  {timeText} น.
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[#F3F0E6]/75">
-                <CalendarDays className="w-3.5 h-3.5 shrink-0 text-[#F26B1D]" />
-                <span className="truncate">{dateText}</span>
-              </div>
-            </div>
-          ) : (
-            <div
-              className="rounded-[14px] border py-2 px-1 flex flex-col items-center justify-center text-center bg-white/10 border-white/12"
-              title={`${dateText} · ${timeText} น.`}
-            >
-              <Clock className="w-4 h-4 mb-0.5 text-[#F26B1D]" />
-              <span className="text-[11px] font-mitr font-semibold tabular-nums text-[#F3F0E6]">
-                {timeText.slice(0, 5)}
-              </span>
-            </div>
-          )}
+          <LiveThaiClock mode={isCollapsed ? 'sidebar-mini' : 'sidebar-full'} />
         </div>
       </div>
     );
@@ -783,22 +831,7 @@ export default function App() {
               </div>
 
               {/* Live Real-Time Date, Time & Year Display */}
-              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#FAF8F2] border border-[#DFD9C8]">
-                <div className="w-8 h-8 rounded-lg bg-[#1C2B4F] text-[#F26B1D] flex items-center justify-center shrink-0">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs font-mitr font-semibold text-[#1C2B4F] tabular-nums leading-tight">
-                    {timeText} น.
-                  </p>
-                  <p className="text-[11px] text-[#515D7D] leading-tight hidden sm:block">
-                    {dateText}
-                  </p>
-                  <p className="text-[10px] text-[#515D7D] leading-tight sm:hidden">
-                    {shortDateText}
-                  </p>
-                </div>
-              </div>
+              <LiveThaiClock mode="header" />
             </div>
           </div>
         </header>

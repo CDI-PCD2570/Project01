@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData, isApiCacheFresh } from '../lib/api';
+import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData, isApiCacheFresh, preloadApiGet } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
 import { SkeletonCards, SkeletonTable, StatusIndicator } from './UiKit';
@@ -485,6 +485,8 @@ export function DashboardView({
                           <button
                             type="button"
                             onClick={() => onOpenProject(item.projectId)}
+                            onMouseEnter={() => preloadApiGet(`/api/projects/${item.projectId}`)}
+                            onFocus={() => preloadApiGet(`/api/projects/${item.projectId}`)}
                             className="font-medium text-[#1C2B4F] hover:text-[#F26B1D] truncate text-left cursor-pointer"
                           >
                             {item.name}
@@ -614,6 +616,8 @@ export function DashboardView({
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
+                      onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                      onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
                       className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">
@@ -645,6 +649,8 @@ export function DashboardView({
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
+                      onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                      onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
                       className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">
@@ -674,6 +680,8 @@ export function DashboardView({
                       key={p.projectId}
                       type="button"
                       onClick={() => onOpenProject(p.projectId)}
+                      onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                      onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
                       className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
                     >
                       <div className="min-w-0">

@@ -266,8 +266,8 @@ export function UsersView({
       )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'แก้ไขข้อมูลผู้ใช้งาน' : 'เพิ่มผู้ใช้งานใหม่'}>
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">Username *</label>
               <input
@@ -275,7 +275,7 @@ export function UsersView({
                 disabled={Boolean(editing)}
                 value={form.username}
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm disabled:opacity-65"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm disabled:opacity-65"
                 required
               />
             </div>
@@ -286,20 +286,20 @@ export function UsersView({
                   type="password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                   required
                 />
               </div>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อ-นามสกุล *</label>
               <input
                 type="text"
                 value={form.fullName}
                 onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -309,17 +309,17 @@ export function UsersView({
                 type="text"
                 value={form.position}
                 onChange={(e) => setForm({ ...form, position: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ฝ่ายงาน *</label>
               <select
                 value={form.departmentId}
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
                   <option value={form.departmentId}>{editing?.departmentName || form.departmentId}</option>
@@ -336,7 +336,7 @@ export function UsersView({
               <select
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value as UserRole })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="user">ผู้ใช้งานทั่วไป</option>
                 <option value="head">หัวหน้าฝ่าย / ผอ.กลุ่ม</option>
@@ -348,18 +348,18 @@ export function UsersView({
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value as 'active' | 'inactive' })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="active">ใช้งานปกติ</option>
                 <option value="inactive">ปิดใช้งาน</option>
               </select>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกข้อมูล
             </button>
           </div>
@@ -370,9 +370,8 @@ export function UsersView({
         open={Boolean(resetTarget)}
         onClose={() => setResetTarget(null)}
         title={`รีเซ็ตรหัสผ่าน: ${resetTarget?.username || ''}`}
-        maxWidth="max-w-md"
       >
-        <form onSubmit={handleResetPassword} className="space-y-4">
+        <form onSubmit={handleResetPassword} className="space-y-4 w-full min-w-0">
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กำหนดรหัสผ่านใหม่ *</label>
             <input
@@ -380,15 +379,15 @@ export function UsersView({
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="อย่างน้อย 4 ตัวอักษร"
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setResetTarget(null)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setResetTarget(null)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-primary px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-primary min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกรหัสผ่านใหม่
             </button>
           </div>
@@ -558,14 +557,14 @@ export function DepartmentsView({
       )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'แก้ไขฝ่ายงาน' : 'เพิ่มฝ่ายงานใหม่'}>
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อฝ่ายงาน *</label>
             <input
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
@@ -575,7 +574,7 @@ export function DepartmentsView({
               rows={3}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             />
           </div>
           <div>
@@ -583,17 +582,17 @@ export function DepartmentsView({
             <select
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value as 'active' | 'inactive' })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             >
               <option value="active">ใช้งานปกติ</option>
               <option value="inactive">ปิดใช้งาน</option>
             </select>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกฝ่ายงาน
             </button>
           </div>

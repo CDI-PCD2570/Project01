@@ -4,7 +4,7 @@ import type { ApiResponse } from '../types';
 let authToken: string | null = null;
 
 // In-memory SWR GET cache + in-flight deduplication for zero-latency tab navigation
-const getCache = new Map<string, { data: unknown; ts: number }>();
+const getCache = new Map<string, { data: unknown; ts: number; stale?: boolean }>();
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
 export function getCachedApiData<T>(url: string): T | undefined {
@@ -13,23 +13,25 @@ export function getCachedApiData<T>(url: string): T | undefined {
 
 export function setCachedApiData(url: string, data: unknown): void {
   if (data !== undefined) {
-    getCache.set(url, { data, ts: Date.now() });
+    getCache.set(url, { data, ts: Date.now(), stale: false });
   }
 }
 
 export function isApiCacheFresh(url: string, maxAgeMs = 4000): boolean {
   const entry = getCache.get(url);
-  return Boolean(entry && Date.now() - entry.ts < maxAgeMs);
+  return Boolean(entry && !entry.stale && Date.now() - entry.ts < maxAgeMs);
 }
 
 export function invalidateApiCache(prefix?: string): void {
   if (!prefix) {
-    getCache.clear();
+    for (const [key, entry] of getCache.entries()) {
+      getCache.set(key, { data: entry.data, ts: 0, stale: true });
+    }
     return;
   }
-  for (const key of Array.from(getCache.keys())) {
+  for (const [key, entry] of getCache.entries()) {
     if (key.startsWith(prefix)) {
-      getCache.delete(key);
+      getCache.set(key, { data: entry.data, ts: 0, stale: true });
     }
   }
 }
@@ -51,7 +53,8 @@ export function getAuthToken(): string | null {
 }
 
 export function preloadApiGet<T = unknown>(url: string): void {
-  if (getCache.has(url) || inflightGets.has(url)) return;
+  const entry = getCache.get(url);
+  if ((entry && !entry.stale) || inflightGets.has(url)) return;
   void apiFetch<T>(url);
 }
 
@@ -99,7 +102,7 @@ async function executeApiFetch<T = unknown>(
 
     if (json.success && !url.startsWith('/api/realtime/')) {
       if (method === 'GET' && json.data !== undefined) {
-        getCache.set(url, { data: json.data, ts: Date.now() });
+        getCache.set(url, { data: json.data, ts: Date.now(), stale: false });
       } else if (method !== 'GET') {
         invalidateApiCache();
       }
@@ -228,37 +231,57 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 }
 
+const currencyFormatter = new Intl.NumberFormat('th-TH', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const numberFormatter = new Intl.NumberFormat('th-TH');
+const thaiDateFormatter = new Intl.DateTimeFormat('th-TH', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+});
+const thaiDateTimeFormatter = new Intl.DateTimeFormat('th-TH', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const thaiDateCache = new Map<string, string>();
+const thaiDateTimeCache = new Map<string, string>();
+
 export function formatCurrency(amount: number | undefined | null): string {
-  const num = Number(amount || 0);
-  return num.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currencyFormatter.format(Number(amount || 0));
 }
 
 export function formatNumber(val: number | undefined | null): string {
-  return Number(val || 0).toLocaleString('th-TH');
+  return numberFormatter.format(Number(val || 0));
 }
 
 export function formatThaiDate(isoOrDate: string | undefined | null): string {
   if (!isoOrDate) return '-';
+  const cached = thaiDateCache.get(isoOrDate);
+  if (cached !== undefined) return cached;
   const d = new Date(isoOrDate);
   if (Number.isNaN(d.getTime())) return isoOrDate;
-  return d.toLocaleDateString('th-TH', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  const formatted = thaiDateFormatter.format(d);
+  if (thaiDateCache.size > 1000) thaiDateCache.clear();
+  thaiDateCache.set(isoOrDate, formatted);
+  return formatted;
 }
 
 export function formatThaiDateTime(iso: string | undefined | null): string {
   if (!iso) return '-';
+  const cached = thaiDateTimeCache.get(iso);
+  if (cached !== undefined) return cached;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('th-TH', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formatted = thaiDateTimeFormatter.format(d);
+  if (thaiDateTimeCache.size > 1000) thaiDateTimeCache.clear();
+  thaiDateTimeCache.set(iso, formatted);
+  return formatted;
 }
 
 export function formatBytes(bytes: number | undefined): string {

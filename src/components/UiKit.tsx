@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -117,7 +118,7 @@ export function Modal({
   title,
   subtitle,
   maxWidth = 'max-w-2xl',
-  size,
+  size = 'full',
   children,
 }: {
   open: boolean;
@@ -128,83 +129,103 @@ export function Modal({
   size?: 'full' | 'compact';
   children: React.ReactNode;
 }) {
-  const isCompact = size === 'compact' || (size !== 'full' && maxWidth === 'max-w-md');
+  const isCompact = size === 'compact';
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
   if (isCompact) {
-    return (
+    return createPortal(
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#1C2B4F]/45 overflow-y-auto overscroll-contain no-print"
+        className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-5 bg-[#1C2B4F]/45 overflow-auto overscroll-contain no-print"
+        style={{ WebkitOverflowScrolling: 'touch' }}
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
         <div
-          className={`w-full ${maxWidth} bg-white border border-[#DFD9C8] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(28,43,79,0.28)] animate-modal-in my-auto max-h-[92vh] flex flex-col`}
+          className={`w-full ${maxWidth} bg-white border border-[#DFD9C8] rounded-[24px] shadow-[0_24px_60px_-12px_rgba(28,43,79,0.28)] animate-modal-in my-auto max-h-[92dvh] flex flex-col overflow-hidden`}
         >
-          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#DFD9C8] bg-[#FAF8F2] rounded-t-[24px] shrink-0">
-            <div>
-              <h3 className="font-mitr font-semibold text-lg text-[#1C2B4F]">{title}</h3>
+          <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 sm:py-5 border-b border-[#DFD9C8] bg-[#FAF8F2] shrink-0">
+            <div className="min-w-0">
+              <h3 className="font-mitr font-semibold text-base sm:text-lg text-[#1C2B4F]">{title}</h3>
               {subtitle && <p className="text-xs text-[#515D7D] mt-0.5">{subtitle}</p>}
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
+              className="min-w-[40px] min-h-[40px] rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
               aria-label="ปิดหน้าต่าง"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="p-6 overflow-y-auto overscroll-contain flex-1">{children}</div>
+          <div
+            className="p-4 sm:p-6 overflow-auto overscroll-contain flex-1"
+            style={{ WebkitOverflowScrolling: 'touch' }}
+          >
+            {children}
+          </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#1C2B4F]/45 sm:p-2 no-print"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[80] w-screen h-[100dvh] flex flex-col bg-[#F3F0E6] overflow-hidden animate-modal-in no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
     >
-      <div className="w-full h-full bg-white border border-[#DFD9C8] sm:rounded-[20px] shadow-[0_24px_60px_-12px_rgba(28,43,79,0.28)] animate-modal-in flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-[#DFD9C8] bg-[#FAF8F2] shrink-0">
-          <div className="min-w-0">
-            <h3 className="font-mitr font-semibold text-lg sm:text-xl text-[#1C2B4F] truncate">{title}</h3>
-            {subtitle && <p className="text-xs sm:text-sm text-[#515D7D] mt-0.5 truncate">{subtitle}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] text-xs sm:text-sm font-mitr font-medium text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
-            aria-label="ปิดหน้าต่าง"
-          >
-            <X className="w-4 h-4" />
-            <span className="hidden sm:inline">ปิดหน้าต่าง</span>
-          </button>
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 border-b border-[#DFD9C8] bg-[#FAF8F2] shrink-0">
+        <div className="min-w-0 flex-1">
+          <h3 className="font-mitr font-semibold text-base sm:text-xl text-[#1C2B4F] leading-snug break-words">
+            {title}
+          </h3>
+          {subtitle && (
+            <p className="text-xs sm:text-sm text-[#515D7D] mt-0.5 leading-snug break-words">
+              {subtitle}
+            </p>
+          )}
         </div>
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-8 py-5 sm:py-6">
-          <div className="w-full">{children}</div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 sm:px-4 py-2 rounded-xl bg-white hover:bg-[#F3F0E6] border border-[#DFD9C8] text-xs sm:text-sm font-mitr font-medium text-[#515D7D] hover:text-[#1C2B4F] transition-colors cursor-pointer shrink-0"
+          aria-label="ปิดหน้าต่าง"
+        >
+          <X className="w-4 h-4 shrink-0" />
+          <span className="hidden sm:inline">ปิดหน้าต่าง</span>
+        </button>
+      </div>
+      <div
+        className="flex-1 min-h-0 w-full overflow-x-auto overflow-y-auto overscroll-contain px-3 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-8"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
+        <div className="w-full min-w-0 bg-white border border-[#DFD9C8] rounded-[20px] p-4 sm:p-6 lg:p-8 shadow-[0_8px_24px_-12px_rgba(28,43,79,0.08)]">
+          {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -228,7 +249,7 @@ export function ConfirmationModal({
   loading?: boolean;
 }) {
   return (
-    <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-md">
+    <Modal open={open} onClose={onClose} title={title} maxWidth="max-w-md" size="compact">
       <div className="space-y-5">
         <div className="flex items-start gap-3.5">
           <div
@@ -240,12 +261,12 @@ export function ConfirmationModal({
           </div>
           <p className="text-sm text-[#1C2B4F] leading-relaxed pt-1">{message}</p>
         </div>
-        <div className="flex items-center justify-end gap-3 pt-2">
+        <div className="flex flex-wrap-reverse sm:flex-nowrap items-center justify-end gap-2.5 sm:gap-3 pt-2">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="btn-pastel btn-secondary px-4 py-2.5 text-sm"
+            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm w-full sm:w-auto"
           >
             ยกเลิก
           </button>
@@ -253,7 +274,7 @@ export function ConfirmationModal({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className={`btn-pastel px-5 py-2.5 text-sm ${
+            className={`btn-pastel min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto ${
               tone === 'danger' ? 'btn-danger' : tone === 'warning' ? 'btn-warning' : 'btn-primary'
             }`}
           >

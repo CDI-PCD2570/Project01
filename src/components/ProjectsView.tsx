@@ -17,6 +17,8 @@ import {
   formatCurrency,
   formatThaiDate,
   getCachedApiData,
+  isApiCacheFresh,
+  preloadApiGet,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -142,7 +144,11 @@ export function ProjectsView({
   };
 
   useEffect(() => {
-    void loadProjects(Boolean(getCachedApiData<ProjectRecord[]>('/api/projects')));
+    const cached = getCachedApiData<ProjectRecord[]>('/api/projects');
+    if (cached && isApiCacheFresh('/api/projects', 3500)) {
+      return;
+    }
+    void loadProjects(Boolean(cached));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -574,6 +580,8 @@ export function ProjectsView({
                           <button
                             type="button"
                             onClick={() => onOpenProject(p.projectId)}
+                            onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                            onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
                             className="text-left group cursor-pointer"
                           >
                             <p className="text-xs text-[#1C2B4F] font-medium tabular-nums">
@@ -622,6 +630,8 @@ export function ProjectsView({
                             <button
                               type="button"
                               onClick={() => onOpenProject(p.projectId)}
+                              onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                              onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
                               className="btn-pastel btn-primary px-2.5 py-1.5 text-xs"
                               title="ดูรายละเอียด"
                             >
@@ -683,31 +693,31 @@ export function ProjectsView({
         subtitle="กรอกรายละเอียดโครงการให้ครบถ้วนเพื่อใช้ติดตามงบประมาณและออกรายงานราชการ"
         maxWidth="max-w-4xl"
       >
-        <form onSubmit={handleSave} className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสโครงการ *</label>
+        <form onSubmit={handleSave} className="space-y-5 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="min-w-0">
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1.5">รหัสโครงการ *</label>
               <input
                 type="text"
                 value={form.projectCode}
                 onChange={(e) => setForm({ ...form, projectCode: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
                 required
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อโครงการ *</label>
+            <div className="md:col-span-2 min-w-0">
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1.5">ชื่อโครงการ *</label>
               <input
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
                 required
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปีงบประมาณ *</label>
               <select
@@ -858,7 +868,7 @@ export function ProjectsView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันเริ่มต้น *</label>
               <input
@@ -931,13 +941,13 @@ export function ProjectsView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะโครงการ</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm focus:bg-white focus:outline-none"
               >
                 {!settings.projectStatuses.includes(form.status) && form.status && (
                   <option value={form.status}>{form.status}</option>
@@ -957,32 +967,32 @@ export function ProjectsView({
                 max="100"
                 value={form.progressPercent}
                 onChange={(e) => setForm({ ...form, progressPercent: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm focus:bg-white focus:outline-none tabular-nums"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">หมายเหตุ</label>
               <input
                 type="text"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="sticky bottom-0 bg-white flex justify-end gap-3 pt-4 pb-1 border-t border-[#DFD9C8]">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="btn-pastel btn-secondary px-5 py-2.5 text-sm"
+              className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="btn-pastel btn-success px-6 py-2.5 text-sm"
+              className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto"
             >
               {saving ? 'กำลังบันทึก...' : editingProject ? 'บันทึกการแก้ไข' : 'บันทึกโครงการ'}
             </button>

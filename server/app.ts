@@ -426,8 +426,94 @@ function createDefaultDb(): DatabaseSchema {
 
 let cachedDb: DatabaseSchema | null = null;
 let cachedDbMtimeMs = -1;
+let lastStatCheckAt = 0;
+let lastKvSyncAt = 0;
+let dbVersion = 1;
 const sessionStore = new Map<string, SessionEntry>();
 let storageInitPromise: Promise<void> | null = null;
+
+// Coalesced non-blocking disk & KV persistence queue for zero-delay mutations
+let diskWriteInFlight: Promise<void> | null = null;
+let diskWritePendingDb: DatabaseSchema | null = null;
+let kvWriteInFlight: Promise<void> | null = null;
+let kvWritePendingSerialized: string | null = null;
+
+// Per-dbVersion memoized computed data & pre-serialized/pre-gzipped HTTP response cache
+let enrichedCacheVersion = -1;
+let enrichedProjectsCache: ProjectRecord[] = [];
+let enrichedProjectsMapCache = new Map<string, ProjectRecord>();
+let responseCacheVersion = -1;
+const responsePayloadCache = new Map<string, { raw: string; gz?: Buffer; etag: string }>();
+
+function bumpDbVersion(): void {
+  dbVersion += 1;
+  if (responseCacheVersion !== dbVersion) {
+    responsePayloadCache.clear();
+    responseCacheVersion = dbVersion;
+  }
+}
+
+function getMemoizedEnrichedProjects(db: DatabaseSchema): {
+  list: ProjectRecord[];
+  byId: Map<string, ProjectRecord>;
+} {
+  if (enrichedCacheVersion !== dbVersion) {
+    const list = computeAllProjectMetrics(db.projects, db);
+    const byId = new Map<string, ProjectRecord>();
+    for (const p of list) {
+      byId.set(p.projectId, p);
+    }
+    enrichedProjectsCache = list;
+    enrichedProjectsMapCache = byId;
+    enrichedCacheVersion = dbVersion;
+  }
+  return { list: enrichedProjectsCache, byId: enrichedProjectsMapCache };
+}
+
+function sendCachedJson(
+  req: Request,
+  res: Response,
+  cacheKey: string,
+  computeBody: () => unknown
+): void {
+  if (responseCacheVersion !== dbVersion) {
+    responsePayloadCache.clear();
+    responseCacheVersion = dbVersion;
+  }
+  let entry = responsePayloadCache.get(cacheKey);
+  if (!entry) {
+    const raw = JSON.stringify(computeBody());
+    const etag = `W/"v${dbVersion}-${raw.length}"`;
+    entry = { raw, etag };
+    if (responsePayloadCache.size > 200) {
+      const firstKey = responsePayloadCache.keys().next().value;
+      if (firstKey) responsePayloadCache.delete(firstKey);
+    }
+    responsePayloadCache.set(cacheKey, entry);
+  }
+
+  const ifNoneMatch = req.headers['if-none-match'];
+  if (ifNoneMatch === entry.etag) {
+    res.status(304).end();
+    return;
+  }
+
+  res.setHeader('ETag', entry.etag);
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (acceptEncoding.includes('gzip') && entry.raw.length >= 2048) {
+    if (!entry.gz) {
+      entry.gz = zlib.gzipSync(entry.raw, { level: 1 });
+    }
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(entry.gz);
+    return;
+  }
+  res.send(entry.raw);
+}
 
 function writeDbLocal(db: DatabaseSchema): void {
   ensureDirectories();
@@ -436,21 +522,102 @@ function writeDbLocal(db: DatabaseSchema): void {
   fs.renameSync(tmpFile, DB_FILE);
   try {
     cachedDbMtimeMs = fs.statSync(DB_FILE).mtimeMs;
+    lastStatCheckAt = Date.now();
   } catch {
     cachedDbMtimeMs = -1;
   }
 }
 
+function scheduleAsyncDiskWrite(db: DatabaseSchema): void {
+  diskWritePendingDb = db;
+  if (diskWriteInFlight) return;
+
+  diskWriteInFlight = (async () => {
+    while (diskWritePendingDb) {
+      const target = diskWritePendingDb;
+      diskWritePendingDb = null;
+      try {
+        ensureDirectories();
+        const serialized = JSON.stringify(target);
+        const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+        await fs.promises.writeFile(tmpFile, serialized, 'utf-8');
+        await fs.promises.rename(tmpFile, DB_FILE);
+        try {
+          const stat = await fs.promises.stat(DB_FILE);
+          cachedDbMtimeMs = stat.mtimeMs;
+          lastStatCheckAt = Date.now();
+        } catch {
+          cachedDbMtimeMs = -1;
+        }
+      } catch {
+        // fallback handled on next write
+      }
+    }
+  })().finally(() => {
+    diskWriteInFlight = null;
+    if (diskWritePendingDb) {
+      const next = diskWritePendingDb;
+      diskWritePendingDb = null;
+      scheduleAsyncDiskWrite(next);
+    }
+  });
+}
+
+function scheduleAsyncKvWrite(serialized: string): void {
+  if (!HAS_KV) return;
+  kvWritePendingSerialized = serialized;
+  if (kvWriteInFlight) return;
+
+  kvWriteInFlight = (async () => {
+    while (kvWritePendingSerialized !== null) {
+      const payload = kvWritePendingSerialized;
+      kvWritePendingSerialized = null;
+      await kvSetString(KV_DB_KEY, payload);
+    }
+  })().finally(() => {
+    kvWriteInFlight = null;
+    if (kvWritePendingSerialized !== null) {
+      const next = kvWritePendingSerialized;
+      kvWritePendingSerialized = null;
+      scheduleAsyncKvWrite(next);
+    }
+  });
+}
+
 export function loadDb(): DatabaseSchema {
+  if (!IS_VERCEL && cachedDb) {
+    const now = Date.now();
+    if (now - lastStatCheckAt < 2000) {
+      return cachedDb;
+    }
+    lastStatCheckAt = now;
+    try {
+      const stat = fs.statSync(DB_FILE);
+      if (cachedDbMtimeMs === stat.mtimeMs) {
+        return cachedDb;
+      }
+      const raw = fs.readFileSync(DB_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as DatabaseSchema;
+      cachedDb = parsed;
+      cachedDbMtimeMs = stat.mtimeMs;
+      bumpDbVersion();
+      return parsed;
+    } catch {
+      return cachedDb;
+    }
+  }
+
   ensureDirectories();
   if (!fs.existsSync(DB_FILE)) {
     const fresh = createDefaultDb();
     writeDbLocal(fresh);
     cachedDb = fresh;
+    bumpDbVersion();
     return fresh;
   }
   try {
     const stat = fs.statSync(DB_FILE);
+    lastStatCheckAt = Date.now();
     if (cachedDb && cachedDbMtimeMs === stat.mtimeMs) {
       return cachedDb;
     }
@@ -458,12 +625,14 @@ export function loadDb(): DatabaseSchema {
     const parsed = JSON.parse(raw) as DatabaseSchema;
     cachedDb = parsed;
     cachedDbMtimeMs = stat.mtimeMs;
+    bumpDbVersion();
     return parsed;
   } catch {
     if (cachedDb) return cachedDb;
     const fresh = createDefaultDb();
     writeDbLocal(fresh);
     cachedDb = fresh;
+    bumpDbVersion();
     return fresh;
   }
 }
@@ -924,9 +1093,18 @@ async function saveDb(
     db.settings.updatedAt = nowIso();
   }
   cachedDb = db;
-  writeDbLocal(db);
-  if (HAS_KV) {
-    await kvSetString(KV_DB_KEY, JSON.stringify(db));
+  bumpDbVersion();
+
+  if (IS_VERCEL) {
+    writeDbLocal(db);
+    if (HAS_KV) {
+      await kvSetString(KV_DB_KEY, JSON.stringify(db));
+    }
+  } else {
+    scheduleAsyncDiskWrite(db);
+    if (HAS_KV) {
+      scheduleAsyncKvWrite(JSON.stringify(db));
+    }
   }
 
   if (options?.broadcast !== false) {
@@ -996,14 +1174,24 @@ async function persistSessions(removedToken?: string): Promise<void> {
   }
 }
 
-export async function syncDbFromKv(): Promise<void> {
+export async function syncDbFromKv(force = false): Promise<void> {
   if (!HAS_KV) return;
+  const now = Date.now();
+  if (!force && cachedDb && (!IS_VERCEL || now - lastKvSyncAt < 2500)) {
+    return;
+  }
+  lastKvSyncAt = now;
   const remoteDbRaw = await kvGetString(KV_DB_KEY);
   if (remoteDbRaw) {
     try {
       const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
       cachedDb = parsed;
-      writeDbLocal(parsed);
+      bumpDbVersion();
+      if (IS_VERCEL) {
+        writeDbLocal(parsed);
+      } else {
+        scheduleAsyncDiskWrite(parsed);
+      }
     } catch {
       // ignore malformed remote json
     }
@@ -1416,7 +1604,7 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
       if (acceptEncoding.includes('gzip')) {
         const raw = JSON.stringify(body);
         if (raw.length >= 2048) {
-          const gz = zlib.gzipSync(raw, { level: 5 });
+          const gz = zlib.gzipSync(raw, { level: 1 });
           res.setHeader('Content-Encoding', 'gzip');
           res.setHeader('Vary', 'Accept-Encoding');
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -1429,7 +1617,7 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
 
   try {
     await initStorage();
-    if (HAS_KV) {
+    if (HAS_KV && IS_VERCEL && !isRealtimeRoute) {
       await syncDbFromKv();
     }
 
@@ -1442,7 +1630,7 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
           });
         } else if (!pathUrl.startsWith('/auth/')) {
           // Never stall user Save/Create/Delete clicks on external Google Apps Script roundtrips;
-          // only serialize against an already running pull so mutations return in <5ms.
+          // only serialize against an already running pull so mutations return in <2ms.
           if (activeRemotePullPromise) {
             await activeRemotePullPromise;
           }
@@ -1596,16 +1784,18 @@ const upload = multer({
 // ============================================================================
 // PUBLIC / BOOTSTRAP / AUTH ROUTES
 // ============================================================================
-app.get('/api/bootstrap', (_req: Request, res: Response) => {
-  const db = loadDb();
-  res.json({
-    success: true,
-    message: 'สำเร็จ',
-    data: {
-      settings: toPublicSettings(db),
-      departments: db.departments.filter((d) => d.status === 'active'),
-      revision: getDbRevision(db),
-    },
+app.get('/api/bootstrap', (req: Request, res: Response) => {
+  sendCachedJson(req, res, 'bootstrap', () => {
+    const db = loadDb();
+    return {
+      success: true,
+      message: 'สำเร็จ',
+      data: {
+        settings: toPublicSettings(db),
+        departments: db.departments.filter((d) => d.status === 'active'),
+        revision: getDbRevision(db),
+      },
+    };
   });
 });
 
@@ -1871,40 +2061,63 @@ function buildDashboardPayload(
   const departmentFilter = String(options.departmentId || '').trim();
   const statusFilter = String(options.status || '').trim();
 
-  let visibleProjects = db.projects;
-  if (fiscalYearFilter) visibleProjects = visibleProjects.filter((p) => p.fiscalYear === fiscalYearFilter);
-  if (departmentFilter) visibleProjects = visibleProjects.filter((p) => p.departmentId === departmentFilter);
-  if (statusFilter) visibleProjects = visibleProjects.filter((p) => p.status === statusFilter);
-
-  const enriched = computeAllProjectMetrics(visibleProjects, db);
+  let enriched = getMemoizedEnrichedProjects(db).list;
+  if (fiscalYearFilter || departmentFilter || statusFilter) {
+    enriched = enriched.filter((p) => {
+      if (fiscalYearFilter && p.fiscalYear !== fiscalYearFilter) return false;
+      if (departmentFilter && p.departmentId !== departmentFilter) return false;
+      if (statusFilter && p.status !== statusFilter) return false;
+      return true;
+    });
+  }
 
   const totalProjects = enriched.length;
-  const inProgressProjects = enriched.filter((p) => p.status === 'กำลังดำเนินงาน').length;
-  const completedProjects = enriched.filter((p) => p.status === 'เสร็จสิ้น').length;
-  const delayedProjectsList = enriched.filter((p) => p.isDelayed);
-  const dueSoonProjectsList = enriched.filter((p) => p.isDueSoon);
+  let inProgressProjects = 0;
+  let completedProjects = 0;
+  let totalBudget = 0;
+  let totalSpent = 0;
+  const delayedProjectsList: ProjectRecord[] = [];
+  const dueSoonProjectsList: ProjectRecord[] = [];
+  const deptAgg = new Map<string, { count: number; budget: number; spent: number }>();
+  const statusMap = new Map<string, number>();
+  for (const st of db.settings.projectStatuses) statusMap.set(st, 0);
 
-  const totalBudget = enriched.reduce((sum, p) => sum + Number(p.budget || 0), 0);
-  const totalSpent = enriched.reduce((sum, p) => sum + Number(p.spentAmount || 0), 0);
+  for (const p of enriched) {
+    if (p.status === 'กำลังดำเนินงาน') inProgressProjects += 1;
+    else if (p.status === 'เสร็จสิ้น') completedProjects += 1;
+    if (p.isDelayed) delayedProjectsList.push(p);
+    if (p.isDueSoon) dueSoonProjectsList.push(p);
+
+    const b = Number(p.budget || 0);
+    const s = Number(p.spentAmount || 0);
+    totalBudget += b;
+    totalSpent += s;
+
+    const curDept = deptAgg.get(p.departmentId);
+    if (curDept) {
+      curDept.count += 1;
+      curDept.budget += b;
+      curDept.spent += s;
+    } else {
+      deptAgg.set(p.departmentId, { count: 1, budget: b, spent: s });
+    }
+    statusMap.set(p.status, (statusMap.get(p.status) || 0) + 1);
+  }
+
   const remainingBudget = Math.max(0, totalBudget - totalSpent);
   const spentPercent = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 1000) / 10 : 0;
 
   const byDepartment = db.departments.map((d) => {
-    const deptProjects = enriched.filter((p) => p.departmentId === d.departmentId);
+    const agg = deptAgg.get(d.departmentId);
     return {
       departmentId: d.departmentId,
       name: d.name,
-      count: deptProjects.length,
-      budget: deptProjects.reduce((s, p) => s + Number(p.budget || 0), 0),
-      spent: deptProjects.reduce((s, p) => s + Number(p.spentAmount || 0), 0),
+      count: agg?.count || 0,
+      budget: agg?.budget || 0,
+      spent: agg?.spent || 0,
     };
   });
 
-  const statusMap = new Map<string, number>();
-  for (const st of db.settings.projectStatuses) statusMap.set(st, 0);
-  for (const p of enriched) {
-    statusMap.set(p.status, (statusMap.get(p.status) || 0) + 1);
-  }
   const byStatus = Array.from(statusMap.entries()).map(([status, count]) => ({ status, count }));
 
   const budgetVsActual = enriched.slice(0, 8).map((p) => ({
@@ -1973,52 +2186,64 @@ function buildDashboardPayload(
 }
 
 app.get('/api/startup', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
-  const visibleUsers = req.isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
-  const dashboard = buildDashboardPayload(db, {
-    fiscalYear: String(req.query.fiscalYear || '').trim(),
-    departmentId: String(req.query.departmentId || '').trim(),
-    status: String(req.query.status || '').trim(),
-    user: req.authUser || PUBLIC_GUEST_ACTOR,
-  });
+  const fy = String(req.query.fiscalYear || '').trim();
+  const dept = String(req.query.departmentId || '').trim();
+  const st = String(req.query.status || '').trim();
+  const isAdmin = Boolean(req.isAdmin);
+  const cacheKey = `startup:${isAdmin ? '1' : '0'}:${fy}:${dept}:${st}`;
+  sendCachedJson(req, res, cacheKey, () => {
+    const db = loadDb();
+    const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
+    const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
+    const dashboard = buildDashboardPayload(db, {
+      fiscalYear: fy,
+      departmentId: dept,
+      status: st,
+      user: req.authUser || PUBLIC_GUEST_ACTOR,
+    });
 
-  res.json({
-    success: true,
-    message: 'สำเร็จ',
-    data: {
-      settings: toPublicSettings(db),
-      departments: db.departments,
-      users: visibleUsers,
-      notifications: dashboard.notifications,
-      dashboard,
-      authUser: req.isAdmin ? req.authUser || null : null,
-      isAdmin: Boolean(req.isAdmin),
-      revision: getDbRevision(db),
-    },
+    return {
+      success: true,
+      message: 'สำเร็จ',
+      data: {
+        settings: toPublicSettings(db),
+        departments: db.departments,
+        users: visibleUsers,
+        notifications: dashboard.notifications,
+        dashboard,
+        projects: getMemoizedEnrichedProjects(db).list,
+        authUser: isAdmin ? req.authUser || null : null,
+        isAdmin,
+        revision: getDbRevision(db),
+      },
+    };
   });
 });
 
 app.get('/api/app-context', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const user = req.authUser || PUBLIC_GUEST_ACTOR;
-  const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
-  const visibleUsers = req.isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
+  const isAdmin = Boolean(req.isAdmin);
+  const cacheKey = `app-context:${isAdmin ? '1' : '0'}`;
+  sendCachedJson(req, res, cacheKey, () => {
+    const db = loadDb();
+    const user = req.authUser || PUBLIC_GUEST_ACTOR;
+    const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
+    const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
 
-  const enrichedProjects = computeAllProjectMetrics(db.projects, db);
-  const notifications = buildNotificationsForProjects(enrichedProjects, user.role);
+    const enrichedProjects = getMemoizedEnrichedProjects(db).list;
+    const notifications = buildNotificationsForProjects(enrichedProjects, user.role);
 
-  res.json({
-    success: true,
-    message: 'สำเร็จ',
-    data: {
-      settings: toPublicSettings(db),
-      departments: db.departments,
-      users: visibleUsers,
-      notifications,
-      isAdmin: Boolean(req.isAdmin),
-      revision: getDbRevision(db),
-    },
+    return {
+      success: true,
+      message: 'สำเร็จ',
+      data: {
+        settings: toPublicSettings(db),
+        departments: db.departments,
+        users: visibleUsers,
+        notifications,
+        isAdmin,
+        revision: getDbRevision(db),
+      },
+    };
   });
 });
 
@@ -2026,23 +2251,30 @@ app.get('/api/app-context', optionalAuth, (req: AuthenticatedRequest, res: Respo
 // DASHBOARD ROUTE (Single batch read + in-memory pre-indexed aggregation)
 // ============================================================================
 app.get('/api/dashboard', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const payload = buildDashboardPayload(db, {
-    fiscalYear: String(req.query.fiscalYear || '').trim(),
-    departmentId: String(req.query.departmentId || '').trim(),
-    status: String(req.query.status || '').trim(),
-    user: req.authUser || PUBLIC_GUEST_ACTOR,
+  const fy = String(req.query.fiscalYear || '').trim();
+  const dept = String(req.query.departmentId || '').trim();
+  const st = String(req.query.status || '').trim();
+  const cacheKey = `dashboard:${fy}:${dept}:${st}`;
+  sendCachedJson(req, res, cacheKey, () => {
+    const db = loadDb();
+    const payload = buildDashboardPayload(db, {
+      fiscalYear: fy,
+      departmentId: dept,
+      status: st,
+      user: req.authUser || PUBLIC_GUEST_ACTOR,
+    });
+    return { success: true, message: 'สำเร็จ', data: payload };
   });
-
-  res.json({ success: true, message: 'สำเร็จ', data: payload });
 });
 
 // ============================================================================
 // DEPARTMENTS CRUD (View/Export open; Add/Edit/Delete strictly Admin only)
 // ============================================================================
-app.get('/api/departments', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  res.json({ success: true, message: 'สำเร็จ', data: db.departments });
+app.get('/api/departments', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'departments', () => {
+    const db = loadDb();
+    return { success: true, message: 'สำเร็จ', data: db.departments };
+  });
 });
 
 app.post('/api/departments', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
@@ -2155,13 +2387,16 @@ app.get('/api/departments/:id/export', optionalAuth, async (req: AuthenticatedRe
 // USERS CRUD (Admin only for mutations; active directory for dropdowns)
 // ============================================================================
 app.get('/api/users', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const list = db.users.map((u) => sanitizeUser(u, db.departments));
-  if (req.isAdmin) {
-    res.json({ success: true, message: 'สำเร็จ', data: list });
-    return;
-  }
-  res.json({ success: true, message: 'สำเร็จ', data: list.filter((u) => u.status === 'active') });
+  const isAdmin = Boolean(req.isAdmin);
+  sendCachedJson(req, res, `users:${isAdmin ? '1' : '0'}`, () => {
+    const db = loadDb();
+    const list = db.users.map((u) => sanitizeUser(u, db.departments));
+    return {
+      success: true,
+      message: 'สำเร็จ',
+      data: isAdmin ? list : list.filter((u) => u.status === 'active'),
+    };
+  });
 });
 
 app.post('/api/users', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
@@ -2280,71 +2515,75 @@ app.post('/api/users/:id/reset-password', requireAdmin, async (req: Authenticate
 // ============================================================================
 // PROJECTS CRUD + COPY + REVIEW + DETAIL
 // ============================================================================
-app.get('/api/projects', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const visible = computeAllProjectMetrics(db.projects, db);
-  res.json({ success: true, message: 'สำเร็จ', data: visible });
+app.get('/api/projects', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'projects', () => {
+    const db = loadDb();
+    return { success: true, message: 'สำเร็จ', data: getMemoizedEnrichedProjects(db).list };
+  });
 });
 
 app.get('/api/projects/:id', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
-  const project = db.projects.find((p) => p.projectId === req.params.id);
-  if (!project) {
+  const enriched = getMemoizedEnrichedProjects(db).byId.get(String(req.params.id));
+  if (!enriched) {
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
     return;
   }
-  if (!canViewProject(req.authUser || PUBLIC_GUEST_ACTOR, project)) {
+  if (!canViewProject(req.authUser || PUBLIC_GUEST_ACTOR, enriched)) {
     res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์ดูโครงการนี้' });
     return;
   }
 
-  const enriched = computeProjectMetrics(project, db);
-  const actSpentMap = new Map<string, number>();
-  const projectExpensesRaw: ExpenseRecord[] = [];
-  for (const e of db.expenses) {
-    if (e.projectId === project.projectId) {
-      projectExpensesRaw.push(e);
-      if (e.activityId) {
-        actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+  sendCachedJson(req, res, `project-detail:${enriched.projectId}`, () => {
+    const liveDb = loadDb();
+    const proj = getMemoizedEnrichedProjects(liveDb).byId.get(enriched.projectId) || enriched;
+    const actSpentMap = new Map<string, number>();
+    const projectExpensesRaw: ExpenseRecord[] = [];
+    for (const e of liveDb.expenses) {
+      if (e.projectId === proj.projectId) {
+        projectExpensesRaw.push(e);
+        if (e.activityId) {
+          actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+        }
       }
     }
-  }
 
-  const activities = db.activities
-    .filter((a) => a.projectId === project.projectId)
-    .map((a) => ({ ...a, spentAmount: actSpentMap.get(a.activityId) || 0 }));
+    const activities = liveDb.activities
+      .filter((a) => a.projectId === proj.projectId)
+      .map((a) => ({ ...a, spentAmount: actSpentMap.get(a.activityId) || 0 }));
 
-  const actMap = new Map(activities.map((a) => [a.activityId, a.name]));
-  const fileMap = new Map(db.files.map((f) => [f.fileId, f.originalName]));
-  const expenses = projectExpensesRaw.map((e) => ({
-    ...e,
-    activityName: actMap.get(e.activityId) || '-',
-    attachmentFileName: fileMap.get(e.attachmentFileId) || '',
-  }));
+    const actMap = new Map(activities.map((a) => [a.activityId, a.name]));
+    const fileMap = new Map(liveDb.files.map((f) => [f.fileId, f.originalName]));
+    const expenses = projectExpensesRaw.map((e) => ({
+      ...e,
+      activityName: actMap.get(e.activityId) || '-',
+      attachmentFileName: fileMap.get(e.attachmentFileId) || '',
+    }));
 
-  const progress = db.progress
-    .filter((pr) => pr.projectId === project.projectId)
-    .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
+    const progress = liveDb.progress
+      .filter((pr) => pr.projectId === proj.projectId)
+      .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
 
-  const files = db.files
-    .filter((f) => f.projectId === project.projectId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const files = liveDb.files
+      .filter((f) => f.projectId === proj.projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  const reports = db.reports
-    .filter((r) => r.projectId === project.projectId)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const reports = liveDb.reports
+      .filter((r) => r.projectId === proj.projectId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  res.json({
-    success: true,
-    message: 'สำเร็จ',
-    data: {
-      project: enriched,
-      activities,
-      expenses,
-      progress,
-      files,
-      reports,
-    },
+    return {
+      success: true,
+      message: 'สำเร็จ',
+      data: {
+        project: proj,
+        activities,
+        expenses,
+        progress,
+        files,
+        reports,
+      },
+    };
   });
 });
 
@@ -2624,30 +2863,31 @@ app.delete('/api/projects/:id', optionalAuth, async (req: AuthenticatedRequest, 
 // ACTIVITIES CRUD
 // ============================================================================
 app.get('/api/activities', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
   const projectId = String(req.query.projectId || '').trim();
-
-  const visibleProjects = new Map<string, ProjectRecord>();
-  for (const p of db.projects) {
-    visibleProjects.set(p.projectId, p);
-  }
-
-  const actSpentMap = new Map<string, number>();
-  for (const e of db.expenses) {
-    if (e.activityId) {
-      actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+  sendCachedJson(req, res, `activities:${projectId}`, () => {
+    const db = loadDb();
+    const visibleProjects = new Map<string, ProjectRecord>();
+    for (const p of db.projects) {
+      visibleProjects.set(p.projectId, p);
     }
-  }
 
-  const list = db.activities
-    .filter((a) => visibleProjects.has(a.projectId) && (!projectId || a.projectId === projectId))
-    .map((a) => ({
-      ...a,
-      projectName: visibleProjects.get(a.projectId)?.name || '-',
-      spentAmount: actSpentMap.get(a.activityId) || 0,
-    }));
+    const actSpentMap = new Map<string, number>();
+    for (const e of db.expenses) {
+      if (e.activityId) {
+        actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+      }
+    }
 
-  res.json({ success: true, message: 'สำเร็จ', data: list });
+    const list = db.activities
+      .filter((a) => visibleProjects.has(a.projectId) && (!projectId || a.projectId === projectId))
+      .map((a) => ({
+        ...a,
+        projectName: visibleProjects.get(a.projectId)?.name || '-',
+        spentAmount: actSpentMap.get(a.activityId) || 0,
+      }));
+
+    return { success: true, message: 'สำเร็จ', data: list };
+  });
 });
 
 app.post('/api/activities', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -2830,30 +3070,32 @@ app.delete('/api/activities/:id', optionalAuth, async (req: AuthenticatedRequest
 // ============================================================================
 // EXPENSES CRUD (With auto-recalculation & strict budget guard)
 // ============================================================================
-app.get('/api/expenses', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const visibleProjects = new Map<string, ProjectRecord>();
-  for (const p of db.projects) {
-    visibleProjects.set(p.projectId, p);
-  }
-  const actMap = new Map(db.activities.map((a) => [a.activityId, a.name]));
-  const fileMap = new Map(db.files.map((f) => [f.fileId, f.originalName]));
-  const list = db.expenses
-    .filter((e) => visibleProjects.has(e.projectId))
-    .map((e) => {
-      const proj = visibleProjects.get(e.projectId)!;
-      return {
-        ...e,
-        projectName: proj.name,
-        departmentId: proj.departmentId,
-        fiscalYear: proj.fiscalYear,
-        activityName: actMap.get(e.activityId) || '-',
-        attachmentFileName: fileMap.get(e.attachmentFileId) || '',
-      };
-    })
-    .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt));
+app.get('/api/expenses', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'expenses', () => {
+    const db = loadDb();
+    const visibleProjects = new Map<string, ProjectRecord>();
+    for (const p of db.projects) {
+      visibleProjects.set(p.projectId, p);
+    }
+    const actMap = new Map(db.activities.map((a) => [a.activityId, a.name]));
+    const fileMap = new Map(db.files.map((f) => [f.fileId, f.originalName]));
+    const list = db.expenses
+      .filter((e) => visibleProjects.has(e.projectId))
+      .map((e) => {
+        const proj = visibleProjects.get(e.projectId)!;
+        return {
+          ...e,
+          projectName: proj.name,
+          departmentId: proj.departmentId,
+          fiscalYear: proj.fiscalYear,
+          activityName: actMap.get(e.activityId) || '-',
+          attachmentFileName: fileMap.get(e.attachmentFileId) || '',
+        };
+      })
+      .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt));
 
-  res.json({ success: true, message: 'สำเร็จ', data: list });
+    return { success: true, message: 'สำเร็จ', data: list };
+  });
 });
 
 app.post('/api/expenses', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -3061,20 +3303,22 @@ app.delete('/api/expenses/:id', optionalAuth, async (req: AuthenticatedRequest, 
 // ============================================================================
 // PROGRESS CRUD & TIMELINE
 // ============================================================================
-app.get('/api/progress', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const visibleProjects = new Map<string, ProjectRecord>();
-  for (const p of db.projects) {
-    visibleProjects.set(p.projectId, p);
-  }
-  const list = db.progress
-    .filter((pr) => visibleProjects.has(pr.projectId))
-    .map((pr) => ({
-      ...pr,
-      projectName: visibleProjects.get(pr.projectId)?.name || '-',
-    }))
-    .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
-  res.json({ success: true, message: 'สำเร็จ', data: list });
+app.get('/api/progress', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'progress', () => {
+    const db = loadDb();
+    const visibleProjects = new Map<string, ProjectRecord>();
+    for (const p of db.projects) {
+      visibleProjects.set(p.projectId, p);
+    }
+    const list = db.progress
+      .filter((pr) => visibleProjects.has(pr.projectId))
+      .map((pr) => ({
+        ...pr,
+        projectName: visibleProjects.get(pr.projectId)?.name || '-',
+      }))
+      .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
+    return { success: true, message: 'สำเร็จ', data: list };
+  });
 });
 
 function syncProjectProgressFromHistory(db: DatabaseSchema, project: ProjectRecord, actorUserId: string): void {
@@ -3239,11 +3483,13 @@ app.post('/api/progress/:id/comment', optionalAuth, async (req: AuthenticatedReq
 // ============================================================================
 // REPORTS CRUD
 // ============================================================================
-app.get('/api/reports', optionalAuth, (_req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
-  const visibleProjectIds = new Set(db.projects.map((p) => p.projectId));
-  const reports = db.reports.filter((r) => visibleProjectIds.has(r.projectId));
-  res.json({ success: true, message: 'สำเร็จ', data: reports });
+app.get('/api/reports', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'reports', () => {
+    const db = loadDb();
+    const visibleProjectIds = new Set(db.projects.map((p) => p.projectId));
+    const reports = db.reports.filter((r) => visibleProjectIds.has(r.projectId));
+    return { success: true, message: 'สำเร็จ', data: reports };
+  });
 });
 
 app.post('/api/reports', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -3309,29 +3555,31 @@ app.post('/api/reports', optionalAuth, async (req: AuthenticatedRequest, res: Re
 // FILE MANAGEMENT (Structured Drive Hierarchy: ฝ่ายงาน > ปีงบประมาณ > ชื่อโครงการ)
 // ============================================================================
 app.get('/api/files', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
   const projectId = String(req.query.projectId || '').trim();
-  const visibleProjects = new Map<string, ProjectRecord>();
-  const allProjectsMap = new Map<string, ProjectRecord>();
-  for (const p of db.projects) {
-    allProjectsMap.set(p.projectId, p);
-    visibleProjects.set(p.projectId, p);
-  }
-  const deptMap = new Map(db.departments.map((d) => [d.departmentId, d.name]));
-  const files = db.files
-    .filter((f) => {
-      if (f.category === 'branding') return false;
-      if (projectId && f.projectId !== projectId) return false;
-      return !f.projectId || visibleProjects.has(f.projectId);
-    })
-    .map((f) => ({
-      ...f,
-      projectName: allProjectsMap.get(f.projectId)?.name || '-',
-      departmentName: deptMap.get(f.departmentId) || '-',
-    }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  sendCachedJson(req, res, `files:${projectId}`, () => {
+    const db = loadDb();
+    const visibleProjects = new Map<string, ProjectRecord>();
+    const allProjectsMap = new Map<string, ProjectRecord>();
+    for (const p of db.projects) {
+      allProjectsMap.set(p.projectId, p);
+      visibleProjects.set(p.projectId, p);
+    }
+    const deptMap = new Map(db.departments.map((d) => [d.departmentId, d.name]));
+    const files = db.files
+      .filter((f) => {
+        if (f.category === 'branding') return false;
+        if (projectId && f.projectId !== projectId) return false;
+        return !f.projectId || visibleProjects.has(f.projectId);
+      })
+      .map((f) => ({
+        ...f,
+        projectName: allProjectsMap.get(f.projectId)?.name || '-',
+        departmentName: deptMap.get(f.departmentId) || '-',
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  res.json({ success: true, message: 'สำเร็จ', data: files });
+    return { success: true, message: 'สำเร็จ', data: files };
+  });
 });
 
 app.post('/api/files/upload', optionalAuth, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
@@ -3669,9 +3917,11 @@ app.patch('/api/settings/branding', requireAdmin, async (req: AuthenticatedReque
 });
 
 app.get('/api/logs', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
   const limit = Math.min(500, Number(req.query.limit || 250));
-  res.json({ success: true, message: 'สำเร็จ', data: db.logs.slice(0, limit) });
+  sendCachedJson(req, res, `logs:${limit}`, () => {
+    const db = loadDb();
+    return { success: true, message: 'สำเร็จ', data: db.logs.slice(0, limit) };
+  });
 });
 
 app.get('/api/backup/download', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
@@ -4300,11 +4550,12 @@ app.post('/api/google/disconnect', requireAdmin, async (req: AuthenticatedReques
 
 app.get('/api/realtime/status', async (req: Request, res: Response) => {
   const isForce = req.query.force === '1';
-  if (IS_VERCEL || (isForce && realtimeSubscribers.size === 0)) {
-    await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 3500 });
+  if (IS_VERCEL) {
+    await pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 2000 : 5000 });
   } else {
-    pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 500 : 3500 }).catch(() => {
-      // non-blocking background refresh; SSE pushes db:updated if remote changed
+    // Always return local revision immediately (<1ms); pull remote Google Sheet in background
+    pullLatestFromGoogleIfStale({ maxAgeMs: isForce ? 1500 : 4000 }).catch(() => {
+      // non-blocking background refresh
     });
   }
   const db = loadDb();

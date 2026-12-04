@@ -28,6 +28,7 @@ import {
   formatThaiDate,
   formatThaiDateTime,
   getCachedApiData,
+  isApiCacheFresh,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -274,7 +275,9 @@ export function ProjectDetailView({
           status: latestReport.status,
         });
       }
-      void loadDetail(true);
+      if (!isApiCacheFresh(`/api/projects/${projectId}`, 3000)) {
+        void loadDetail(true);
+      }
     } else {
       void loadDetail(false);
     }
@@ -521,24 +524,33 @@ export function ProjectDetailView({
         attachmentFileId,
       };
       const res = editingExp
-        ? await apiFetch<ExpenseRecord>(`/api/expenses/${editingExp.expenseId}`, {
-            method: 'PUT',
-            body: JSON.stringify(payload),
-          })
-        : await apiFetch<ExpenseRecord>('/api/expenses', {
-            method: 'POST',
-            body: JSON.stringify(payload),
-          });
+        ? await apiFetch<{ expense?: ExpenseRecord; project?: ProjectRecord } | ExpenseRecord>(
+            `/api/expenses/${editingExp.expenseId}`,
+            {
+              method: 'PUT',
+              body: JSON.stringify(payload),
+            }
+          )
+        : await apiFetch<{ expense?: ExpenseRecord; project?: ProjectRecord } | ExpenseRecord>(
+            '/api/expenses',
+            {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            }
+          );
       if (!res.success) {
         notify('error', 'บันทึกการเบิกจ่ายไม่สำเร็จ', res.message);
         return;
       }
-      const savedExp = res.data;
+      const raw = res.data;
+      const savedExp = raw && 'expense' in raw ? raw.expense : (raw as ExpenseRecord | undefined);
+      const updatedProj = raw && 'project' in raw ? raw.project : undefined;
       if (savedExp) {
         setBundle((prev) =>
           prev
             ? {
                 ...prev,
+                project: updatedProj ?? prev.project,
                 expenses: editingExp
                   ? prev.expenses.map((x) => (x.expenseId === savedExp.expenseId ? savedExp : x))
                   : [savedExp, ...prev.expenses],
@@ -576,10 +588,12 @@ export function ProjectDetailView({
     e.preventDefault();
     setSavingProg(true);
     try {
-      const imageFileIds: string[] = [];
-      const attachmentFileIds: string[] = [];
-      if (progImageFile) imageFileIds.push(await uploadSingleFile(progImageFile, 'image'));
-      if (progDocFile) attachmentFileIds.push(await uploadSingleFile(progDocFile, 'progress'));
+      const [uploadedImageId, uploadedDocId] = await Promise.all([
+        progImageFile ? uploadSingleFile(progImageFile, 'image') : Promise.resolve(''),
+        progDocFile ? uploadSingleFile(progDocFile, 'progress') : Promise.resolve(''),
+      ]);
+      const imageFileIds: string[] = uploadedImageId ? [uploadedImageId] : [];
+      const attachmentFileIds: string[] = uploadedDocId ? [uploadedDocId] : [];
 
       const payload = {
         projectId: project.projectId,
@@ -1489,24 +1503,24 @@ export function ProjectDetailView({
         onClose={() => setActModalOpen(false)}
         title={editingAct ? 'แก้ไขกิจกรรมย่อย' : 'เพิ่มกิจกรรมย่อย'}
       >
-        <form onSubmit={handleSaveActivity} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form onSubmit={handleSaveActivity} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสกิจกรรม</label>
               <input
                 type="text"
                 value={actForm.activityCode}
                 onChange={(e) => setActForm({ ...actForm, activityCode: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="md:col-span-2">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อกิจกรรม *</label>
               <input
                 type="text"
                 value={actForm.name}
                 onChange={(e) => setActForm({ ...actForm, name: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -1514,20 +1528,20 @@ export function ProjectDetailView({
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รายละเอียดกิจกรรม</label>
             <textarea
-              rows={2}
+              rows={3}
               value={actForm.description}
               onChange={(e) => setActForm({ ...actForm, description: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบ</label>
               <input
                 type="text"
                 value={actForm.responsibleName}
                 onChange={(e) => setActForm({ ...actForm, responsibleName: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1536,7 +1550,7 @@ export function ProjectDetailView({
                 type="date"
                 value={actForm.startDate}
                 onChange={(e) => setActForm({ ...actForm, startDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -1546,12 +1560,12 @@ export function ProjectDetailView({
                 type="date"
                 value={actForm.endDate}
                 onChange={(e) => setActForm({ ...actForm, endDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">งบประมาณกิจกรรม (บาท)</label>
               <input
@@ -1560,7 +1574,7 @@ export function ProjectDetailView({
                 step="0.01"
                 value={actForm.budget}
                 onChange={(e) => setActForm({ ...actForm, budget: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
               />
             </div>
             <div>
@@ -1571,15 +1585,15 @@ export function ProjectDetailView({
                 max="100"
                 value={actForm.progressPercent}
                 onChange={(e) => setActForm({ ...actForm, progressPercent: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะ</label>
               <select
                 value={actForm.status}
                 onChange={(e) => setActForm({ ...actForm, status: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 {settings.projectStatuses.map((s) => (
                   <option key={s} value={s}>
@@ -1589,11 +1603,11 @@ export function ProjectDetailView({
               </select>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setActModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setActModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกกิจกรรม
             </button>
           </div>
@@ -1609,15 +1623,15 @@ export function ProjectDetailView({
         title={editingExp ? 'แก้ไขรายการเบิกจ่าย' : 'บันทึกรายการเบิกจ่าย'}
         subtitle={`งบประมาณคงเหลือโครงการ: ${formatCurrency(project.remainingBudget)} บาท`}
       >
-        <form onSubmit={handleSaveExpense} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form onSubmit={handleSaveExpense} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เลขที่รายการ</label>
               <input
                 type="text"
                 value={expForm.itemNo}
                 onChange={(e) => setExpForm({ ...expForm, itemNo: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1626,11 +1640,11 @@ export function ProjectDetailView({
                 type="date"
                 value={expForm.date}
                 onChange={(e) => setExpForm({ ...expForm, date: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">จำนวนเงิน (บาท) *</label>
               <input
                 type="number"
@@ -1638,7 +1652,7 @@ export function ProjectDetailView({
                 step="0.01"
                 value={expForm.amount}
                 onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
                 required
               />
             </div>
@@ -1649,17 +1663,17 @@ export function ProjectDetailView({
               type="text"
               value={expForm.description}
               onChange={(e) => setExpForm({ ...expForm, description: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กิจกรรมย่อย (ถ้ามี)</label>
               <select
                 value={expForm.activityId}
                 onChange={(e) => setExpForm({ ...expForm, activityId: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="">ไม่ระบุ (หักจากงบโครงการโดยตรง)</option>
                 {activities.map((a) => (
@@ -1674,7 +1688,7 @@ export function ProjectDetailView({
               <select
                 value={expForm.category}
                 onChange={(e) => setExpForm({ ...expForm, category: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 {settings.expenseCategories.map((c) => (
                   <option key={c} value={c}>
@@ -1684,14 +1698,14 @@ export function ProjectDetailView({
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เลขที่เอกสาร</label>
               <input
                 type="text"
                 value={expForm.docNo}
                 onChange={(e) => setExpForm({ ...expForm, docNo: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1700,15 +1714,15 @@ export function ProjectDetailView({
                 type="text"
                 value={expForm.requester}
                 onChange={(e) => setExpForm({ ...expForm, requester: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะ</label>
               <select
                 value={expForm.status}
                 onChange={(e) => setExpForm({ ...expForm, status: e.target.value as ExpenseRecord['status'] })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="รออนุมัติ">รออนุมัติ</option>
                 <option value="อนุมัติแล้ว">อนุมัติแล้ว</option>
@@ -1721,14 +1735,14 @@ export function ProjectDetailView({
             <input
               type="file"
               onChange={(e) => setExpUploadFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-[#515D7D]"
+              className="w-full text-xs sm:text-sm text-[#515D7D]"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setExpModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setExpModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกรายการเบิกจ่าย
             </button>
           </div>
@@ -1743,15 +1757,15 @@ export function ProjectDetailView({
         }}
         title={editingProg ? 'แก้ไขความก้าวหน้าโครงการ' : 'บันทึกความก้าวหน้าโครงการ'}
       >
-        <form onSubmit={handleSaveProgress} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form onSubmit={handleSaveProgress} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันที่รายงาน *</label>
               <input
                 type="date"
                 value={progForm.reportDate}
                 onChange={(e) => setProgForm({ ...progForm, reportDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -1763,7 +1777,7 @@ export function ProjectDetailView({
                 max="100"
                 value={progForm.progressPercent}
                 onChange={(e) => setProgForm({ ...progForm, progressPercent: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
                 required
               />
             </div>
@@ -1771,10 +1785,10 @@ export function ProjectDetailView({
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รายละเอียดการดำเนินงาน *</label>
             <textarea
-              rows={2}
+              rows={3}
               value={progForm.detail}
               onChange={(e) => setProgForm({ ...progForm, detail: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
@@ -1784,17 +1798,17 @@ export function ProjectDetailView({
               rows={2}
               value={progForm.achievement}
               onChange={(e) => setProgForm({ ...progForm, achievement: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปัญหา / อุปสรรค</label>
               <textarea
                 rows={2}
                 value={progForm.problem}
                 onChange={(e) => setProgForm({ ...progForm, problem: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1803,32 +1817,32 @@ export function ProjectDetailView({
                 rows={2}
                 value={progForm.solution}
                 onChange={(e) => setProgForm({ ...progForm, solution: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">แนบรูปภาพกิจกรรม</label>
-              <input type="file" accept="image/*" onChange={(e) => setProgImageFile(e.target.files?.[0] || null)} className="text-xs" />
+              <input type="file" accept="image/*" onChange={(e) => setProgImageFile(e.target.files?.[0] || null)} className="w-full text-xs sm:text-sm text-[#515D7D]" />
             </div>
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">แนบเอกสารประกอบ</label>
-              <input type="file" onChange={(e) => setProgDocFile(e.target.files?.[0] || null)} className="text-xs" />
+              <input type="file" onChange={(e) => setProgDocFile(e.target.files?.[0] || null)} className="w-full text-xs sm:text-sm text-[#515D7D]" />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => {
                 setProgModalOpen(false);
                 setEditingProg(null);
               }}
-              className="btn-pastel btn-secondary px-4 py-2 text-sm"
+              className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto"
             >
               ยกเลิก
             </button>
-            <button type="submit" disabled={savingProg} className="btn-pastel btn-teal px-5 py-2 text-sm">
+            <button type="submit" disabled={savingProg} className="btn-pastel btn-teal min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               {savingProg ? 'กำลังบันทึก...' : editingProg ? 'บันทึกการแก้ไข' : 'บันทึกความก้าวหน้า'}
             </button>
           </div>
@@ -1842,8 +1856,8 @@ export function ProjectDetailView({
         subtitle="ปรับปรุงรายละเอียด งบประมาณ ระยะเวลา และสถานะโครงการ"
         maxWidth="max-w-4xl"
       >
-        <form onSubmit={handleSaveProject} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form onSubmit={handleSaveProject} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสโครงการ *</label>
               <input
@@ -2009,7 +2023,7 @@ export function ProjectDetailView({
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันเริ่มต้น *</label>
               <input
@@ -2119,11 +2133,11 @@ export function ProjectDetailView({
               />
             </div>
           </div>
-          <div className="sticky bottom-0 bg-white flex justify-end gap-2 pt-3 pb-1 border-t border-[#DFD9C8]">
-            <button type="button" onClick={() => setEditProjModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setEditProjModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" disabled={savingProject} className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" disabled={savingProject} className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               {savingProject ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
             </button>
           </div>
@@ -2143,9 +2157,9 @@ export function ProjectDetailView({
         {previewUrl && previewFile && (
           <div className="space-y-4">
             {previewFile.mimeType.startsWith('image/') ? (
-              <img src={previewUrl} alt={previewFile.originalName} className="max-h-[calc(100dvh-10rem)] mx-auto rounded-2xl object-contain" />
+              <img src={previewUrl} alt={previewFile.originalName} className="w-auto h-auto mx-auto rounded-2xl" />
             ) : previewFile.mimeType === 'application/pdf' ? (
-              <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[calc(100dvh-10rem)] rounded-xl border border-[#DFD9C8]" />
+              <iframe src={previewUrl} title={previewFile.originalName} className="w-full min-h-[78dvh] h-[82dvh] rounded-xl border border-[#DFD9C8]" />
             ) : (
               <div className="text-center py-10 space-y-3">
                 <p className="text-sm text-[#515D7D]">ไม่สามารถแสดงตัวอย่างไฟล์ประเภทนี้ในเบราว์เซอร์ได้โดยตรง</p>

@@ -379,14 +379,14 @@ export function ActivitiesView({
       )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'แก้ไขกิจกรรม' : 'เพิ่มกิจกรรมย่อย'}>
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">โครงการ *</label>
             <select
               value={form.projectId}
               disabled={Boolean(editing)}
               onChange={(e) => setForm({ ...form, projectId: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             >
               <option value="">เลือกโครงการ</option>
@@ -397,35 +397,35 @@ export function ActivitiesView({
               ))}
             </select>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสกิจกรรม</label>
               <input
                 type="text"
                 value={form.activityCode}
                 onChange={(e) => setForm({ ...form, activityCode: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div className="md:col-span-2">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อกิจกรรม *</label>
               <input
                 type="text"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบ</label>
               <input
                 type="text"
                 value={form.responsibleName}
                 onChange={(e) => setForm({ ...form, responsibleName: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -434,7 +434,7 @@ export function ActivitiesView({
                 type="date"
                 value={form.startDate}
                 onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -444,12 +444,12 @@ export function ActivitiesView({
                 type="date"
                 value={form.endDate}
                 onChange={(e) => setForm({ ...form, endDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">งบประมาณ (บาท)</label>
               <input
@@ -458,7 +458,7 @@ export function ActivitiesView({
                 step="0.01"
                 value={form.budget}
                 onChange={(e) => setForm({ ...form, budget: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
               />
             </div>
             <div>
@@ -469,15 +469,15 @@ export function ActivitiesView({
                 max="100"
                 value={form.progressPercent}
                 onChange={(e) => setForm({ ...form, progressPercent: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะ</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 {settings.projectStatuses.map((s) => (
                   <option key={s} value={s}>
@@ -516,11 +516,11 @@ export function ActivitiesView({
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" disabled={saving} className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" disabled={saving} className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               {saving ? 'กำลังบันทึก...' : 'บันทึกกิจกรรม'}
             </button>
           </div>
@@ -826,16 +826,29 @@ export function ExpensesView({
       }
       const payload = { ...form, amount: Number(form.amount), attachmentFileId };
       const res = editing
-        ? await apiFetch<ExpenseRecord>(`/api/expenses/${editing.expenseId}`, { method: 'PUT', body: JSON.stringify(payload) })
-        : await apiFetch<ExpenseRecord>('/api/expenses', { method: 'POST', body: JSON.stringify(payload) });
+        ? await apiFetch<{ expense?: ExpenseRecord; project?: ProjectRecord } | ExpenseRecord>(
+            `/api/expenses/${editing.expenseId}`,
+            { method: 'PUT', body: JSON.stringify(payload) }
+          )
+        : await apiFetch<{ expense?: ExpenseRecord; project?: ProjectRecord } | ExpenseRecord>(
+            '/api/expenses',
+            { method: 'POST', body: JSON.stringify(payload) }
+          );
       if (!res.success) {
         notify('error', 'บันทึกรายการเบิกจ่ายไม่สำเร็จ', res.message);
         return;
       }
-      const saved = res.data;
+      const raw = res.data;
+      const saved = raw && 'expense' in raw ? raw.expense : (raw as ExpenseRecord | undefined);
+      const updatedProj = raw && 'project' in raw ? raw.project : undefined;
       if (saved) {
         setExpenses((prev) =>
           editing ? prev.map((x) => (x.expenseId === saved.expenseId ? saved : x)) : [saved, ...prev]
+        );
+      }
+      if (updatedProj) {
+        setProjects((prev) =>
+          prev.map((p) => (p.projectId === updatedProj.projectId ? updatedProj : p))
         );
       }
       setModalOpen(false);
@@ -1082,15 +1095,15 @@ export function ExpensesView({
         title={editing ? 'แก้ไขรายการเบิกจ่าย' : 'บันทึกรายการเบิกจ่าย'}
         subtitle={selectedProj ? `งบคงเหลือของโครงการ: ${formatCurrency(selectedProj.remainingBudget)} บาท` : undefined}
       >
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">โครงการ *</label>
               <select
                 value={form.projectId}
                 disabled={Boolean(editing)}
                 onChange={(e) => setForm({ ...form, projectId: e.target.value, activityId: '' })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               >
                 <option value="">เลือกโครงการ</option>
@@ -1106,7 +1119,7 @@ export function ExpensesView({
               <select
                 value={form.activityId}
                 onChange={(e) => setForm({ ...form, activityId: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="">หักจากงบโครงการโดยตรง</option>
                 {projectActivities.map((a) => (
@@ -1117,14 +1130,14 @@ export function ExpensesView({
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">เลขที่รายการ</label>
               <input
                 type="text"
                 value={form.itemNo}
                 onChange={(e) => setForm({ ...form, itemNo: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1133,11 +1146,11 @@ export function ExpensesView({
                 type="date"
                 value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">จำนวนเงิน (บาท) *</label>
               <input
                 type="number"
@@ -1145,7 +1158,7 @@ export function ExpensesView({
                 step="0.01"
                 value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
                 required
               />
             </div>
@@ -1156,17 +1169,17 @@ export function ExpensesView({
               type="text"
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ประเภทค่าใช้จ่าย</label>
               <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 {settings.expenseCategories.map((c) => (
                   <option key={c} value={c}>
@@ -1181,15 +1194,15 @@ export function ExpensesView({
                 type="text"
                 value={form.docNo}
                 onChange={(e) => setForm({ ...form, docNo: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">สถานะ</label>
               <select
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value as ExpenseRecord['status'] })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               >
                 <option value="รออนุมัติ">รออนุมัติ</option>
                 <option value="อนุมัติแล้ว">อนุมัติแล้ว</option>
@@ -1197,14 +1210,14 @@ export function ExpensesView({
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้ขอเบิก</label>
               <input
                 type="text"
                 value={form.requester}
                 onChange={(e) => setForm({ ...form, requester: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1213,19 +1226,19 @@ export function ExpensesView({
                 type="text"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">แนบหลักฐานการเบิกจ่าย</label>
-            <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="text-xs" />
+            <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="w-full text-xs sm:text-sm text-[#515D7D]" />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" disabled={saving} className="btn-pastel btn-success px-5 py-2 text-sm">
+            <button type="submit" disabled={saving} className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               {saving ? 'กำลังบันทึก...' : 'บันทึกรายการ'}
             </button>
           </div>
@@ -1511,14 +1524,14 @@ export function ProgressView({
         }}
         title={editingProgress ? 'แก้ไขความก้าวหน้าโครงการ' : 'บันทึกความก้าวหน้าโครงการ'}
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">โครงการ *</label>
             <select
               value={form.projectId}
               disabled={Boolean(editingProgress)}
               onChange={(e) => setForm({ ...form, projectId: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             >
               <option value="">เลือกโครงการ</option>
@@ -1529,14 +1542,14 @@ export function ProgressView({
               ))}
             </select>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันที่รายงาน *</label>
               <input
                 type="date"
                 value={form.reportDate}
                 onChange={(e) => setForm({ ...form, reportDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
                 required
               />
             </div>
@@ -1548,17 +1561,17 @@ export function ProgressView({
                 max="100"
                 value={form.progressPercent}
                 onChange={(e) => setForm({ ...form, progressPercent: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm tabular-nums"
               />
             </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รายละเอียดการดำเนินงาน *</label>
             <textarea
-              rows={2}
+              rows={3}
               value={form.detail}
               onChange={(e) => setForm({ ...form, detail: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             />
           </div>
@@ -1568,17 +1581,17 @@ export function ProgressView({
               rows={2}
               value={form.achievement}
               onChange={(e) => setForm({ ...form, achievement: e.target.value })}
-              className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ปัญหา / อุปสรรค</label>
               <textarea
                 rows={2}
                 value={form.problem}
                 onChange={(e) => setForm({ ...form, problem: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
             <div>
@@ -1587,22 +1600,22 @@ export function ProgressView({
                 rows={2}
                 value={form.solution}
                 onChange={(e) => setForm({ ...form, solution: e.target.value })}
-                className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => {
                 setModalOpen(false);
                 setEditingProgress(null);
               }}
-              className="btn-pastel btn-secondary px-4 py-2 text-sm"
+              className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto"
             >
               ยกเลิก
             </button>
-            <button type="submit" disabled={saving} className="btn-pastel btn-teal px-5 py-2 text-sm">
+            <button type="submit" disabled={saving} className="btn-pastel btn-teal min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               {saving ? 'กำลังบันทึก...' : editingProgress ? 'บันทึกการแก้ไข' : 'บันทึกความก้าวหน้า'}
             </button>
           </div>
@@ -1610,19 +1623,19 @@ export function ProgressView({
       </Modal>
 
       <Modal open={Boolean(commentTarget)} onClose={() => setCommentTarget(null)} title="ให้ความเห็นตรวจความก้าวหน้า">
-        <form onSubmit={handleSaveComment} className="space-y-4">
+        <form onSubmit={handleSaveComment} className="space-y-4 w-full min-w-0">
           <textarea
-            rows={4}
+            rows={5}
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
             placeholder="ระบุความคิดเห็นหรือข้อเสนอแนะจากหัวหน้าฝ่าย..."
-            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
           />
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCommentTarget(null)} className="btn-pastel btn-secondary px-4 py-2 text-sm">
+          <div className="flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button type="button" onClick={() => setCommentTarget(null)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-teal px-5 py-2 text-sm">
+            <button type="submit" className="btn-pastel btn-teal min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
               บันทึกความคิดเห็น
             </button>
           </div>
@@ -1878,9 +1891,9 @@ export function FilesView({
       >
         {previewUrl && previewFile && (
           previewFile.mimeType.startsWith('image/') ? (
-            <img src={previewUrl} alt={previewFile.originalName} className="max-h-[calc(100dvh-10rem)] mx-auto rounded-2xl object-contain" />
+            <img src={previewUrl} alt={previewFile.originalName} className="w-auto h-auto mx-auto rounded-2xl" />
           ) : previewFile.mimeType === 'application/pdf' ? (
-            <iframe src={previewUrl} title={previewFile.originalName} className="w-full h-[calc(100dvh-10rem)] rounded-xl border border-[#DFD9C8]" />
+            <iframe src={previewUrl} title={previewFile.originalName} className="w-full min-h-[78dvh] h-[82dvh] rounded-xl border border-[#DFD9C8]" />
           ) : (
             <div className="text-center py-10 space-y-3">
               <p className="text-sm text-[#515D7D]">กรุณาดาวน์โหลดเพื่อเปิดไฟล์เอกสารชนิดนี้</p>
