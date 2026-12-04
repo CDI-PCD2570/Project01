@@ -616,9 +616,6 @@ export default function App() {
                 <p className="font-mitr font-semibold text-sm truncate text-[#F3F0E6]">
                   {settings.systemName}
                 </p>
-                <p className="text-[11px] truncate text-[#F3F0E6]/70">
-                  ปีงบประมาณ {settings.defaultFiscalYear}
-                </p>
               </div>
             </div>
           )}

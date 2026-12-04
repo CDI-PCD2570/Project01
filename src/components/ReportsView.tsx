@@ -123,7 +123,7 @@ export function ReportsView({
         setFormState({
           reportId: '',
           title: `รายงานผลการดำเนินงาน ${res.data.project.name}`,
-          docNumber: `ศธ 04000/${res.data.project.projectCode}`,
+          docNumber: '',
           summary: '',
           kpiResult: res.data.project.kpi || '',
           problems: '',
@@ -385,7 +385,7 @@ export function ReportsView({
                 <p className="text-xs text-[#555]">{settings.address}</p>
               </div>
               <div className="text-right text-xs tabular-nums">
-                <p className="font-semibold">ที่ {form.docNumber || '-'}</p>
+                <p className="font-semibold">ที่ {form.docNumber}</p>
                 <p>ปีงบประมาณ {detail.project.fiscalYear}</p>
               </div>
             </div>

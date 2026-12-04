@@ -1405,7 +1405,6 @@ export function ProjectDetailView({
                   type="text"
                   value={reportForm.docNumber}
                   onChange={(e) => setReportForm({ ...reportForm, docNumber: e.target.value })}
-                  placeholder="เช่น ศธ 04000/123"
                   className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 />
               </div>

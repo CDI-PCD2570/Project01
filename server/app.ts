@@ -3532,7 +3532,7 @@ app.post('/api/reports', optionalAuth, async (req: AuthenticatedRequest, res: Re
     reportId: generateId('RPT'),
     projectId,
     title: String(b.title || `รายงานผลการดำเนินงาน${project.name}`).trim(),
-    docNumber: String(b.docNumber || `ศธ 04000/${db.reports.length + 1}`).trim(),
+    docNumber: String(b.docNumber || '').trim(),
     summary: String(b.summary || '').trim(),
     kpiResult: String(b.kpiResult || '').trim(),
     problems: String(b.problems || '').trim(),
