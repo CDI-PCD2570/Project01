@@ -61,6 +61,8 @@ export function ProjectDetailView({
   settings,
   departments = [],
   users = [],
+  isUnlocked = false,
+  onRequireUnlock,
   onBack,
   onOpenReportPrint,
   notify,
@@ -70,10 +72,19 @@ export function ProjectDetailView({
   settings: PublicSettings;
   departments?: DepartmentRecord[];
   users?: UserRecord[];
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   onBack: () => void;
   onOpenReportPrint: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
   const [bundle, setBundle] = useState<ProjectDetailBundle | null>(
     () => getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`) ?? null
   );
@@ -313,32 +324,34 @@ export function ProjectDetailView({
     isOpenMode || (user.role === 'head' && project.departmentId === user.departmentId);
 
   const openEditProjectModal = () => {
-    setProjForm({
-      projectCode: project.projectCode,
-      name: project.name,
-      fiscalYear: project.fiscalYear,
-      planName: project.planName,
-      departmentId: project.departmentId,
-      responsibleUserId: project.responsibleUserId,
-      responsibleName: project.responsibleName,
-      coResponsible: project.coResponsible,
-      rationale: project.rationale,
-      objectives: project.objectives,
-      quantitativeTarget: project.quantitativeTarget,
-      qualitativeTarget: project.qualitativeTarget,
-      targetGroup: project.targetGroup,
-      location: project.location,
-      startDate: project.startDate,
-      endDate: project.endDate,
-      budget: String(project.budget),
-      budgetSource: project.budgetSource,
-      kpi: project.kpi,
-      expectedOutcome: project.expectedOutcome,
-      status: project.status,
-      progressPercent: String(project.progressPercent),
-      notes: project.notes,
+    runProtected(() => {
+      setProjForm({
+        projectCode: project.projectCode,
+        name: project.name,
+        fiscalYear: project.fiscalYear,
+        planName: project.planName,
+        departmentId: project.departmentId,
+        responsibleUserId: project.responsibleUserId,
+        responsibleName: project.responsibleName,
+        coResponsible: project.coResponsible,
+        rationale: project.rationale,
+        objectives: project.objectives,
+        quantitativeTarget: project.quantitativeTarget,
+        qualitativeTarget: project.qualitativeTarget,
+        targetGroup: project.targetGroup,
+        location: project.location,
+        startDate: project.startDate,
+        endDate: project.endDate,
+        budget: String(project.budget),
+        budgetSource: project.budgetSource,
+        kpi: project.kpi,
+        expectedOutcome: project.expectedOutcome,
+        status: project.status,
+        progressPercent: String(project.progressPercent),
+        notes: project.notes,
+      });
+      setEditProjModalOpen(true);
     });
-    setEditProjModalOpen(true);
   };
 
   const handleSaveProject = async (e: React.FormEvent) => {
@@ -383,8 +396,7 @@ export function ProjectDetailView({
     }
   };
 
-  const handleSaveReview = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveReview = async () => {
     setSavingReview(true);
     try {
       const res = await apiFetch(`/api/projects/${project.projectId}/review`, {
@@ -411,41 +423,52 @@ export function ProjectDetailView({
     }
   };
 
+  const handleSaveReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    runProtected(() => {
+      void executeSaveReview();
+    });
+  };
+
   // Activity handlers
   const openAddActivity = () => {
-    setEditingAct(null);
-    setActForm({
-      activityCode: `${project.projectCode}-A${activities.length + 1}`,
-      name: '',
-      description: '',
-      responsibleName: project.responsibleName || user.fullName,
-      startDate: project.startDate,
-      endDate: project.endDate,
-      budget: '0',
-      result: '',
-      progressPercent: '0',
-      status: 'กำลังดำเนินงาน',
-      notes: '',
+    runProtected(() => {
+      setEditingAct(null);
+      setActForm({
+        activityCode: `${project.projectCode}-A${activities.length + 1}`,
+        name: '',
+        description: '',
+        responsibleName: project.responsibleName || user.fullName,
+        startDate: project.startDate,
+        endDate: project.endDate,
+        budget: '0',
+        result: '',
+        progressPercent: '0',
+        status: 'กำลังดำเนินงาน',
+        notes: '',
+      });
+      setActModalOpen(true);
     });
-    setActModalOpen(true);
   };
 
   const openEditActivity = (act: ActivityRecord) => {
-    setEditingAct(act);
-    setActForm({
-      activityCode: act.activityCode,
-      name: act.name,
-      description: act.description,
-      responsibleName: act.responsibleName,
-      startDate: act.startDate,
-      endDate: act.endDate,
-      budget: String(act.budget),
-      result: act.result,
-      progressPercent: String(act.progressPercent),
-      status: act.status,
-      notes: act.notes,
+    runProtected(() => {
+      setEditingAct(act);
+      setActForm({
+        activityCode: act.activityCode,
+        name: act.name,
+        description: act.description,
+        responsibleName: act.responsibleName,
+        startDate: act.startDate,
+        endDate: act.endDate,
+        budget: String(act.budget),
+        result: act.result,
+        progressPercent: String(act.progressPercent),
+        status: act.status,
+        notes: act.notes,
+      });
+      setActModalOpen(true);
     });
-    setActModalOpen(true);
   };
 
   const handleSaveActivity = async (e: React.FormEvent) => {
@@ -659,6 +682,11 @@ export function ProjectDetailView({
 
   // File handlers
   const handleDirectFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isUnlocked && onRequireUnlock) {
+      e.target.value = '';
+      onRequireUnlock();
+      return;
+    }
     const picked = e.target.files?.[0];
     if (!picked) return;
     setUploadingFile(true);
@@ -711,8 +739,7 @@ export function ProjectDetailView({
   };
 
   // Report handler
-  const handleSaveReport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSaveReport = async () => {
     setSavingReport(true);
     try {
       const res = await apiFetch<ReportRecord>('/api/reports', {
@@ -737,6 +764,13 @@ export function ProjectDetailView({
     } finally {
       setSavingReport(false);
     }
+  };
+
+  const handleSaveReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    runProtected(() => {
+      void executeSaveReport();
+    });
   };
 
   const tabItems: { id: typeof tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -1005,7 +1039,7 @@ export function ProjectDetailView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDeleteActTarget(act)}
+                              onClick={() => runProtected(() => setDeleteActTarget(act))}
                               className="btn-pastel btn-danger p-1.5"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1081,24 +1115,26 @@ export function ProjectDetailView({
             {canMutate && (
               <button
                 type="button"
-                onClick={() => {
-                  setEditingExp(null);
-                  setExpUploadFile(null);
-                  setExpForm({
-                    activityId: '',
-                    itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
-                    date: new Date().toISOString().slice(0, 10),
-                    description: '',
-                    category: settings.expenseCategories[0] || 'ค่าวัสดุ',
-                    amount: '',
-                    docNo: '',
-                    requester: user.fullName,
-                    status: 'เบิกจ่ายแล้ว',
-                    notes: '',
-                    attachmentFileId: '',
-                  });
-                  setExpModalOpen(true);
-                }}
+                onClick={() =>
+                  runProtected(() => {
+                    setEditingExp(null);
+                    setExpUploadFile(null);
+                    setExpForm({
+                      activityId: '',
+                      itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
+                      date: new Date().toISOString().slice(0, 10),
+                      description: '',
+                      category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+                      amount: '',
+                      docNo: '',
+                      requester: user.fullName,
+                      status: 'เบิกจ่ายแล้ว',
+                      notes: '',
+                      attachmentFileId: '',
+                    });
+                    setExpModalOpen(true);
+                  })
+                }
                 className="btn-pastel btn-primary px-4 py-2 text-xs"
               >
                 <Plus className="w-4 h-4" />
@@ -1150,31 +1186,33 @@ export function ProjectDetailView({
                           <div className="flex justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingExp(exp);
-                                setExpUploadFile(null);
-                                setExpForm({
-                                  activityId: exp.activityId,
-                                  itemNo: exp.itemNo,
-                                  date: exp.date,
-                                  description: exp.description,
-                                  category: exp.category,
-                                  amount: String(exp.amount),
-                                  docNo: exp.docNo,
-                                  requester: exp.requester,
-                                  status: exp.status,
-                                  notes: exp.notes,
-                                  attachmentFileId: exp.attachmentFileId,
-                                });
-                                setExpModalOpen(true);
-                              }}
+                              onClick={() =>
+                                runProtected(() => {
+                                  setEditingExp(exp);
+                                  setExpUploadFile(null);
+                                  setExpForm({
+                                    activityId: exp.activityId,
+                                    itemNo: exp.itemNo,
+                                    date: exp.date,
+                                    description: exp.description,
+                                    category: exp.category,
+                                    amount: String(exp.amount),
+                                    docNo: exp.docNo,
+                                    requester: exp.requester,
+                                    status: exp.status,
+                                    notes: exp.notes,
+                                    attachmentFileId: exp.attachmentFileId,
+                                  });
+                                  setExpModalOpen(true);
+                                })
+                              }
                               className="btn-pastel btn-warning p-1.5"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDeleteExpTarget(exp)}
+                              onClick={() => runProtected(() => setDeleteExpTarget(exp))}
                               className="btn-pastel btn-danger p-1.5"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1202,20 +1240,22 @@ export function ProjectDetailView({
             {canMutate && (
               <button
                 type="button"
-                onClick={() => {
-                  setEditingProg(null);
-                  setProgForm({
-                    reportDate: new Date().toISOString().slice(0, 10),
-                    detail: '',
-                    achievement: '',
-                    problem: '',
-                    solution: '',
-                    progressPercent: String(project.progressPercent),
-                  });
-                  setProgImageFile(null);
-                  setProgDocFile(null);
-                  setProgModalOpen(true);
-                }}
+                onClick={() =>
+                  runProtected(() => {
+                    setEditingProg(null);
+                    setProgForm({
+                      reportDate: new Date().toISOString().slice(0, 10),
+                      detail: '',
+                      achievement: '',
+                      problem: '',
+                      solution: '',
+                      progressPercent: String(project.progressPercent),
+                    });
+                    setProgImageFile(null);
+                    setProgDocFile(null);
+                    setProgModalOpen(true);
+                  })
+                }
                 className="btn-pastel btn-teal px-4 py-2 text-xs"
               >
                 <Plus className="w-4 h-4" />
@@ -1244,20 +1284,22 @@ export function ProjectDetailView({
                         <>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingProg(pr);
-                              setProgForm({
-                                reportDate: pr.reportDate,
-                                detail: pr.detail,
-                                achievement: pr.achievement || '',
-                                problem: pr.problem || '',
-                                solution: pr.solution || '',
-                                progressPercent: String(pr.progressPercent),
-                              });
-                              setProgImageFile(null);
-                              setProgDocFile(null);
-                              setProgModalOpen(true);
-                            }}
+                            onClick={() =>
+                              runProtected(() => {
+                                setEditingProg(pr);
+                                setProgForm({
+                                  reportDate: pr.reportDate,
+                                  detail: pr.detail,
+                                  achievement: pr.achievement || '',
+                                  problem: pr.problem || '',
+                                  solution: pr.solution || '',
+                                  progressPercent: String(pr.progressPercent),
+                                });
+                                setProgImageFile(null);
+                                setProgDocFile(null);
+                                setProgModalOpen(true);
+                              })
+                            }
                             className="btn-pastel btn-warning p-1.5"
                             title="แก้ไขความก้าวหน้า"
                           >
@@ -1265,7 +1307,7 @@ export function ProjectDetailView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setDeleteProgTarget(pr)}
+                            onClick={() => runProtected(() => setDeleteProgTarget(pr))}
                             className="btn-pastel btn-danger p-1.5"
                             title="ลบความก้าวหน้า"
                           >
@@ -1302,7 +1344,15 @@ export function ProjectDetailView({
               </p>
             </div>
             {canMutate && (
-              <label className="btn-pastel btn-teal px-4 py-2 text-xs cursor-pointer">
+              <label
+                onClick={(e) => {
+                  if (!isUnlocked && onRequireUnlock) {
+                    e.preventDefault();
+                    onRequireUnlock();
+                  }
+                }}
+                className="btn-pastel btn-teal px-4 py-2 text-xs cursor-pointer"
+              >
                 <Upload className="w-4 h-4" />
                 {uploadingFile ? 'กำลังอัปโหลด...' : 'อัปโหลดไฟล์'}
                 <input type="file" className="hidden" disabled={uploadingFile} onChange={handleDirectFileUpload} />
@@ -1353,7 +1403,7 @@ export function ProjectDetailView({
                     {canMutate && (
                       <button
                         type="button"
-                        onClick={() => setDeleteFileTarget(f)}
+                        onClick={() => runProtected(() => setDeleteFileTarget(f))}
                         className="btn-pastel btn-danger p-1.5"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

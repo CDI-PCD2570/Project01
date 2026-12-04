@@ -62,6 +62,8 @@ export function ProjectsView({
   settings,
   departments,
   users,
+  isUnlocked = false,
+  onRequireUnlock,
   onOpenProject,
   notify,
 }: {
@@ -69,9 +71,19 @@ export function ProjectsView({
   settings: PublicSettings;
   departments: DepartmentRecord[];
   users: UserRecord[];
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
+  void isUnlocked;
   const [projects, setProjects] = useState<ProjectRecord[]>(
     () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
   );
@@ -167,39 +179,43 @@ export function ProjectsView({
   };
 
   const openCreateModal = () => {
-    setEditingProject(null);
-    setForm(buildInitialForm());
-    setFormOpen(true);
+    runProtected(() => {
+      setEditingProject(null);
+      setForm(buildInitialForm());
+      setFormOpen(true);
+    });
   };
 
   const openEditModal = (p: ProjectRecord) => {
-    setEditingProject(p);
-    setForm({
-      projectCode: p.projectCode,
-      name: p.name,
-      fiscalYear: p.fiscalYear,
-      planName: p.planName,
-      departmentId: p.departmentId,
-      responsibleUserId: p.responsibleUserId,
-      responsibleName: p.responsibleName,
-      coResponsible: p.coResponsible,
-      rationale: p.rationale,
-      objectives: p.objectives,
-      quantitativeTarget: p.quantitativeTarget,
-      qualitativeTarget: p.qualitativeTarget,
-      targetGroup: p.targetGroup,
-      location: p.location,
-      startDate: p.startDate,
-      endDate: p.endDate,
-      budget: String(p.budget),
-      budgetSource: p.budgetSource,
-      kpi: p.kpi,
-      expectedOutcome: p.expectedOutcome,
-      status: p.status,
-      progressPercent: String(p.progressPercent),
-      notes: p.notes,
+    runProtected(() => {
+      setEditingProject(p);
+      setForm({
+        projectCode: p.projectCode,
+        name: p.name,
+        fiscalYear: p.fiscalYear,
+        planName: p.planName,
+        departmentId: p.departmentId,
+        responsibleUserId: p.responsibleUserId,
+        responsibleName: p.responsibleName,
+        coResponsible: p.coResponsible,
+        rationale: p.rationale,
+        objectives: p.objectives,
+        quantitativeTarget: p.quantitativeTarget,
+        qualitativeTarget: p.qualitativeTarget,
+        targetGroup: p.targetGroup,
+        location: p.location,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        budget: String(p.budget),
+        budgetSource: p.budgetSource,
+        kpi: p.kpi,
+        expectedOutcome: p.expectedOutcome,
+        status: p.status,
+        progressPercent: String(p.progressPercent),
+        notes: p.notes,
+      });
+      setFormOpen(true);
     });
-    setFormOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -255,7 +271,7 @@ export function ProjectsView({
     }
   };
 
-  const handleCopy = async (p: ProjectRecord) => {
+  const executeCopy = async (p: ProjectRecord) => {
     try {
       const res = await apiFetch<ProjectRecord>(`/api/projects/${p.projectId}/copy`, { method: 'POST' });
       if (!res.success) {
@@ -270,6 +286,12 @@ export function ProjectsView({
     } catch {
       notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถคัดลอกโครงการได้');
     }
+  };
+
+  const handleCopy = (p: ProjectRecord) => {
+    runProtected(() => {
+      void executeCopy(p);
+    });
   };
 
   const handleDelete = async () => {
@@ -658,7 +680,7 @@ export function ProjectsView({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setDeleteTarget(p)}
+                                  onClick={() => runProtected(() => setDeleteTarget(p))}
                                   className="btn-pastel btn-danger p-1.5"
                                   title="ลบโครงการ"
                                 >

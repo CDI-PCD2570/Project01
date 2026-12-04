@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Building2,
@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Lock,
+  LockOpen,
   Menu,
   Receipt,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
   apiFetch,
   getAuthToken,
   preloadApiGet,
+  setAuthToken,
   setCachedApiData,
 } from './lib/api';
 import {
@@ -34,8 +36,8 @@ import {
   stopRealtimeSync,
 } from './lib/realtime';
 import type { DashboardData, DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from './types';
-import { LoginView } from './components/LoginView';
-import { ConfirmationModal, LoadingOverlay, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
+import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
+import { ConfirmationModal, LoadingOverlay, Modal, SkeletonCards, SkeletonTable, ToastContainer } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
@@ -359,9 +361,24 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+  const pendingUnlockActionRef = useRef<(() => void) | null>(null);
 
   const protectedUnlocked = Boolean(unlockedActor);
   const activeActor = unlockedActor || PUBLIC_USER;
+
+  const requestUnlock = useCallback(
+    (onUnlocked?: () => void): boolean => {
+      if (protectedUnlocked) {
+        onUnlocked?.();
+        return true;
+      }
+      pendingUnlockActionRef.current = onUnlocked ?? null;
+      setUnlockModalOpen(true);
+      return false;
+    },
+    [protectedUnlocked]
+  );
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -501,10 +518,28 @@ export default function App() {
   const handlePasscodeUnlocked = async (user: UserRecord, latestSettings: PublicSettings) => {
     setUnlockedActor(user);
     setSettings(latestSettings);
+    setUnlockModalOpen(false);
     await loadAppContext();
     preloadApiGet('/api/departments');
     preloadApiGet('/api/logs');
     emitRealtimeRefresh();
+    const pending = pendingUnlockActionRef.current;
+    pendingUnlockActionRef.current = null;
+    if (pending) {
+      pending();
+    }
+  };
+
+  const handleLockSession = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore logout error
+    }
+    setAuthToken(null);
+    setUnlockedActor(null);
+    pendingUnlockActionRef.current = null;
+    notify('info', 'ล็อกสิทธิ์การแก้ไขแล้ว', 'เข้าสู่โหมดดูข้อมูลอย่างเดียว');
   };
 
   const executeHeaderGoogleAction = async () => {
@@ -760,6 +795,29 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
+              {/* Edit / Delete Passcode Lock Status Toggle */}
+              {protectedUnlocked ? (
+                <button
+                  type="button"
+                  onClick={() => void handleLockSession()}
+                  className="btn-pastel btn-secondary px-3 py-2 text-xs"
+                  title="ล็อกสิทธิ์การแก้ไข เปลี่ยนแปลง และลบข้อมูล"
+                >
+                  <LockOpen className="w-3.5 h-3.5 text-[#1E7E62]" />
+                  <span className="hidden sm:inline">ปลดล็อกแก้ไขแล้ว · ล็อก</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => requestUnlock()}
+                  className="btn-pastel btn-primary px-3 py-2 text-xs"
+                  title="กรอกรหัสผ่านเพื่อแก้ไข เปลี่ยนแปลง และลบข้อมูล"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">ปลดล็อกแก้ไข</span>
+                </button>
+              )}
+
               {/* Server-Side Google Sheets & Drive Quick Sync (when protected section unlocked) */}
               {protectedUnlocked && settings.googleConfigured && (
                 <div className="hidden md:flex items-center">
@@ -859,6 +917,8 @@ export default function App() {
                 settings={settings}
                 departments={departments}
                 users={users}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
@@ -870,6 +930,8 @@ export default function App() {
                 settings={settings}
                 departments={departments}
                 users={users}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 onBack={() => navigateTo('projects')}
                 onOpenReportPrint={openReportForProject}
                 notify={notify}
@@ -879,6 +941,8 @@ export default function App() {
               <ActivitiesView
                 user={activeActor}
                 settings={settings}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
@@ -896,6 +960,8 @@ export default function App() {
                 user={activeActor}
                 settings={settings}
                 departments={departments}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
@@ -903,6 +969,8 @@ export default function App() {
             {activeView === 'progress' && (
               <ProgressView
                 user={activeActor}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
@@ -912,10 +980,20 @@ export default function App() {
                 initialProjectId={reportProjectId}
                 user={activeActor}
                 settings={settings}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 notify={notify}
               />
             )}
-            {activeView === 'files' && <FilesView user={activeActor} settings={settings} notify={notify} />}
+            {activeView === 'files' && (
+              <FilesView
+                user={activeActor}
+                settings={settings}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
+                notify={notify}
+              />
+            )}
             {activeView === 'departments' &&
               (protectedUnlocked ? (
                 <DepartmentsView
@@ -960,6 +1038,27 @@ export default function App() {
               ))}
           </Suspense>
         </main>
+
+        <Modal
+          open={unlockModalOpen}
+          onClose={() => {
+            setUnlockModalOpen(false);
+            pendingUnlockActionRef.current = null;
+          }}
+          title="ยืนยันรหัสผ่านเข้าใช้งาน"
+          subtitle="จำเป็นต้องกรอกรหัสผ่านก่อนเพิ่ม แก้ไข เปลี่ยนแปลง หรือลบข้อมูล"
+          maxWidth="max-w-lg"
+        >
+          <PasscodeUnlockPanel
+            cancelLabel="ยกเลิก"
+            onLoginSuccess={handlePasscodeUnlocked}
+            onCancel={() => {
+              setUnlockModalOpen(false);
+              pendingUnlockActionRef.current = null;
+            }}
+            notify={notify}
+          />
+        </Modal>
 
         <ConfirmationModal
           open={Boolean(googleConfirmMode)}

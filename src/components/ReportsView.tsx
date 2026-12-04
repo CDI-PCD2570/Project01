@@ -25,13 +25,18 @@ export function ReportsView({
   initialProjectId,
   user,
   settings,
+  isUnlocked = false,
+  onRequireUnlock,
   notify,
 }: {
   initialProjectId?: string | null;
   user: UserRecord;
   settings: PublicSettings;
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  void isUnlocked;
   const cachedProjects = getCachedApiData<ProjectRecord[]>('/api/projects');
   const resolvedInitialId = initialProjectId || cachedProjects?.[0]?.projectId || '';
   const [projects, setProjects] = useState<ProjectRecord[]>(() => cachedProjects ?? []);
@@ -187,8 +192,7 @@ export function ReportsView({
         (detail.project.coResponsible || '').includes(user.fullName))
   );
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSave = async () => {
     if (!detail || !canMutate) return;
     setSaving(true);
     try {
@@ -215,6 +219,18 @@ export function ReportsView({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !canMutate) return;
+    if (onRequireUnlock) {
+      onRequireUnlock(() => {
+        void executeSave();
+      });
+      return;
+    }
+    void executeSave();
   };
 
   return (

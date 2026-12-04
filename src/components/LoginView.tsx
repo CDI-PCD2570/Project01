@@ -12,11 +12,17 @@ import type { PublicSettings, UserRecord } from '../types';
 
 export function PasscodeUnlockPanel({
   sectionLabel,
+  heading,
+  description,
+  cancelLabel,
   onLoginSuccess,
   onCancel,
   notify,
 }: {
   sectionLabel?: string;
+  heading?: string;
+  description?: string;
+  cancelLabel?: string;
   onLoginSuccess: (user: UserRecord, settings: PublicSettings) => void | Promise<void>;
   onCancel?: () => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
@@ -82,10 +88,14 @@ export function PasscodeUnlockPanel({
           </div>
           <div>
             <h2 className="font-mitr font-semibold text-lg text-[#1C2B4F]">
-              {sectionLabel ? `เข้าใช้งานส่วน${sectionLabel}` : 'กรุณากรอกรหัสผ่านเข้าใช้งาน'}
+              {heading ||
+                (sectionLabel
+                  ? `เข้าใช้งานส่วน${sectionLabel}`
+                  : 'ยืนยันรหัสผ่านเพื่อแก้ไข เปลี่ยนแปลง หรือลบข้อมูล')}
             </h2>
             <p className="text-xs text-[#515D7D] mt-0.5 leading-relaxed">
-              ส่วนงานฝ่ายงาน / กลุ่มงาน, ตั้งค่า &amp; สำรองข้อมูล และ Audit Log ระบบ ต้องระบุรหัสผ่านก่อนเข้าใช้งาน
+              {description ||
+                'การเพิ่ม แก้ไข เปลี่ยนแปลง ลบข้อมูล และเข้าถึงส่วนฝ่ายงาน ตั้งค่า & สำรองข้อมูล และ Audit Log ต้องระบุรหัสผ่านก่อนดำเนินการ'}
             </p>
           </div>
         </div>
@@ -125,7 +135,7 @@ export function PasscodeUnlockPanel({
               onClick={onCancel}
               className="btn-pastel btn-secondary px-4 py-2.5 text-sm"
             >
-              กลับหน้าแรก
+              {cancelLabel || 'กลับหน้าแรก'}
             </button>
           )}
           <button

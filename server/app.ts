@@ -163,8 +163,9 @@ const PROTECTED_ACCESS_ACTOR: UserRecord = {
 };
 
 const DEFAULT_SECTION_PASSCODE_HASH =
-  'pms2570accesssalt:bb1752e599fe63e66c852303d68e6f68d10904d06c8a0684871dcace90b22d8161ffb549cf632940e8df0ee96de558946adec4e07dd0f0c2cc9f02fc0bd7997a';
+  'pms2569accesssalt:4206604d5063d852471d8f0d38e2b75681bfc967523393d6da9b2ab61e1d8bed64cc18cad516d72f6d81fb93d92a11adc58038d28f9ec8bf7b3506bbb7fa0a5e';
 const unlockAttemptTracker = new Map<string, { fails: number; blockedUntil: number }>();
+const revokedTokens = new Map<string, number>();
 
 // ============================================================================
 // UTILITY FUNCTIONS & CRYPTO HELPERS
@@ -1551,7 +1552,7 @@ function buildNotificationsForProjects(
 }
 
 function isOpenOperationalActor(user: UserRecord): boolean {
-  return user.role === 'admin' || user.userId === PUBLIC_GUEST_ACTOR.userId;
+  return user.role === 'admin';
 }
 
 function canViewProject(_user: UserRecord, _project: ProjectRecord): boolean {
@@ -1658,6 +1659,14 @@ async function resolveRequestTokenSession(req: Request): Promise<
     return { status: 'missing' };
   }
 
+  const revokedUntil = revokedTokens.get(token);
+  if (revokedUntil) {
+    if (revokedUntil > Date.now()) {
+      return { status: 'invalid', token };
+    }
+    revokedTokens.delete(token);
+  }
+
   let session = sessionStore.get(token);
 
   if (!session) {
@@ -1738,7 +1747,7 @@ async function optionalAuth(req: AuthenticatedRequest, _res: Response, next: Nex
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const resolved = await resolveRequestTokenSession(req);
   if (resolved.status === 'missing') {
-    res.status(401).json({ success: false, message: 'กรุณายืนยันรหัสผ่านก่อนดำเนินการ' });
+    res.status(401).json({ success: false, message: 'กรุณายืนยันรหัสผ่านก่อนแก้ไข เปลี่ยนแปลง หรือลบข้อมูล' });
     return;
   }
   if (resolved.status === 'invalid') {
@@ -1754,11 +1763,11 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
 async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const resolved = await resolveRequestTokenSession(req);
   if (resolved.status === 'missing') {
-    res.status(401).json({ success: false, message: 'ส่วนนี้ต้องกรอกรหัสผ่านเข้าใช้งานก่อนดำเนินการ' });
+    res.status(401).json({ success: false, message: 'กรุณากรอกรหัสผ่านก่อนแก้ไข เปลี่ยนแปลง ลบข้อมูล หรือเข้าใช้งานส่วนนี้' });
     return;
   }
   if (resolved.status === 'invalid') {
-    res.status(401).json({ success: false, message: 'เซสชันหมดอายุ กรุณากรอกรหัสผ่านเข้าใช้งานใหม่' });
+    res.status(401).json({ success: false, message: 'เซสชันหมดอายุ กรุณากรอกรหัสผ่านใหม่อีกครั้ง' });
     return;
   }
   if (!resolved.isAdmin) {
@@ -1834,15 +1843,7 @@ app.post('/api/access/unlock', async (req: Request, res: Response) => {
     return;
   }
 
-  const envCode = (process.env.SECTION_ACCESS_CODE || '').trim();
-  let valid = false;
-  if (envCode) {
-    const a = crypto.createHash('sha256').update(passcode).digest();
-    const b = crypto.createHash('sha256').update(envCode).digest();
-    valid = crypto.timingSafeEqual(a, b);
-  } else {
-    valid = await verifyPasswordHashAsync(passcode, DEFAULT_SECTION_PASSCODE_HASH);
-  }
+  const valid = await verifyPasswordHashAsync(passcode, DEFAULT_SECTION_PASSCODE_HASH);
 
   if (!valid) {
     const nextFails = (tracker?.fails || 0) + 1;
@@ -1869,8 +1870,8 @@ app.post('/api/access/unlock', async (req: Request, res: Response) => {
   addAuditLog(
     db,
     PROTECTED_ACCESS_ACTOR,
-    'ปลดล็อกส่วนจัดการระบบ',
-    'ยืนยันรหัสผ่านเข้าใช้งานส่วนฝ่ายงาน ตั้งค่า และ Audit Log',
+    'ปลดล็อกสิทธิ์แก้ไขและจัดการระบบ',
+    'ยืนยันรหัสผ่านเข้าใช้งานสิทธิ์แก้ไข เปลี่ยนแปลง ลบข้อมูล และส่วนจัดการระบบ',
     PROTECTED_ACCESS_ACTOR.userId
   );
   await saveDb(db);
@@ -2029,6 +2030,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 
 app.post('/api/auth/logout', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   if (req.authToken) {
+    revokedTokens.set(req.authToken, Date.now() + 12 * 60 * 60 * 1000);
     sessionStore.delete(req.authToken);
     await persistSessions(req.authToken);
   }
@@ -2612,7 +2614,7 @@ function validateProjectPayload(body: Record<string, unknown>) {
   return null;
 }
 
-app.post('/api/projects', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const err = validateProjectPayload(req.body || {});
   if (err) {
@@ -2668,7 +2670,7 @@ app.post('/api/projects', optionalAuth, async (req: AuthenticatedRequest, res: R
   res.json({ success: true, message: 'สร้างโครงการสำเร็จ', data: computeProjectMetrics(newProject, db) });
 });
 
-app.put('/api/projects/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.put('/api/projects/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const project = db.projects.find((p) => p.projectId === req.params.id);
@@ -2746,7 +2748,7 @@ app.put('/api/projects/:id', optionalAuth, async (req: AuthenticatedRequest, res
   res.json({ success: true, message: 'อัปเดตโครงการสำเร็จ', data: computeProjectMetrics(project, db) });
 });
 
-app.post('/api/projects/:id/copy', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects/:id/copy', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const source = db.projects.find((p) => p.projectId === req.params.id);
@@ -2796,7 +2798,7 @@ app.post('/api/projects/:id/copy', optionalAuth, async (req: AuthenticatedReques
   res.json({ success: true, message: 'คัดลอกโครงการสำเร็จ', data: computeProjectMetrics(copied, db) });
 });
 
-app.post('/api/projects/:id/review', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects/:id/review', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const project = db.projects.find((p) => p.projectId === req.params.id);
@@ -2822,7 +2824,7 @@ app.post('/api/projects/:id/review', optionalAuth, async (req: AuthenticatedRequ
   res.json({ success: true, message: 'บันทึกผลการตรวจสอบโครงการสำเร็จ', data: computeProjectMetrics(project, db) });
 });
 
-app.delete('/api/projects/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.delete('/api/projects/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const idx = db.projects.findIndex((p) => p.projectId === req.params.id);
@@ -2890,7 +2892,7 @@ app.get('/api/activities', optionalAuth, (req: AuthenticatedRequest, res: Respon
   });
 });
 
-app.post('/api/activities', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/activities', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -2965,7 +2967,7 @@ app.post('/api/activities', optionalAuth, async (req: AuthenticatedRequest, res:
   res.json({ success: true, message: 'เพิ่มกิจกรรมย่อยสำเร็จ', data: activity });
 });
 
-app.put('/api/activities/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.put('/api/activities/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const act = db.activities.find((a) => a.activityId === req.params.id);
@@ -3043,7 +3045,7 @@ app.put('/api/activities/:id', optionalAuth, async (req: AuthenticatedRequest, r
   res.json({ success: true, message: 'แก้ไขกิจกรรมสำเร็จ', data: act });
 });
 
-app.delete('/api/activities/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.delete('/api/activities/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const idx = db.activities.findIndex((a) => a.activityId === req.params.id);
@@ -3098,7 +3100,7 @@ app.get('/api/expenses', optionalAuth, (req: AuthenticatedRequest, res: Response
   });
 });
 
-app.post('/api/expenses', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/expenses', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3189,7 +3191,7 @@ app.post('/api/expenses', optionalAuth, async (req: AuthenticatedRequest, res: R
   });
 });
 
-app.put('/api/expenses/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.put('/api/expenses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const exp = db.expenses.find((e) => e.expenseId === req.params.id);
@@ -3276,7 +3278,7 @@ app.put('/api/expenses/:id', optionalAuth, async (req: AuthenticatedRequest, res
   });
 });
 
-app.delete('/api/expenses/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.delete('/api/expenses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const idx = db.expenses.findIndex((e) => e.expenseId === req.params.id);
@@ -3346,7 +3348,7 @@ function syncProjectProgressFromHistory(db: DatabaseSchema, project: ProjectReco
   project.updatedBy = actorUserId;
 }
 
-app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/progress', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3397,7 +3399,7 @@ app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: R
   res.json({ success: true, message: 'บันทึกความก้าวหน้าสำเร็จ', data: item });
 });
 
-app.put('/api/progress/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const item = db.progress.find((pr) => pr.progressId === req.params.id);
@@ -3443,7 +3445,7 @@ app.put('/api/progress/:id', optionalAuth, async (req: AuthenticatedRequest, res
   res.json({ success: true, message: 'แก้ไขความก้าวหน้าสำเร็จ', data: item });
 });
 
-app.delete('/api/progress/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.delete('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const idx = db.progress.findIndex((pr) => pr.progressId === req.params.id);
@@ -3465,7 +3467,7 @@ app.delete('/api/progress/:id', optionalAuth, async (req: AuthenticatedRequest, 
   res.json({ success: true, message: 'ลบรายการความก้าวหน้าสำเร็จ' });
 });
 
-app.post('/api/progress/:id/comment', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/progress/:id/comment', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const item = db.progress.find((pr) => pr.progressId === req.params.id);
@@ -3492,7 +3494,7 @@ app.get('/api/reports', optionalAuth, (req: AuthenticatedRequest, res: Response)
   });
 });
 
-app.post('/api/reports', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/reports', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3582,7 +3584,7 @@ app.get('/api/files', optionalAuth, (req: AuthenticatedRequest, res: Response) =
   });
 });
 
-app.post('/api/files/upload', optionalAuth, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/files/upload', requireAdmin, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
   const uploaded = req.file;
   if (!uploaded) {
     res.status(400).json({ success: false, message: 'กรุณาเลือกไฟล์ที่ต้องการอัปโหลด' });
@@ -3788,7 +3790,7 @@ app.get('/api/files/:id/download', optionalAuth, async (req: AuthenticatedReques
   res.send(buf);
 });
 
-app.delete('/api/files/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+app.delete('/api/files/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const idx = db.files.findIndex((f) => f.fileId === req.params.id);

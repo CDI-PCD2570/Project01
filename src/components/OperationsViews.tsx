@@ -57,14 +57,26 @@ function canEditProject(user: UserRecord | undefined, p: ProjectRecord | undefin
 export function ActivitiesView({
   user,
   settings,
+  isUnlocked = false,
+  onRequireUnlock,
   onOpenProject,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
+  void isUnlocked;
   const [activities, setActivities] = useState<ActivityRecord[]>(
     () => getCachedApiData<ActivityRecord[]>('/api/activities') ?? []
   );
@@ -196,28 +208,30 @@ export function ActivitiesView({
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (editableProjects.length === 0) {
-              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนเพิ่มกิจกรรมย่อย');
-              return;
-            }
-            setEditing(null);
-            setForm({
-              projectId: editableProjects[0]?.projectId || '',
-              activityCode: '',
-              name: '',
-              description: '',
-              responsibleName: user.fullName,
-              startDate: new Date().toISOString().slice(0, 10),
-              endDate: new Date().toISOString().slice(0, 10),
-              budget: '0',
-              result: '',
-              progressPercent: '0',
-              status: 'กำลังดำเนินงาน',
-              notes: '',
-            });
-            setModalOpen(true);
-          }}
+          onClick={() =>
+            runProtected(() => {
+              if (editableProjects.length === 0) {
+                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนเพิ่มกิจกรรมย่อย');
+                return;
+              }
+              setEditing(null);
+              setForm({
+                projectId: editableProjects[0]?.projectId || '',
+                activityCode: '',
+                name: '',
+                description: '',
+                responsibleName: user.fullName,
+                startDate: new Date().toISOString().slice(0, 10),
+                endDate: new Date().toISOString().slice(0, 10),
+                budget: '0',
+                result: '',
+                progressPercent: '0',
+                status: 'กำลังดำเนินงาน',
+                notes: '',
+              });
+              setModalOpen(true);
+            })
+          }
           className="btn-pastel btn-warning px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -333,31 +347,33 @@ export function ActivitiesView({
                             <div className="flex justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditing(act);
-                                  setForm({
-                                    projectId: act.projectId,
-                                    activityCode: act.activityCode,
-                                    name: act.name,
-                                    description: act.description,
-                                    responsibleName: act.responsibleName,
-                                    startDate: act.startDate,
-                                    endDate: act.endDate,
-                                    budget: String(act.budget),
-                                    result: act.result || '',
-                                    progressPercent: String(act.progressPercent),
-                                    status: act.status,
-                                    notes: act.notes || '',
-                                  });
-                                  setModalOpen(true);
-                                }}
+                                onClick={() =>
+                                  runProtected(() => {
+                                    setEditing(act);
+                                    setForm({
+                                      projectId: act.projectId,
+                                      activityCode: act.activityCode,
+                                      name: act.name,
+                                      description: act.description,
+                                      responsibleName: act.responsibleName,
+                                      startDate: act.startDate,
+                                      endDate: act.endDate,
+                                      budget: String(act.budget),
+                                      result: act.result || '',
+                                      progressPercent: String(act.progressPercent),
+                                      status: act.status,
+                                      notes: act.notes || '',
+                                    });
+                                    setModalOpen(true);
+                                  })
+                                }
                                 className="btn-pastel btn-warning p-1.5"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDeleteTarget(act)}
+                                onClick={() => runProtected(() => setDeleteTarget(act))}
                                 className="btn-pastel btn-danger p-1.5"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -707,15 +723,27 @@ export function ExpensesView({
   user,
   settings,
   departments,
+  isUnlocked = false,
+  onRequireUnlock,
   onOpenProject,
   notify,
 }: {
   user: UserRecord;
   settings: PublicSettings;
   departments: DepartmentRecord[];
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
+  void isUnlocked;
   const [expenses, setExpenses] = useState<ExpenseRecord[]>(
     () => getCachedApiData<ExpenseRecord[]>('/api/expenses') ?? []
   );
@@ -893,28 +921,30 @@ export function ExpensesView({
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (editableProjects.length === 0) {
-              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกรายการเบิกจ่าย');
-              return;
-            }
-            setEditing(null);
-            setUploadFile(null);
-            setForm({
-              projectId: editableProjects[0]?.projectId || '',
-              activityId: '',
-              itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
-              date: new Date().toISOString().slice(0, 10),
-              description: '',
-              category: settings.expenseCategories[0] || 'ค่าวัสดุ',
-              amount: '',
-              docNo: '',
-              requester: user.fullName,
-              status: 'เบิกจ่ายแล้ว',
-              notes: '',
-            });
-            setModalOpen(true);
-          }}
+          onClick={() =>
+            runProtected(() => {
+              if (editableProjects.length === 0) {
+                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกรายการเบิกจ่าย');
+                return;
+              }
+              setEditing(null);
+              setUploadFile(null);
+              setForm({
+                projectId: editableProjects[0]?.projectId || '',
+                activityId: '',
+                itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
+                date: new Date().toISOString().slice(0, 10),
+                description: '',
+                category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+                amount: '',
+                docNo: '',
+                requester: user.fullName,
+                status: 'เบิกจ่ายแล้ว',
+                notes: '',
+              });
+              setModalOpen(true);
+            })
+          }
           className="btn-pastel btn-primary px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -1041,31 +1071,33 @@ export function ExpensesView({
                             <div className="flex justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditing(exp);
-                                  setUploadFile(null);
-                                  setForm({
-                                    projectId: exp.projectId,
-                                    activityId: exp.activityId,
-                                    itemNo: exp.itemNo,
-                                    date: exp.date,
-                                    description: exp.description,
-                                    category: exp.category,
-                                    amount: String(exp.amount),
-                                    docNo: exp.docNo,
-                                    requester: exp.requester,
-                                    status: exp.status,
-                                    notes: exp.notes || '',
-                                  });
-                                  setModalOpen(true);
-                                }}
+                                onClick={() =>
+                                  runProtected(() => {
+                                    setEditing(exp);
+                                    setUploadFile(null);
+                                    setForm({
+                                      projectId: exp.projectId,
+                                      activityId: exp.activityId,
+                                      itemNo: exp.itemNo,
+                                      date: exp.date,
+                                      description: exp.description,
+                                      category: exp.category,
+                                      amount: String(exp.amount),
+                                      docNo: exp.docNo,
+                                      requester: exp.requester,
+                                      status: exp.status,
+                                      notes: exp.notes || '',
+                                    });
+                                    setModalOpen(true);
+                                  })
+                                }
                                 className="btn-pastel btn-warning p-1.5"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDeleteTarget(exp)}
+                                onClick={() => runProtected(() => setDeleteTarget(exp))}
                                 className="btn-pastel btn-danger p-1.5"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1262,13 +1294,25 @@ export function ExpensesView({
 // ============================================================================
 export function ProgressView({
   user,
+  isUnlocked = false,
+  onRequireUnlock,
   onOpenProject,
   notify,
 }: {
   user: UserRecord;
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   onOpenProject: (projectId: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
+  void isUnlocked;
   const [items, setItems] = useState<ProgressRecord[]>(
     () => getCachedApiData<ProgressRecord[]>('/api/progress') ?? []
   );
@@ -1401,23 +1445,25 @@ export function ProgressView({
         </div>
         <button
           type="button"
-          onClick={() => {
-            if (editableProjects.length === 0) {
-              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกความก้าวหน้า');
-              return;
-            }
-            setEditingProgress(null);
-            setForm({
-              projectId: editableProjects[0]?.projectId || '',
-              reportDate: new Date().toISOString().slice(0, 10),
-              detail: '',
-              achievement: '',
-              problem: '',
-              solution: '',
-              progressPercent: String(editableProjects[0]?.progressPercent ?? 0),
-            });
-            setModalOpen(true);
-          }}
+          onClick={() =>
+            runProtected(() => {
+              if (editableProjects.length === 0) {
+                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกความก้าวหน้า');
+                return;
+              }
+              setEditingProgress(null);
+              setForm({
+                projectId: editableProjects[0]?.projectId || '',
+                reportDate: new Date().toISOString().slice(0, 10),
+                detail: '',
+                achievement: '',
+                problem: '',
+                solution: '',
+                progressPercent: String(editableProjects[0]?.progressPercent ?? 0),
+              });
+              setModalOpen(true);
+            })
+          }
           className="btn-pastel btn-teal px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -1457,19 +1503,21 @@ export function ProgressView({
                         <>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingProgress(pr);
-                              setForm({
-                                projectId: pr.projectId,
-                                reportDate: pr.reportDate,
-                                detail: pr.detail,
-                                achievement: pr.achievement || '',
-                                problem: pr.problem || '',
-                                solution: pr.solution || '',
-                                progressPercent: String(pr.progressPercent),
-                              });
-                              setModalOpen(true);
-                            }}
+                            onClick={() =>
+                              runProtected(() => {
+                                setEditingProgress(pr);
+                                setForm({
+                                  projectId: pr.projectId,
+                                  reportDate: pr.reportDate,
+                                  detail: pr.detail,
+                                  achievement: pr.achievement || '',
+                                  problem: pr.problem || '',
+                                  solution: pr.solution || '',
+                                  progressPercent: String(pr.progressPercent),
+                                });
+                                setModalOpen(true);
+                              })
+                            }
                             className="btn-pastel btn-warning p-1.5"
                             title="แก้ไขความก้าวหน้า"
                           >
@@ -1477,7 +1525,7 @@ export function ProgressView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setDeleteTarget(pr)}
+                            onClick={() => runProtected(() => setDeleteTarget(pr))}
                             className="btn-pastel btn-danger p-1.5"
                             title="ลบรายการความก้าวหน้า"
                           >
@@ -1488,10 +1536,12 @@ export function ProgressView({
                       {(user.userId === 'PUBLIC-USER' || user.role === 'head' || user.role === 'admin') && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setCommentTarget(pr);
-                            setCommentText(pr.reviewComment || '');
-                          }}
+                          onClick={() =>
+                            runProtected(() => {
+                              setCommentTarget(pr);
+                              setCommentText(pr.reviewComment || '');
+                            })
+                          }
                           className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
@@ -1660,12 +1710,23 @@ export function ProgressView({
 export function FilesView({
   user,
   settings,
+  isUnlocked = false,
+  onRequireUnlock,
   notify,
 }: {
   user?: UserRecord;
   settings?: PublicSettings;
+  isUnlocked?: boolean;
+  onRequireUnlock?: (onUnlocked?: () => void) => boolean;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
+  const runProtected = (fn: () => void) => {
+    if (onRequireUnlock) {
+      onRequireUnlock(fn);
+    } else {
+      fn();
+    }
+  };
   const [files, setFiles] = useState<FileRecord[]>(
     () => getCachedApiData<FileRecord[]>('/api/files') ?? []
   );
@@ -1721,6 +1782,11 @@ export function FilesView({
   });
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isUnlocked && onRequireUnlock) {
+      e.target.value = '';
+      onRequireUnlock();
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     if (!selectedProjectId) {
@@ -1819,7 +1885,15 @@ export function FilesView({
               </option>
             ))}
           </select>
-          <label className="btn-pastel btn-teal px-5 py-2.5 text-sm cursor-pointer">
+          <label
+            onClick={(e) => {
+              if (!isUnlocked && onRequireUnlock) {
+                e.preventDefault();
+                onRequireUnlock();
+              }
+            }}
+            className="btn-pastel btn-teal px-5 py-2.5 text-sm cursor-pointer"
+          >
             <Upload className="w-4 h-4" />
             {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดเอกสาร'}
             <input type="file" className="hidden" disabled={uploading} onChange={handleUpload} />
@@ -1866,7 +1940,7 @@ export function FilesView({
                         ดาวน์โหลด
                       </button>
                       {canDelete && (
-                        <button type="button" onClick={() => setDeleteTarget(f)} className="btn-pastel btn-danger p-1.5">
+                        <button type="button" onClick={() => runProtected(() => setDeleteTarget(f))} className="btn-pastel btn-danger p-1.5">
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
