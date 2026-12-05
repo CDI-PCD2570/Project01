@@ -1550,7 +1550,7 @@ export function QuarterlyReportView({
                                   title="ลบแถบโครงการนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                  ลบจากรายงาน
+                                  ลบแถบ
                                 </button>
                               </td>
                             </tr>
