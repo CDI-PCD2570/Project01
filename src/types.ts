@@ -2,6 +2,16 @@ export type UserRole = 'user' | 'head' | 'admin';
 
 export type ApprovalStatus = 'ร่าง' | 'รอตรวจสอบ' | 'ผ่านการตรวจสอบ' | 'ขอให้แก้ไข';
 
+export const RESPONSIBLE_GROUPS = [
+  'กง. ประสานแผนและยุทธศาสตร์',
+  'กง. มาตรฐานฯ',
+  'กง. วิจัยฯ',
+  'กง. KM',
+  'ศวบ.',
+  'วพช.',
+  'ฝ่ายอำนวยการ',
+] as const;
+
 export interface PublicSettings {
   systemName: string;
   schoolName: string;

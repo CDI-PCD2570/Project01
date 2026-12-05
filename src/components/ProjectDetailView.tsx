@@ -11,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   ListChecks,
+  MessageSquare,
   Plus,
   Printer,
   Receipt,
@@ -32,6 +33,7 @@ import {
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
+import { RESPONSIBLE_GROUPS } from '../types';
 import type {
   ActivityRecord,
   ApprovalStatus,
@@ -153,7 +155,7 @@ export function ProjectDetailView({
     activityCode: '',
     name: '',
     description: '',
-    responsibleName: user.fullName,
+    responsibleName: RESPONSIBLE_GROUPS[0] as string,
     startDate: '',
     endDate: '',
     budget: '0',
@@ -199,6 +201,9 @@ export function ProjectDetailView({
   });
   const [progImageFile, setProgImageFile] = useState<File | null>(null);
   const [progDocFile, setProgDocFile] = useState<File | null>(null);
+  const [commentProgTarget, setCommentProgTarget] = useState<ProgressRecord | null>(null);
+  const [commentProgText, setCommentProgText] = useState('');
+  const [savingProgComment, setSavingProgComment] = useState(false);
 
   // File Upload & Preview
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -447,7 +452,7 @@ export function ProjectDetailView({
       activityCode: `${project.projectCode}-A${activities.length + 1}`,
       name: '',
       description: '',
-      responsibleName: project.responsibleName || user.fullName,
+      responsibleName: project.responsibleName || RESPONSIBLE_GROUPS[0],
       startDate: project.startDate,
       endDate: project.endDate,
       budget: '0',
@@ -686,6 +691,38 @@ export function ProjectDetailView({
     setDeleteProgTarget(null);
     notify('success', 'ลบรายการความก้าวหน้าสำเร็จ');
     void loadDetail(true);
+  };
+
+  const handleSaveProgComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commentProgTarget) return;
+    setSavingProgComment(true);
+    try {
+      const targetId = commentProgTarget.progressId;
+      const res = await apiFetch(`/api/progress/${targetId}/comment`, {
+        method: 'POST',
+        body: JSON.stringify({ reviewComment: commentProgText }),
+      });
+      if (!res.success) {
+        notify('error', 'บันทึกความเห็นไม่สำเร็จ', res.message);
+        return;
+      }
+      setBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              progress: prev.progress.map((pr) =>
+                pr.progressId === targetId ? { ...pr, reviewComment: commentProgText } : pr
+              ),
+            }
+          : prev
+      );
+      setCommentProgTarget(null);
+      notify('success', 'บันทึกความคิดเห็นเรียบร้อยแล้ว');
+      void loadDetail(true);
+    } finally {
+      setSavingProgComment(false);
+    }
   };
 
   // File handlers
@@ -1320,6 +1357,17 @@ export function ProjectDetailView({
                           </button>
                         </>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCommentProgTarget(pr);
+                          setCommentProgText(pr.reviewComment || '');
+                        }}
+                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        ให้ความเห็น
+                      </button>
                     </div>
                   </div>
                   {(pr.activityName || (pr.activityId && activities.find((a) => a.activityId === pr.activityId)?.name)) && (
@@ -1591,12 +1639,21 @@ export function ProjectDetailView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบ</label>
-              <input
-                type="text"
+              <select
                 value={actForm.responsibleName}
                 onChange={(e) => setActForm({ ...actForm, responsibleName: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
-              />
+              >
+                {actForm.responsibleName &&
+                  !(RESPONSIBLE_GROUPS as readonly string[]).includes(actForm.responsibleName) && (
+                    <option value={actForm.responsibleName}>{actForm.responsibleName}</option>
+                  )}
+                {RESPONSIBLE_GROUPS.map((grp) => (
+                  <option key={grp} value={grp}>
+                    {grp}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันเริ่มต้น *</label>
@@ -1822,7 +1879,17 @@ export function ProjectDetailView({
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กิจกรรมย่อย</label>
             <select
               value={progForm.activityId}
-              onChange={(e) => setProgForm({ ...progForm, activityId: e.target.value })}
+              onChange={(e) => {
+                const nextActId = e.target.value;
+                const nextAct = nextActId ? activities.find((a) => a.activityId === nextActId) : undefined;
+                setProgForm({
+                  ...progForm,
+                  activityId: nextActId,
+                  progressPercent: editingProg
+                    ? progForm.progressPercent
+                    : String(nextAct ? nextAct.progressPercent : project.progressPercent ?? 0),
+                });
+              }}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             >
               <option value="">
@@ -1832,10 +1899,15 @@ export function ProjectDetailView({
               </option>
               {activities.map((a) => (
                 <option key={a.activityId} value={a.activityId}>
-                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name}
+                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name} ({a.progressPercent}%)
                 </option>
               ))}
             </select>
+            {progForm.activityId && activities.length > 0 && (
+              <p className="text-[11px] text-[#515D7D] mt-1">
+                ระบบจะบันทึก % นี้ให้กิจกรรมย่อยที่เลือก และคำนวณ % เฉลี่ยจากกิจกรรมย่อยทั้งหมด ({activities.length} กิจกรรม) เป็นความก้าวหน้าภาพรวมโครงการ
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
@@ -1929,6 +2001,40 @@ export function ProjectDetailView({
       </Modal>
 
       <Modal
+        open={Boolean(commentProgTarget)}
+        onClose={() => setCommentProgTarget(null)}
+        title="ให้ความเห็นหัวหน้าฝ่าย / ผู้ตรวจ"
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleSaveProgComment} className="space-y-4 w-full min-w-0">
+          <textarea
+            rows={4}
+            value={commentProgText}
+            onChange={(e) => setCommentProgText(e.target.value)}
+            placeholder="ระบุข้อเสนอแนะหรือความคิดเห็นต่อการดำเนินงาน..."
+            className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+            required
+          />
+          <div className="pt-4 border-t border-[#DFD9C8] flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setCommentProgTarget(null)}
+              className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={savingProgComment}
+              className="btn-pastel btn-primary min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto"
+            >
+              {savingProgComment ? 'กำลังบันทึก...' : 'บันทึกความเห็น'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
         open={editProjModalOpen}
         onClose={() => setEditProjModalOpen(false)}
         title="แก้ไขข้อมูลโครงการ"
@@ -2007,9 +2113,7 @@ export function ProjectDetailView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบโครงการ *</label>
-              <input
-                type="text"
-                list="detail-staff-datalist"
+              <select
                 value={projForm.responsibleName}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -2020,17 +2124,19 @@ export function ProjectDetailView({
                     responsibleUserId: matched?.userId || projForm.responsibleUserId || 'PUBLIC-USER',
                   });
                 }}
-                placeholder="เลือกจากรายชื่อหรือพิมพ์ชื่อผู้รับผิดชอบ"
                 className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
                 required
-              />
-              <datalist id="detail-staff-datalist">
-                {users.map((u) => (
-                  <option key={u.userId} value={u.fullName}>
-                    {u.departmentName}
+              >
+                {projForm.responsibleName &&
+                  !(RESPONSIBLE_GROUPS as readonly string[]).includes(projForm.responsibleName) && (
+                    <option value={projForm.responsibleName}>{projForm.responsibleName}</option>
+                  )}
+                {RESPONSIBLE_GROUPS.map((grp) => (
+                  <option key={grp} value={grp}>
+                    {grp}
                   </option>
                 ))}
-              </datalist>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้ร่วมรับผิดชอบ</label>

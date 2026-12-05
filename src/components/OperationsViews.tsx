@@ -28,6 +28,7 @@ import {
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
+import { RESPONSIBLE_GROUPS } from '../types';
 import type {
   ActivityRecord,
   DepartmentRecord,
@@ -99,7 +100,7 @@ export function ActivitiesView({
     activityCode: '',
     name: '',
     description: '',
-    responsibleName: user.fullName,
+    responsibleName: RESPONSIBLE_GROUPS[0] as string,
     startDate: new Date().toISOString().slice(0, 10),
     endDate: new Date().toISOString().slice(0, 10),
     budget: '0',
@@ -219,7 +220,7 @@ export function ActivitiesView({
               activityCode: '',
               name: '',
               description: '',
-              responsibleName: user.fullName,
+              responsibleName: RESPONSIBLE_GROUPS[0],
               startDate: new Date().toISOString().slice(0, 10),
               endDate: new Date().toISOString().slice(0, 10),
               budget: '0',
@@ -435,12 +436,21 @@ export function ActivitiesView({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบ</label>
-              <input
-                type="text"
+              <select
                 value={form.responsibleName}
                 onChange={(e) => setForm({ ...form, responsibleName: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
-              />
+              >
+                {form.responsibleName &&
+                  !(RESPONSIBLE_GROUPS as readonly string[]).includes(form.responsibleName) && (
+                    <option value={form.responsibleName}>{form.responsibleName}</option>
+                  )}
+                {RESPONSIBLE_GROUPS.map((grp) => (
+                  <option key={grp} value={grp}>
+                    {grp}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันเริ่มต้น *</label>
@@ -1550,12 +1560,10 @@ export function ProgressView({
                       {(user.userId === 'PUBLIC-USER' || user.role === 'head' || user.role === 'admin') && (
                         <button
                           type="button"
-                          onClick={() =>
-                            runProtected(() => {
-                              setCommentTarget(pr);
-                              setCommentText(pr.reviewComment || '');
-                            })
-                          }
+                          onClick={() => {
+                            setCommentTarget(pr);
+                            setCommentText(pr.reviewComment || '');
+                          }}
                           className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
@@ -1594,7 +1602,18 @@ export function ProgressView({
             <select
               value={form.projectId}
               disabled={Boolean(editingProgress)}
-              onChange={(e) => setForm({ ...form, projectId: e.target.value, activityId: '' })}
+              onChange={(e) => {
+                const nextProjId = e.target.value;
+                const nextProj = projectMap.get(nextProjId);
+                setForm({
+                  ...form,
+                  projectId: nextProjId,
+                  activityId: '',
+                  progressPercent: editingProgress
+                    ? form.progressPercent
+                    : String(nextProj?.progressPercent ?? 0),
+                });
+              }}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             >
@@ -1610,7 +1629,18 @@ export function ProgressView({
             <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กิจกรรมย่อย</label>
             <select
               value={form.activityId}
-              onChange={(e) => setForm({ ...form, activityId: e.target.value })}
+              onChange={(e) => {
+                const nextActId = e.target.value;
+                const nextAct = nextActId ? activityMap.get(nextActId) : undefined;
+                const curProj = projectMap.get(form.projectId);
+                setForm({
+                  ...form,
+                  activityId: nextActId,
+                  progressPercent: editingProgress
+                    ? form.progressPercent
+                    : String(nextAct ? nextAct.progressPercent : curProj?.progressPercent ?? 0),
+                });
+              }}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
             >
               <option value="">
@@ -1620,10 +1650,15 @@ export function ProgressView({
               </option>
               {projectActivities.map((a) => (
                 <option key={a.activityId} value={a.activityId}>
-                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name}
+                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name} ({a.progressPercent}%)
                 </option>
               ))}
             </select>
+            {form.activityId && projectActivities.length > 0 && (
+              <p className="text-[11px] text-[#515D7D] mt-1">
+                ระบบจะบันทึก % นี้ให้กิจกรรมย่อยที่เลือก และคำนวณ % เฉลี่ยจากกิจกรรมย่อยทั้งหมด ({projectActivities.length} กิจกรรม) เป็นความก้าวหน้าภาพรวมโครงการ
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>

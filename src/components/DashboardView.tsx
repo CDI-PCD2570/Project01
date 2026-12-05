@@ -315,9 +315,9 @@ export function DashboardView({
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
-                    จำนวนโครงการแยกตามฝ่าย
+                    จำนวนโครงการแยกตามกลุ่มงาน
                   </h3>
-                  <p className="text-xs text-[#515D7D]">เปรียบเทียบปริมาณงานโครงการแต่ละฝ่าย</p>
+                  <p className="text-xs text-[#515D7D]">เปรียบเทียบปริมาณงานโครงการแต่ละกลุ่มงาน</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-purple flex items-center justify-center text-white">
                   <Building2 className="w-4 h-4" />
@@ -436,9 +436,9 @@ export function DashboardView({
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
-                    งบประมาณแยกตามฝ่ายงาน
+                    งบประมาณแยกตามกลุ่มงาน
                   </h3>
-                  <p className="text-xs text-[#515D7D]">งบได้รับเทียบกับยอดเบิกจ่ายจริงแต่ละฝ่าย</p>
+                  <p className="text-xs text-[#515D7D]">งบได้รับเทียบกับยอดเบิกจ่ายจริงแต่ละกลุ่มงาน</p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-green flex items-center justify-center text-white">
                   <Wallet className="w-4 h-4" />
@@ -1045,7 +1045,7 @@ export function DashboardView({
               <div className="w-72 space-y-6">
                 <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
                 <div>
-                  <p>({user.fullName || 'ผู้รับผิดชอบงานแผนงาน'})</p>
+                  <p className="whitespace-pre">(                                        )</p>
                   <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
                 </div>
               </div>

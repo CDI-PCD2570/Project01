@@ -1440,12 +1440,25 @@ function parseLocalDateMs(dateStr: string | undefined): number | null {
   if (!s) return null;
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (isoMatch) {
-    const dt = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    let year = Number(isoMatch[1]);
+    if (year >= 2400) year -= 543;
+    const dt = new Date(year, Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    dt.setHours(0, 0, 0, 0);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+  const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (slashMatch) {
+    let year = Number(slashMatch[3]);
+    if (year >= 2400) year -= 543;
+    const dt = new Date(year, Number(slashMatch[2]) - 1, Number(slashMatch[1]));
     dt.setHours(0, 0, 0, 0);
     return Number.isNaN(dt.getTime()) ? null : dt.getTime();
   }
   const parsed = new Date(s);
   if (Number.isNaN(parsed.getTime())) return null;
+  if (parsed.getFullYear() >= 2400) {
+    parsed.setFullYear(parsed.getFullYear() - 543);
+  }
   parsed.setHours(0, 0, 0, 0);
   return parsed.getTime();
 }
@@ -3174,6 +3187,7 @@ app.post('/api/activities', optionalAuth, async (req: AuthenticatedRequest, res:
     updatedAt: now,
   };
   db.activities.push(activity);
+  syncProjectProgressFromHistory(db, project, user.userId);
   addAuditLog(db, user, 'เพิ่มกิจกรรม', `เพิ่มกิจกรรม "${name}" ในโครงการ ${project.name}`, activity.activityId);
   await saveDb(db);
   res.json({ success: true, message: 'เพิ่มกิจกรรมย่อยสำเร็จ', data: activity });
@@ -3252,6 +3266,7 @@ app.put('/api/activities/:id', requireAdmin, async (req: AuthenticatedRequest, r
   if (b.notes !== undefined) act.notes = String(b.notes || '').trim();
   act.updatedAt = nowIso();
 
+  syncProjectProgressFromHistory(db, project, user.userId);
   addAuditLog(db, user, 'แก้ไขกิจกรรม', `แก้ไขกิจกรรม "${act.name}"`, act.activityId);
   await saveDb(db);
   res.json({ success: true, message: 'แก้ไขกิจกรรมสำเร็จ', data: act });
@@ -3276,6 +3291,7 @@ app.delete('/api/activities/:id', requireAdmin, async (req: AuthenticatedRequest
     return;
   }
   db.activities.splice(idx, 1);
+  syncProjectProgressFromHistory(db, project, user.userId);
   addAuditLog(db, user, 'ลบกิจกรรม', `ลบกิจกรรม "${act.name}"`, act.activityId);
   await saveDb(db);
   res.json({ success: true, message: 'ลบกิจกรรมสำเร็จ' });
@@ -3537,28 +3553,65 @@ app.get('/api/progress', optionalAuth, (req: AuthenticatedRequest, res: Response
   });
 });
 
-function syncProjectProgressFromHistory(db: DatabaseSchema, project: ProjectRecord, actorUserId: string): void {
-  const entries = db.progress
-    .filter((pr) => pr.projectId === project.projectId)
-    .sort((a, b) => b.reportDate.localeCompare(a.reportDate) || b.createdAt.localeCompare(a.createdAt));
-
-  if (entries.length > 0) {
-    const latest = entries[0];
-    project.progressPercent = Number(latest.progressPercent || 0);
-    if (project.progressPercent === 100) {
-      project.status = 'เสร็จสิ้น';
-    } else if (project.progressPercent > 0 && (project.status === 'ยังไม่เริ่ม' || project.status === 'เสร็จสิ้น')) {
-      project.status = 'กำลังดำเนินงาน';
-    } else if (project.progressPercent === 0 && project.status === 'เสร็จสิ้น') {
-      project.status = 'กำลังดำเนินงาน';
-    }
-  } else {
-    project.progressPercent = 0;
-    if (project.status === 'เสร็จสิ้น') {
-      project.status = 'กำลังดำเนินงาน';
-    }
+function deriveStatusFromPercent(currentStatus: string, percent: number): string {
+  if (percent >= 100) return 'เสร็จสิ้น';
+  if (percent > 0 && (currentStatus === 'ยังไม่เริ่ม' || currentStatus === 'เสร็จสิ้น')) {
+    return 'กำลังดำเนินงาน';
   }
-  project.updatedAt = nowIso();
+  if (percent === 0 && currentStatus === 'เสร็จสิ้น') {
+    return 'กำลังดำเนินงาน';
+  }
+  return currentStatus || 'กำลังดำเนินงาน';
+}
+
+function syncProjectProgressFromHistory(
+  db: DatabaseSchema,
+  project: ProjectRecord,
+  actorUserId: string,
+  affectedActivityIds: string[] = []
+): void {
+  const uniqueAffected = Array.from(new Set(affectedActivityIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  const now = nowIso();
+
+  for (const actId of uniqueAffected) {
+    const act = db.activities.find((a) => a.activityId === actId && a.projectId === project.projectId);
+    if (!act) continue;
+    const actEntries = db.progress
+      .filter((pr) => pr.projectId === project.projectId && pr.activityId === actId)
+      .sort((a, b) => b.reportDate.localeCompare(a.reportDate) || b.createdAt.localeCompare(a.createdAt));
+
+    if (actEntries.length > 0) {
+      act.progressPercent = Math.min(100, Math.max(0, Number(actEntries[0].progressPercent || 0)));
+    } else {
+      act.progressPercent = 0;
+    }
+    act.status = deriveStatusFromPercent(act.status, act.progressPercent);
+    act.updatedAt = now;
+  }
+
+  const projectActivities = db.activities.filter((a) => a.projectId === project.projectId);
+  const overallEntries = db.progress
+    .filter((pr) => pr.projectId === project.projectId && !pr.activityId)
+    .sort((a, b) => b.reportDate.localeCompare(a.reportDate) || b.createdAt.localeCompare(a.createdAt));
+  const hasSubActivityProgress =
+    uniqueAffected.length > 0 ||
+    db.progress.some((pr) => pr.projectId === project.projectId && Boolean(pr.activityId)) ||
+    projectActivities.some((a) => Number(a.progressPercent || 0) > 0);
+
+  if (projectActivities.length > 0 && (hasSubActivityProgress || overallEntries.length === 0)) {
+    const totalPercent = projectActivities.reduce((sum, a) => sum + Number(a.progressPercent || 0), 0);
+    project.progressPercent = Math.min(100, Math.max(0, Math.round(totalPercent / projectActivities.length)));
+  } else if (overallEntries.length > 0) {
+    project.progressPercent = Math.min(100, Math.max(0, Number(overallEntries[0].progressPercent || 0)));
+  } else {
+    const anyEntries = db.progress
+      .filter((pr) => pr.projectId === project.projectId)
+      .sort((a, b) => b.reportDate.localeCompare(a.reportDate) || b.createdAt.localeCompare(a.createdAt));
+    project.progressPercent = anyEntries.length > 0 ? Math.min(100, Math.max(0, Number(anyEntries[0].progressPercent || 0))) : 0;
+  }
+
+  project.status = deriveStatusFromPercent(project.status, project.progressPercent);
+  project.updatedAt = now;
   project.updatedBy = actorUserId;
 }
 
@@ -3614,7 +3667,7 @@ app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: R
   };
 
   db.progress.unshift(item);
-  syncProjectProgressFromHistory(db, project, user.userId);
+  syncProjectProgressFromHistory(db, project, user.userId, linkedAct ? [linkedAct.activityId] : []);
 
   addAuditLog(
     db,
@@ -3658,6 +3711,7 @@ app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res
     return;
   }
 
+  const prevActivityId = item.activityId || '';
   if (b.activityId !== undefined) {
     const nextActId = String(b.activityId || '').trim();
     if (!nextActId) {
@@ -3687,7 +3741,12 @@ app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res
     item.attachmentFileIds = [...item.attachmentFileIds, ...b.attachmentFileIds.map(String)];
   }
 
-  syncProjectProgressFromHistory(db, project, user.userId);
+  syncProjectProgressFromHistory(
+    db,
+    project,
+    user.userId,
+    [prevActivityId, item.activityId || ''].filter(Boolean)
+  );
   addAuditLog(db, user, 'แก้ไขความก้าวหน้า', `แก้ไขรายงานความก้าวหน้า "${project.name}" (${progressPercent}%)`, item.progressId);
   await saveDb(db);
   const actName = item.activityId ? db.activities.find((a) => a.activityId === item.activityId)?.name || item.activityName || '' : '';
@@ -3714,13 +3773,13 @@ app.delete('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, 
   }
 
   db.progress.splice(idx, 1);
-  syncProjectProgressFromHistory(db, project, user.userId);
+  syncProjectProgressFromHistory(db, project, user.userId, item.activityId ? [item.activityId] : []);
   addAuditLog(db, user, 'ลบความก้าวหน้า', `ลบรายงานความก้าวหน้า "${project.name}"`, item.progressId);
   await saveDb(db);
   res.json({ success: true, message: 'ลบรายการความก้าวหน้าสำเร็จ' });
 });
 
-app.post('/api/progress/:id/comment', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/progress/:id/comment', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const item = db.progress.find((pr) => pr.progressId === req.params.id);
@@ -3729,7 +3788,7 @@ app.post('/api/progress/:id/comment', requireAdmin, async (req: AuthenticatedReq
     return;
   }
   const project = db.projects.find((p) => p.projectId === item.projectId);
-  item.reviewComment = String(req.body?.reviewComment || '').trim();
+  item.reviewComment = String(req.body?.reviewComment ?? '').trim().slice(0, 2000);
   addAuditLog(db, user, 'ตรวจความก้าวหน้า', `ให้ความเห็นความก้าวหน้าโครงการ "${project?.name || item.projectId}"`, item.progressId);
   await saveDb(db);
   res.json({ success: true, message: 'บันทึกความคิดเห็นสำเร็จ', data: item });

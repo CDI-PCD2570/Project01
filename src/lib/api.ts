@@ -105,6 +105,9 @@ async function executeApiFetch<T = unknown>(
         getCache.set(url, { data: json.data, ts: Date.now(), stale: false });
       } else if (method !== 'GET') {
         invalidateApiCache();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('app:mutation'));
+        }
       }
     }
     return json;

@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bell,
@@ -370,6 +371,7 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'all' | 'activity' | 'project'>('all');
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
+  const notifPanelRef = useRef<HTMLDivElement | null>(null);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
@@ -379,20 +381,24 @@ export default function App() {
 
   useEffect(() => {
     if (!notifOpen) return;
-    const onPointerDown = (e: MouseEvent | TouchEvent) => {
-      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
-        setNotifOpen(false);
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        notifContainerRef.current?.contains(target) ||
+        notifPanelRef.current?.contains(target)
+      ) {
+        return;
       }
+      setNotifOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setNotifOpen(false);
     };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [notifOpen]);
@@ -538,15 +544,20 @@ export default function App() {
 
   useEffect(() => {
     if (bootLoading || bootError) return;
+    const onMutation = () => {
+      void loadAppContext();
+    };
+    window.addEventListener('app:mutation', onMutation);
     const token = protectedUnlocked ? getAuthToken() : null;
     startRealtimeSync(token, async () => {
       await loadStartup({ silent: true });
       emitRealtimeRefresh();
     });
     return () => {
+      window.removeEventListener('app:mutation', onMutation);
       stopRealtimeSync();
     };
-  }, [bootLoading, bootError, protectedUnlocked, loadStartup]);
+  }, [bootLoading, bootError, protectedUnlocked, loadStartup, loadAppContext]);
 
   const handlePasscodeUnlocked = (user: UserRecord, latestSettings: PublicSettings) => {
     setUnlockedActor(user);
@@ -904,7 +915,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Notification Bell & Responsive Panel (Mobile / Tablet / PC) */}
+              {/* Notification Bell & Responsive Portal Panel (Mobile / Tablet / PC) */}
               <div ref={notifContainerRef} className="relative">
                 <button
                   type="button"
@@ -912,6 +923,7 @@ export default function App() {
                     setNotifOpen((prev) => {
                       const next = !prev;
                       if (next) {
+                        void loadAppContext();
                         for (const item of notifications.slice(0, 6)) {
                           if (item.projectId) preloadApiGet(`/api/projects/${item.projectId}`);
                         }
@@ -930,176 +942,183 @@ export default function App() {
                     </span>
                   )}
                 </button>
-                {notifOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 bg-[#1C2B4F]/35 z-40 sm:hidden"
-                      onClick={() => setNotifOpen(false)}
-                      aria-hidden="true"
-                    />
-                    <div className="fixed inset-x-3 top-[74px] max-h-[calc(100dvh-92px)] sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[460px] sm:max-h-[78vh] bg-white border border-[#DFD9C8] rounded-[22px] shadow-[0_22px_50px_-12px_rgba(28,43,79,0.28)] flex flex-col overflow-hidden z-50 animate-modal-in">
-                      <div className="px-4 py-3.5 border-b border-[#DFD9C8] bg-[#FAF8F2] flex items-center justify-between gap-2 shrink-0">
-                        <div>
-                          <p className="font-mitr font-semibold text-sm text-[#1C2B4F]">
-                            แจ้งเตือนกำหนดดำเนินงาน ({notifications.length})
-                          </p>
-                          <p className="text-[11px] text-[#515D7D]">
-                            กดที่รายการเพื่อเปิดดูโครงการหรือกิจกรรมย่อยได้ทันที
-                          </p>
+                {notifOpen &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <>
+                      <div
+                        className="no-print fixed inset-0 bg-[#1C2B4F]/35 sm:bg-transparent z-[90]"
+                        onClick={() => setNotifOpen(false)}
+                        aria-hidden="true"
+                      />
+                      <div
+                        ref={notifPanelRef}
+                        role="dialog"
+                        aria-label="แจ้งเตือนกำหนดดำเนินงาน"
+                        className="no-print fixed inset-x-3 top-[74px] max-h-[calc(100dvh-90px)] sm:inset-x-auto sm:right-6 sm:top-[84px] sm:w-[460px] sm:max-h-[78vh] bg-white border border-[#DFD9C8] rounded-[22px] shadow-[0_22px_50px_-12px_rgba(28,43,79,0.28)] flex flex-col overflow-hidden z-[95] animate-modal-in"
+                      >
+                        <div className="px-4 py-3.5 border-b border-[#DFD9C8] bg-[#FAF8F2] flex items-center justify-between gap-2 shrink-0">
+                          <div>
+                            <p className="font-mitr font-semibold text-sm text-[#1C2B4F]">
+                              แจ้งเตือนกำหนดดำเนินงาน ({notifications.length})
+                            </p>
+                            <p className="text-[11px] text-[#515D7D]">
+                              กดที่รายการเพื่อเปิดดูโครงการหรือกิจกรรมย่อยได้ทันที
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setNotifOpen(false)}
+                            className="min-w-[40px] min-h-[40px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
+                            aria-label="ปิดการแจ้งเตือน"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setNotifOpen(false)}
-                          className="min-w-[36px] min-h-[36px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
-                          aria-label="ปิดการแจ้งเตือน"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
 
-                      {(() => {
-                        const activityCount = notifications.filter((n) => n.kind === 'activity').length;
-                        const projectCount = notifications.filter((n) => n.kind !== 'activity').length;
-                        const visibleNotifs = notifications.filter((n) => {
-                          if (notifFilter === 'activity') return n.kind === 'activity';
-                          if (notifFilter === 'project') return n.kind !== 'activity';
-                          return true;
-                        });
-                        return (
-                          <>
-                            <div className="px-3 py-2 border-b border-[#DFD9C8] flex items-center gap-1.5 bg-white shrink-0 overflow-x-auto">
-                              {[
-                                { id: 'all' as const, label: 'ทั้งหมด', count: notifications.length },
-                                { id: 'activity' as const, label: 'กิจกรรมย่อย', count: activityCount },
-                                { id: 'project' as const, label: 'โครงการ', count: projectCount },
-                              ].map((t) => {
-                                const active = notifFilter === t.id;
-                                return (
-                                  <button
-                                    key={t.id}
-                                    type="button"
-                                    onClick={() => setNotifFilter(t.id)}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-mitr whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
-                                      active
-                                        ? 'bg-[#1C2B4F] text-white'
-                                        : 'text-[#515D7D] hover:bg-[#FAF8F2] hover:text-[#1C2B4F]'
-                                    }`}
-                                  >
-                                    {t.label} ({t.count})
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {visibleNotifs.length === 0 ? (
-                              <div className="py-10 px-4 text-center space-y-1.5">
-                                <CheckCircle2 className="w-8 h-8 text-[#1E7E62] mx-auto" />
-                                <p className="text-sm font-medium text-[#1C2B4F]">
-                                  ไม่มีรายการใกล้ถึงกำหนดในหมวดนี้
-                                </p>
-                                <p className="text-xs text-[#515D7D]">
-                                  โครงการและกิจกรรมย่อยทั้งหมดอยู่ภายในกรอบเวลาปกติ
-                                </p>
-                              </div>
-                            ) : (
-                              <div className="divide-y divide-[#DFD9C8] overflow-y-auto flex-1 overscroll-contain">
-                                {visibleNotifs.map((n) => {
-                                  const toneColor =
-                                    n.type === 'danger'
-                                      ? 'text-[#C83E2B]'
-                                      : n.type === 'warning'
-                                        ? 'text-[#D95B12]'
-                                        : 'text-[#1C2B4F]';
-                                  const kindText =
-                                    n.kind === 'activity'
-                                      ? 'กิจกรรมย่อย'
-                                      : n.kind === 'review'
-                                        ? 'รอตรวจสอบ'
-                                        : 'โครงการ';
+                        {(() => {
+                          const activityCount = notifications.filter((n) => n.kind === 'activity').length;
+                          const projectCount = notifications.filter((n) => n.kind !== 'activity').length;
+                          const visibleNotifs = notifications.filter((n) => {
+                            if (notifFilter === 'activity') return n.kind === 'activity';
+                            if (notifFilter === 'project') return n.kind !== 'activity';
+                            return true;
+                          });
+                          return (
+                            <>
+                              <div className="px-3 py-2 border-b border-[#DFD9C8] flex items-center gap-1.5 bg-white shrink-0 overflow-x-auto">
+                                {[
+                                  { id: 'all' as const, label: 'ทั้งหมด', count: notifications.length },
+                                  { id: 'activity' as const, label: 'กิจกรรมย่อย', count: activityCount },
+                                  { id: 'project' as const, label: 'โครงการ', count: projectCount },
+                                ].map((t) => {
+                                  const active = notifFilter === t.id;
                                   return (
                                     <button
-                                      key={n.id}
+                                      key={t.id}
                                       type="button"
-                                      onMouseEnter={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
-                                      onFocus={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
-                                      onTouchStart={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
-                                      onClick={() => {
-                                        if (n.projectId) {
-                                          openProjectDetail(n.projectId, n.kind === 'activity' ? 'activities' : 'info');
-                                        } else {
-                                          setNotifOpen(false);
-                                        }
-                                      }}
-                                      className="w-full text-left px-4 py-3 hover:bg-[#FAF8F2] active:bg-[#F3F0E6] transition-colors cursor-pointer flex items-start gap-3 min-h-[60px]"
+                                      onClick={() => setNotifFilter(t.id)}
+                                      className={`px-3 py-1.5 rounded-lg text-xs font-mitr whitespace-nowrap cursor-pointer transition-colors tabular-nums min-h-[36px] ${
+                                        active
+                                          ? 'bg-[#1C2B4F] text-white'
+                                          : 'text-[#515D7D] hover:bg-[#FAF8F2] hover:text-[#1C2B4F]'
+                                      }`}
                                     >
-                                      <div
-                                        className={`mt-0.5 shrink-0 ${
-                                          n.type === 'danger'
-                                            ? 'text-[#C83E2B]'
-                                            : n.type === 'warning'
-                                              ? 'text-[#F26B1D]'
-                                              : 'text-[#1C2B4F]'
-                                        }`}
-                                      >
-                                        {n.type === 'danger' ? (
-                                          <AlertTriangle className="w-4 h-4" />
-                                        ) : (
-                                          <Clock className="w-4 h-4" />
-                                        )}
-                                      </div>
-                                      <div className="flex-1 min-w-0 space-y-0.5">
-                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-                                          <span className="font-semibold text-[#515D7D]">{kindText}</span>
-                                          {n.daysLabel && (
-                                            <>
-                                              <span className="text-[#DFD9C8]">·</span>
-                                              <span className={`font-mitr font-medium tabular-nums ${toneColor}`}>
-                                                {n.daysLabel}
-                                              </span>
-                                            </>
-                                          )}
-                                          {n.progressPercent !== undefined && (
-                                            <>
-                                              <span className="text-[#DFD9C8]">·</span>
-                                              <span className="text-[#515D7D] tabular-nums">
-                                                คืบหน้า {n.progressPercent}%
-                                              </span>
-                                            </>
-                                          )}
-                                        </div>
-                                        <p className="text-xs sm:text-sm font-medium text-[#1C2B4F] leading-snug break-words">
-                                          {n.activityName || n.projectName || n.title}
-                                        </p>
-                                        <p className="text-[11px] text-[#515D7D] truncate">
-                                          {n.kind === 'activity' && n.projectName
-                                            ? `โครงการ: ${n.projectName}`
-                                            : n.departmentName || n.detail}
-                                          {n.responsibleName ? ` · ${n.responsibleName}` : ''}
-                                        </p>
-                                        {(n.startDate || n.endDate || n.targetDate) && (
-                                          <p className="text-[11px] text-[#515D7D] tabular-nums">
-                                            กำหนดการ:{' '}
-                                            {n.startDate && n.endDate
-                                              ? `${formatThaiDate(n.startDate)} – ${formatThaiDate(n.endDate)}`
-                                              : formatThaiDate(n.targetDate)}
-                                          </p>
-                                        )}
-                                      </div>
-                                      <div className="shrink-0 flex items-center gap-1 text-[11px] font-mitr font-medium text-[#F26B1D] mt-1">
-                                        <span className="hidden sm:inline">เข้าดู</span>
-                                        <ChevronRight className="w-4 h-4" />
-                                      </div>
+                                      {t.label} ({t.count})
                                     </button>
                                   );
                                 })}
                               </div>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  </>
-                )}
+
+                              {visibleNotifs.length === 0 ? (
+                                <div className="py-10 px-4 text-center space-y-1.5">
+                                  <CheckCircle2 className="w-8 h-8 text-[#1E7E62] mx-auto" />
+                                  <p className="text-sm font-medium text-[#1C2B4F]">
+                                    ไม่มีรายการใกล้ถึงกำหนดในหมวดนี้
+                                  </p>
+                                  <p className="text-xs text-[#515D7D]">
+                                    โครงการและกิจกรรมย่อยทั้งหมดอยู่ภายในกรอบเวลาปกติ
+                                  </p>
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-[#DFD9C8] overflow-y-auto flex-1 overscroll-contain">
+                                  {visibleNotifs.map((n) => {
+                                    const toneColor =
+                                      n.type === 'danger'
+                                        ? 'text-[#C83E2B]'
+                                        : n.type === 'warning'
+                                          ? 'text-[#D95B12]'
+                                          : 'text-[#1C2B4F]';
+                                    const kindText =
+                                      n.kind === 'activity'
+                                        ? 'กิจกรรมย่อย'
+                                        : n.kind === 'review'
+                                          ? 'รอตรวจสอบ'
+                                          : 'โครงการ';
+                                    return (
+                                      <button
+                                        key={n.id}
+                                        type="button"
+                                        onMouseEnter={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
+                                        onFocus={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
+                                        onClick={() => {
+                                          if (n.projectId) {
+                                            openProjectDetail(n.projectId, n.kind === 'activity' ? 'activities' : 'info');
+                                          } else {
+                                            setNotifOpen(false);
+                                          }
+                                        }}
+                                        className="w-full text-left px-4 py-3.5 hover:bg-[#FAF8F2] active:bg-[#F3F0E6] transition-colors cursor-pointer flex items-start gap-3 min-h-[60px]"
+                                      >
+                                        <div
+                                          className={`mt-0.5 shrink-0 ${
+                                            n.type === 'danger'
+                                              ? 'text-[#C83E2B]'
+                                              : n.type === 'warning'
+                                                ? 'text-[#F26B1D]'
+                                                : 'text-[#1C2B4F]'
+                                          }`}
+                                        >
+                                          {n.type === 'danger' ? (
+                                            <AlertTriangle className="w-4 h-4" />
+                                          ) : (
+                                            <Clock className="w-4 h-4" />
+                                          )}
+                                        </div>
+                                        <div className="flex-1 min-w-0 space-y-0.5">
+                                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                                            <span className="font-semibold text-[#515D7D]">{kindText}</span>
+                                            {n.daysLabel && (
+                                              <>
+                                                <span className="text-[#DFD9C8]">·</span>
+                                                <span className={`font-mitr font-medium tabular-nums ${toneColor}`}>
+                                                  {n.daysLabel}
+                                                </span>
+                                              </>
+                                            )}
+                                            {n.progressPercent !== undefined && (
+                                              <>
+                                                <span className="text-[#DFD9C8]">·</span>
+                                                <span className="text-[#515D7D] tabular-nums">
+                                                  คืบหน้า {n.progressPercent}%
+                                                </span>
+                                              </>
+                                            )}
+                                          </div>
+                                          <p className="text-xs sm:text-sm font-medium text-[#1C2B4F] leading-snug break-words">
+                                            {n.activityName || n.projectName || n.title}
+                                          </p>
+                                          <p className="text-[11px] text-[#515D7D] truncate">
+                                            {n.kind === 'activity' && n.projectName
+                                              ? `โครงการ: ${n.projectName}`
+                                              : n.departmentName || n.detail}
+                                            {n.responsibleName ? ` · ${n.responsibleName}` : ''}
+                                          </p>
+                                          {(n.startDate || n.endDate || n.targetDate) && (
+                                            <p className="text-[11px] text-[#515D7D] tabular-nums">
+                                              กำหนดการ:{' '}
+                                              {n.startDate && n.endDate
+                                                ? `${formatThaiDate(n.startDate)} – ${formatThaiDate(n.endDate)}`
+                                                : formatThaiDate(n.targetDate)}
+                                            </p>
+                                          )}
+                                        </div>
+                                        <div className="shrink-0 flex items-center gap-1 text-[11px] font-mitr font-medium text-[#F26B1D] mt-1">
+                                          <span className="hidden sm:inline">เข้าดู</span>
+                                          <ChevronRight className="w-4 h-4" />
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </>,
+                    document.body
+                  )}
               </div>
 
               {/* Live Real-Time Date, Time & Year Display */}

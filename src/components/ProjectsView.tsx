@@ -22,6 +22,7 @@ import {
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
+import { RESPONSIBLE_GROUPS } from '../types';
 import type { DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from '../types';
 import {
   ConfirmationModal,
@@ -118,7 +119,7 @@ export function ProjectsView({
     planName: '',
     departmentId: user.departmentId || departments[0]?.departmentId || '',
     responsibleUserId: user.userId === 'PUBLIC-USER' ? users[0]?.userId || 'PUBLIC-USER' : user.userId,
-    responsibleName: user.userId === 'PUBLIC-USER' ? users[0]?.fullName || 'ผู้รับผิดชอบโครงการ' : user.fullName,
+    responsibleName: RESPONSIBLE_GROUPS[0],
     coResponsible: '',
     rationale: '',
     objectives: '',
@@ -360,7 +361,7 @@ export function ProjectsView({
   const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const responsibleOptions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(RESPONSIBLE_GROUPS);
     projects.forEach((p) => {
       if (p.responsibleName) set.add(p.responsibleName);
     });
@@ -786,9 +787,7 @@ export function ProjectsView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รับผิดชอบโครงการ *</label>
-              <input
-                type="text"
-                list="projects-staff-datalist"
+              <select
                 value={form.responsibleName}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -799,17 +798,19 @@ export function ProjectsView({
                     responsibleUserId: matched?.userId || form.responsibleUserId || 'PUBLIC-USER',
                   });
                 }}
-                placeholder="เลือกจากรายชื่อหรือพิมพ์ชื่อผู้รับผิดชอบ"
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 required
-              />
-              <datalist id="projects-staff-datalist">
-                {users.map((u) => (
-                  <option key={u.userId} value={u.fullName}>
-                    {u.departmentName}
+              >
+                {form.responsibleName &&
+                  !(RESPONSIBLE_GROUPS as readonly string[]).includes(form.responsibleName) && (
+                    <option value={form.responsibleName}>{form.responsibleName}</option>
+                  )}
+                {RESPONSIBLE_GROUPS.map((grp) => (
+                  <option key={grp} value={grp}>
+                    {grp}
                   </option>
                 ))}
-              </datalist>
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้ร่วมรับผิดชอบ</label>
