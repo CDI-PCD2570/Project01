@@ -12,6 +12,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import {
@@ -245,6 +246,77 @@ export function QuarterlyReportView({
   const [responsibleFilter, setResponsibleFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<Record<string, boolean>>({});
+  const [reportExclusions, setReportExclusions] = useState<{
+    projectIds: string[];
+    activityIds: string[];
+  }>(() => {
+    if (typeof window === 'undefined') return { projectIds: [], activityIds: [] };
+    try {
+      const raw = window.localStorage.getItem('pms:quarterly_report_exclusions:v1');
+      if (!raw) return { projectIds: [], activityIds: [] };
+      const parsed = JSON.parse(raw) as { projectIds?: unknown; activityIds?: unknown };
+      return {
+        projectIds: Array.isArray(parsed?.projectIds)
+          ? parsed.projectIds.filter((x): x is string => typeof x === 'string')
+          : [],
+        activityIds: Array.isArray(parsed?.activityIds)
+          ? parsed.activityIds.filter((x): x is string => typeof x === 'string')
+          : [],
+      };
+    } catch {
+      return { projectIds: [], activityIds: [] };
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('pms:quarterly_report_exclusions:v1', JSON.stringify(reportExclusions));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [reportExclusions]);
+
+  const excludedProjectSet = useMemo(
+    () => new Set(reportExclusions.projectIds),
+    [reportExclusions.projectIds]
+  );
+  const excludedActivitySet = useMemo(
+    () => new Set(reportExclusions.activityIds),
+    [reportExclusions.activityIds]
+  );
+  const excludedCount = reportExclusions.projectIds.length + reportExclusions.activityIds.length;
+
+  const excludeProjectFromReport = (proj: ProjectRecord) => {
+    setReportExclusions((prev) =>
+      prev.projectIds.includes(proj.projectId)
+        ? prev
+        : { ...prev, projectIds: [...prev.projectIds, proj.projectId] }
+    );
+    notify(
+      'info',
+      'นำแถบโครงการออกจากรายงานผู้บริหารแล้ว',
+      `ซ่อน "${proj.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
+    );
+  };
+
+  const excludeActivityFromReport = (act: ActivityRecord) => {
+    setReportExclusions((prev) =>
+      prev.activityIds.includes(act.activityId)
+        ? prev
+        : { ...prev, activityIds: [...prev.activityIds, act.activityId] }
+    );
+    notify(
+      'info',
+      'นำแถบกิจกรรมย่อยออกจากรายงานผู้บริหารแล้ว',
+      `ซ่อน "${act.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
+    );
+  };
+
+  const restoreAllReportRows = () => {
+    setReportExclusions({ projectIds: [], activityIds: [] });
+    notify('success', 'กู้คืนรายการในรายงานรายไตรมาสทั้งหมดแล้ว');
+  };
 
   const loadData = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -391,9 +463,12 @@ export function QuarterlyReportView({
       const problemsList: { projectId: string; projectName: string; activityName?: string; problem: string; solution: string; reportDate: string }[] = [];
 
       for (const proj of baseProjects) {
+        if (excludedProjectSet.has(proj.projectId)) continue;
         const effFy = fiscalYear || proj.fiscalYear;
-        const projActs = (actsByProject.get(proj.projectId) || []).filter((a) =>
-          !responsibleFilter || a.responsibleName === responsibleFilter || proj.responsibleName === responsibleFilter
+        const projActs = (actsByProject.get(proj.projectId) || []).filter(
+          (a) =>
+            !excludedActivitySet.has(a.activityId) &&
+            (!responsibleFilter || a.responsibleName === responsibleFilter || proj.responsibleName === responsibleFilter)
         );
         const projExps = expByProject.get(proj.projectId) || [];
         const projProgs = progByProject.get(proj.projectId) || [];
@@ -526,7 +601,7 @@ export function QuarterlyReportView({
         problemsList,
       };
     };
-  }, [baseProjects, activities, expenses, progressLogs, fiscalYear, responsibleFilter, todayMs]);
+  }, [baseProjects, activities, expenses, progressLogs, fiscalYear, responsibleFilter, todayMs, excludedProjectSet, excludedActivitySet]);
 
   const quarterlyComparison = useMemo(
     () =>
@@ -1333,42 +1408,64 @@ export function QuarterlyReportView({
                     บัญชีเชื่อมโยงโครงการและกิจกรรมย่อย ({activeQuarterMeta ? activeQuarterMeta.label : 'ทั้งปีงบประมาณ'})
                   </h3>
                   <p className="text-xs text-[#515D7D]">
-                    แสดงโครงการหลักพร้อมกิจกรรมย่อยที่อยู่ในกรอบเวลาหรือมีการเบิกจ่าย/รายงานผลในไตรมาสที่เลือก
+                    แสดงโครงการหลักพร้อมกิจกรรมย่อยที่อยู่ในกรอบเวลาหรือมีการเบิกจ่าย/รายงานผลในไตรมาสที่เลือก · ปุ่มลบในตารางใช้คัดกรองเฉพาะหน้ารายงานผู้บริหารเท่านั้น ข้อมูลจริงในระบบยังคงอยู่ครบถ้วน
                   </p>
                 </div>
 
-                {activeData.rows.length > 0 && (
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 no-print">
+                  {excludedCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => setAllExpanded(true)}
-                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                      onClick={restoreAllReportRows}
+                      className="btn-pastel btn-warning px-3 py-1.5 text-xs"
                     >
-                      ขยายทั้งหมด
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      กู้คืนรายการที่นำออก ({excludedCount})
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setAllExpanded(false)}
-                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                    >
-                      ย่อทั้งหมด
-                    </button>
-                  </div>
-                )}
+                  )}
+                  {activeData.rows.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setAllExpanded(true)}
+                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        ขยายทั้งหมด
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllExpanded(false)}
+                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        ย่อทั้งหมด
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {activeData.rows.length === 0 ? (
-                <div className="py-12 text-center space-y-2 border-t border-[#DFD9C8]">
+                <div className="py-12 text-center space-y-3 border-t border-[#DFD9C8]">
                   <p className="font-mitr text-sm text-[#1C2B4F]">
                     ไม่มีรายการโครงการและกิจกรรมย่อยในช่วง {activeQuarterMeta ? activeQuarterMeta.label : 'ที่เลือก'}
                   </p>
                   <p className="text-xs text-[#515D7D]">
-                    ลองเปลี่ยนตัวกรองไตรมาสหรือเลือก “ทั้งหมด (4 ไตรมาส)” เพื่อดูภาพรวมทั้งปีงบประมาณ
+                    ลองเปลี่ยนตัวกรองไตรมาส เลือก “ทั้งหมด (4 ไตรมาส)” หรือกู้คืนรายการที่นำออกจากรายงาน
                   </p>
+                  {excludedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={restoreAllReportRows}
+                      className="btn-pastel btn-secondary px-4 py-2 text-xs mx-auto"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      กู้คืนรายการที่นำออก ({excludedCount})
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[960px] text-sm tabular-nums">
+                  <table className="w-full text-left border-collapse min-w-[1000px] text-sm tabular-nums">
                     <thead>
                       <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
                         <th className="py-2.5 px-3 font-medium">รหัส / โครงการและกิจกรรมย่อย</th>
@@ -1379,6 +1476,7 @@ export function QuarterlyReportView({
                         <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้า</th>
                         <th className="py-2.5 px-3 font-medium">สถานะ</th>
+                        <th className="py-2.5 px-3 font-medium text-right no-print">นำออกจากรายงาน</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#DFD9C8]/70">
@@ -1444,12 +1542,23 @@ export function QuarterlyReportView({
                               <td className="py-3 px-3">
                                 <StatusIndicator status={p.isDelayed ? 'ล่าช้า' : p.status} />
                               </td>
+                              <td className="py-3 px-3 text-right no-print">
+                                <button
+                                  type="button"
+                                  onClick={() => excludeProjectFromReport(p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
+                                  title="ลบแถบโครงการนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  ลบจากรายงาน
+                                </button>
+                              </td>
                             </tr>
 
                             {!isCollapsed &&
                               (row.activities.length === 0 ? (
                                 <tr>
-                                  <td colSpan={8} className="py-2.5 pl-10 pr-3 text-xs text-[#515D7D]">
+                                  <td colSpan={9} className="py-2.5 pl-10 pr-3 text-xs text-[#515D7D]">
                                     ไม่มีกิจกรรมย่อยในไตรมาสที่เลือก (โครงการมีกิจกรรมย่อยทั้งหมด {row.totalActivityCount} รายการ)
                                   </td>
                                 </tr>
@@ -1487,6 +1596,17 @@ export function QuarterlyReportView({
                                     </td>
                                     <td className="py-2.5 px-3 text-xs">
                                       <StatusIndicator status={act.isDelayed ? 'ล่าช้า' : act.status} />
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right no-print">
+                                      <button
+                                        type="button"
+                                        onClick={() => excludeActivityFromReport(act)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
+                                        title="ลบแถบกิจกรรมย่อยนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        ลบแถบ
+                                      </button>
                                     </td>
                                   </tr>
                                 ))
