@@ -770,6 +770,8 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     [
       'progressId',
       'projectId',
+      'activityId',
+      'activityName',
       'reportDate',
       'detail',
       'achievement',
@@ -784,6 +786,8 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     ...db.progress.map((pr) => [
       cell(pr.progressId),
       cell(pr.projectId),
+      cell(pr.activityId),
+      cell(pr.activityName),
       cell(pr.reportDate),
       cell(pr.detail),
       cell(pr.achievement),
@@ -1199,6 +1203,8 @@ export function parseTablesToDatabase(
     out.progress = rows.map((r) => ({
       progressId: r.progressId,
       projectId: r.projectId || '',
+      activityId: r.activityId || '',
+      activityName: r.activityName || '',
       reportDate: r.reportDate || '',
       detail: r.detail || '',
       achievement: r.achievement || '',

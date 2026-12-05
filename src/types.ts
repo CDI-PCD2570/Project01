@@ -145,6 +145,8 @@ export interface ProgressRecord {
   progressId: string;
   projectId: string;
   projectName?: string;
+  activityId?: string;
+  activityName?: string;
   reportDate: string;
   detail: string;
   achievement: string;

@@ -513,19 +513,12 @@ export function ReportsView({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-8 mt-10 pt-6 text-center text-[13px]">
-              <div className="space-y-6">
+            <div className="flex justify-end mt-10 pt-6 text-center text-[13px]">
+              <div className="w-72 space-y-6">
                 <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
                 <div>
                   <p>({form.preparedBy})</p>
                   <p className="text-xs text-[#555]">ผู้รับผิดชอบโครงการ</p>
-                </div>
-              </div>
-              <div className="space-y-6">
-                <p>ลงชื่อ ...................................................... ผู้อนุมัติ</p>
-                <div>
-                  <p>({form.approvedBy || settings.executiveName})</p>
-                  <p className="text-xs text-[#555]">{settings.schoolName}</p>
                 </div>
               </div>
             </div>

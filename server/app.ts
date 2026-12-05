@@ -432,6 +432,7 @@ let lastKvSyncAt = 0;
 let dbVersion = 1;
 const sessionStore = new Map<string, SessionEntry>();
 let storageInitPromise: Promise<void> | null = null;
+let storageReady = false;
 
 // Coalesced non-blocking disk & KV persistence queue for zero-delay mutations
 let diskWriteInFlight: Promise<void> | null = null;
@@ -1240,6 +1241,8 @@ export async function initStorage(): Promise<void> {
         db = loadDb();
       }
 
+      storageReady = true;
+
       // Sync with Google Sheets: non-blocking background warm-up on persistent Node so first page load is instant
       const mode = getServerGoogleSyncMode();
       if (mode !== 'unconfigured' && !db.settings.googleDisconnected) {
@@ -1254,6 +1257,29 @@ export async function initStorage(): Promise<void> {
     })();
   }
   await storageInitPromise;
+}
+
+export function warmStartupCache(): void {
+  try {
+    const db = loadDb();
+    if (responseCacheVersion !== dbVersion) {
+      responsePayloadCache.clear();
+      responseCacheVersion = dbVersion;
+    }
+    const cacheKey = 'startup:0:::';
+    if (!responsePayloadCache.has(cacheKey)) {
+      const payload = buildStartupPayload(db, false, PUBLIC_GUEST_ACTOR, '', '', '');
+      const raw = JSON.stringify(payload);
+      const gz = raw.length >= 2048 ? zlib.gzipSync(raw, { level: 1 }) : undefined;
+      responsePayloadCache.set(cacheKey, {
+        raw,
+        gz,
+        etag: `W/"v${dbVersion}-${raw.length}"`,
+      });
+    }
+  } catch {
+    // non-fatal cache warmup
+  }
 }
 
 async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
@@ -1760,7 +1786,9 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
   }
 
   try {
-    await initStorage();
+    if (!storageReady) {
+      await initStorage();
+    }
     if (HAS_KV && IS_VERCEL && !isRealtimeRoute) {
       await syncDbFromKv();
     }
@@ -2356,6 +2384,63 @@ function buildDashboardPayload(
   };
 }
 
+function buildEnrichedActivitiesList(db: DatabaseSchema, filterProjectId = '') {
+  const visibleProjects = new Map<string, ProjectRecord>();
+  for (const p of db.projects) {
+    visibleProjects.set(p.projectId, p);
+  }
+
+  const actSpentMap = new Map<string, number>();
+  for (const e of db.expenses) {
+    if (e.activityId) {
+      actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
+    }
+  }
+
+  return db.activities
+    .filter((a) => visibleProjects.has(a.projectId) && (!filterProjectId || a.projectId === filterProjectId))
+    .map((a) => ({
+      ...a,
+      projectName: visibleProjects.get(a.projectId)?.name || '-',
+      spentAmount: actSpentMap.get(a.activityId) || 0,
+    }));
+}
+
+function buildStartupPayload(
+  db: DatabaseSchema,
+  isAdmin: boolean,
+  actor: UserRecord,
+  fy: string,
+  dept: string,
+  st: string
+) {
+  const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
+  const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
+  const dashboard = buildDashboardPayload(db, {
+    fiscalYear: fy,
+    departmentId: dept,
+    status: st,
+    user: actor,
+  });
+
+  return {
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      settings: toPublicSettings(db),
+      departments: db.departments,
+      users: visibleUsers,
+      notifications: dashboard.notifications,
+      dashboard,
+      projects: getMemoizedEnrichedProjects(db).list,
+      activities: buildEnrichedActivitiesList(db),
+      authUser: isAdmin ? actor : null,
+      isAdmin,
+      revision: getDbRevision(db),
+    },
+  };
+}
+
 app.get('/api/startup', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const fy = String(req.query.fiscalYear || '').trim();
   const dept = String(req.query.departmentId || '').trim();
@@ -2364,30 +2449,7 @@ app.get('/api/startup', optionalAuth, (req: AuthenticatedRequest, res: Response)
   const cacheKey = `startup:${isAdmin ? '1' : '0'}:${fy}:${dept}:${st}`;
   sendCachedJson(req, res, cacheKey, () => {
     const db = loadDb();
-    const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
-    const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
-    const dashboard = buildDashboardPayload(db, {
-      fiscalYear: fy,
-      departmentId: dept,
-      status: st,
-      user: req.authUser || PUBLIC_GUEST_ACTOR,
-    });
-
-    return {
-      success: true,
-      message: 'สำเร็จ',
-      data: {
-        settings: toPublicSettings(db),
-        departments: db.departments,
-        users: visibleUsers,
-        notifications: dashboard.notifications,
-        dashboard,
-        projects: getMemoizedEnrichedProjects(db).list,
-        authUser: isAdmin ? req.authUser || null : null,
-        isAdmin,
-        revision: getDbRevision(db),
-      },
-    };
+    return buildStartupPayload(db, isAdmin, req.authUser || PUBLIC_GUEST_ACTOR, fy, dept, st);
   });
 });
 
@@ -2733,6 +2795,11 @@ app.get('/api/projects/:id', optionalAuth, (req: AuthenticatedRequest, res: Resp
 
     const progress = liveDb.progress
       .filter((pr) => pr.projectId === proj.projectId)
+      .map((pr) => ({
+        ...pr,
+        activityId: pr.activityId || '',
+        activityName: pr.activityId ? actMap.get(pr.activityId) || pr.activityName || '' : '',
+      }))
       .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
 
     const files = liveDb.files
@@ -3037,27 +3104,7 @@ app.get('/api/activities', optionalAuth, (req: AuthenticatedRequest, res: Respon
   const projectId = String(req.query.projectId || '').trim();
   sendCachedJson(req, res, `activities:${projectId}`, () => {
     const db = loadDb();
-    const visibleProjects = new Map<string, ProjectRecord>();
-    for (const p of db.projects) {
-      visibleProjects.set(p.projectId, p);
-    }
-
-    const actSpentMap = new Map<string, number>();
-    for (const e of db.expenses) {
-      if (e.activityId) {
-        actSpentMap.set(e.activityId, (actSpentMap.get(e.activityId) || 0) + Number(e.amount || 0));
-      }
-    }
-
-    const list = db.activities
-      .filter((a) => visibleProjects.has(a.projectId) && (!projectId || a.projectId === projectId))
-      .map((a) => ({
-        ...a,
-        projectName: visibleProjects.get(a.projectId)?.name || '-',
-        spentAmount: actSpentMap.get(a.activityId) || 0,
-      }));
-
-    return { success: true, message: 'สำเร็จ', data: list };
+    return { success: true, message: 'สำเร็จ', data: buildEnrichedActivitiesList(db, projectId) };
   });
 });
 
@@ -3473,11 +3520,17 @@ app.get('/api/progress', optionalAuth, (req: AuthenticatedRequest, res: Response
     for (const p of db.projects) {
       visibleProjects.set(p.projectId, p);
     }
+    const actMap = new Map<string, string>();
+    for (const a of db.activities) {
+      actMap.set(a.activityId, a.name);
+    }
     const list = db.progress
       .filter((pr) => visibleProjects.has(pr.projectId))
       .map((pr) => ({
         ...pr,
         projectName: visibleProjects.get(pr.projectId)?.name || '-',
+        activityId: pr.activityId || '',
+        activityName: pr.activityId ? actMap.get(pr.activityId) || pr.activityName || '' : '',
       }))
       .sort((a, b) => b.reportDate.localeCompare(a.reportDate));
     return { success: true, message: 'สำเร็จ', data: list };
@@ -3519,6 +3572,16 @@ app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: R
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
     return;
   }
+  const activityId = String(b.activityId || '').trim();
+  let linkedAct: ActivityRecord | undefined;
+  if (activityId) {
+    linkedAct = db.activities.find((a) => a.activityId === activityId && a.projectId === projectId);
+    if (!linkedAct) {
+      res.status(400).json({ success: false, message: 'ไม่พบกิจกรรมย่อยที่เลือกในโครงการนี้' });
+      return;
+    }
+  }
+
   const reportDate = String(b.reportDate || '').trim();
   const detail = String(b.detail || '').trim();
   const progressPercent = Number(b.progressPercent);
@@ -3534,6 +3597,8 @@ app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: R
   const item: ProgressRecord = {
     progressId: generateId('PRG'),
     projectId,
+    activityId: linkedAct ? linkedAct.activityId : '',
+    activityName: linkedAct ? linkedAct.name : '',
     reportDate,
     detail,
     achievement: String(b.achievement || '').trim(),
@@ -3551,9 +3616,19 @@ app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: R
   db.progress.unshift(item);
   syncProjectProgressFromHistory(db, project, user.userId);
 
-  addAuditLog(db, user, 'บันทึกความก้าวหน้า', `รายงานความก้าวหน้า "${project.name}" (${progressPercent}%)`, item.progressId);
+  addAuditLog(
+    db,
+    user,
+    'บันทึกความก้าวหน้า',
+    `รายงานความก้าวหน้า "${project.name}"${linkedAct ? ` (${linkedAct.name})` : ''} (${progressPercent}%)`,
+    item.progressId
+  );
   await saveDb(db);
-  res.json({ success: true, message: 'บันทึกความก้าวหน้าสำเร็จ', data: item });
+  res.json({
+    success: true,
+    message: 'บันทึกความก้าวหน้าสำเร็จ',
+    data: { ...item, projectName: project.name, activityName: linkedAct?.name || '' },
+  });
 });
 
 app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
@@ -3583,6 +3658,22 @@ app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res
     return;
   }
 
+  if (b.activityId !== undefined) {
+    const nextActId = String(b.activityId || '').trim();
+    if (!nextActId) {
+      item.activityId = '';
+      item.activityName = '';
+    } else {
+      const linkedAct = db.activities.find((a) => a.activityId === nextActId && a.projectId === item.projectId);
+      if (!linkedAct) {
+        res.status(400).json({ success: false, message: 'ไม่พบกิจกรรมย่อยที่เลือกในโครงการนี้' });
+        return;
+      }
+      item.activityId = linkedAct.activityId;
+      item.activityName = linkedAct.name;
+    }
+  }
+
   item.reportDate = reportDate;
   item.detail = detail;
   if (b.achievement !== undefined) item.achievement = String(b.achievement || '').trim();
@@ -3599,7 +3690,12 @@ app.put('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res
   syncProjectProgressFromHistory(db, project, user.userId);
   addAuditLog(db, user, 'แก้ไขความก้าวหน้า', `แก้ไขรายงานความก้าวหน้า "${project.name}" (${progressPercent}%)`, item.progressId);
   await saveDb(db);
-  res.json({ success: true, message: 'แก้ไขความก้าวหน้าสำเร็จ', data: item });
+  const actName = item.activityId ? db.activities.find((a) => a.activityId === item.activityId)?.name || item.activityName || '' : '';
+  res.json({
+    success: true,
+    message: 'แก้ไขความก้าวหน้าสำเร็จ',
+    data: { ...item, projectName: project.name, activityName: actName },
+  });
 });
 
 app.delete('/api/progress/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {

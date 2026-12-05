@@ -57,6 +57,8 @@ interface ProjectDetailBundle {
 
 export function ProjectDetailView({
   projectId,
+  initialTab = 'info',
+  tabRequestKey = 0,
   user,
   settings,
   departments = [],
@@ -68,6 +70,8 @@ export function ProjectDetailView({
   notify,
 }: {
   projectId: string;
+  initialTab?: 'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report';
+  tabRequestKey?: number;
   user: UserRecord;
   settings: PublicSettings;
   departments?: DepartmentRecord[];
@@ -92,7 +96,11 @@ export function ProjectDetailView({
   const [loading, setLoading] = useState(
     () => !getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`)
   );
-  const [tab, setTab] = useState<'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report'>('info');
+  const [tab, setTab] = useState<'info' | 'activities' | 'budget' | 'expenses' | 'progress' | 'files' | 'report'>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [projectId, initialTab, tabRequestKey]);
 
   // Edit Project Modal state
   const [editProjModalOpen, setEditProjModalOpen] = useState(false);
@@ -181,6 +189,7 @@ export function ProjectDetailView({
   const [savingProg, setSavingProg] = useState(false);
   const [deleteProgTarget, setDeleteProgTarget] = useState<ProgressRecord | null>(null);
   const [progForm, setProgForm] = useState({
+    activityId: '',
     reportDate: new Date().toISOString().slice(0, 10),
     detail: '',
     achievement: '',
@@ -1239,6 +1248,7 @@ export function ProjectDetailView({
                 onClick={() => {
                   setEditingProg(null);
                   setProgForm({
+                    activityId: '',
                     reportDate: new Date().toISOString().slice(0, 10),
                     detail: '',
                     achievement: '',
@@ -1282,6 +1292,7 @@ export function ProjectDetailView({
                               runProtected(() => {
                                 setEditingProg(pr);
                                 setProgForm({
+                                  activityId: pr.activityId || '',
                                   reportDate: pr.reportDate,
                                   detail: pr.detail,
                                   achievement: pr.achievement || '',
@@ -1311,6 +1322,14 @@ export function ProjectDetailView({
                       )}
                     </div>
                   </div>
+                  {(pr.activityName || (pr.activityId && activities.find((a) => a.activityId === pr.activityId)?.name)) && (
+                    <p className="text-xs text-[#515D7D]">
+                      กิจกรรมย่อย:{' '}
+                      <span className="font-medium text-[#1C2B4F]">
+                        {pr.activityName || activities.find((a) => a.activityId === pr.activityId)?.name}
+                      </span>
+                    </p>
+                  )}
                   <p className="text-sm text-[#1C2B4F] font-medium">{pr.detail}</p>
                   {pr.achievement && <p className="text-xs text-[#1C2B4F]">ผลงานที่เกิดขึ้น: {pr.achievement}</p>}
                   {pr.problem && <p className="text-xs text-[#C83E2B]">ปัญหา/อุปสรรค: {pr.problem}</p>}
@@ -1793,6 +1812,31 @@ export function ProjectDetailView({
         title={editingProg ? 'แก้ไขความก้าวหน้าโครงการ' : 'บันทึกความก้าวหน้าโครงการ'}
       >
         <form onSubmit={handleSaveProgress} className="space-y-4 w-full min-w-0">
+          <div>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">โครงการ *</label>
+            <div className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#F3F0E6]/60 text-sm text-[#1C2B4F] font-medium">
+              {project.projectCode} · {project.name}
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กิจกรรมย่อย</label>
+            <select
+              value={progForm.activityId}
+              onChange={(e) => setProgForm({ ...progForm, activityId: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+            >
+              <option value="">
+                {activities.length > 0
+                  ? 'ภาพรวมทั้งโครงการ (ไม่ระบุกิจกรรมย่อย)'
+                  : 'โครงการนี้ยังไม่มีกิจกรรมย่อย'}
+              </option>
+              {activities.map((a) => (
+                <option key={a.activityId} value={a.activityId}>
+                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">วันที่รายงาน *</label>

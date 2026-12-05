@@ -1315,6 +1315,9 @@ export function ProgressView({
   const [projects, setProjects] = useState<ProjectRecord[]>(
     () => getCachedApiData<ProjectRecord[]>('/api/projects') ?? []
   );
+  const [activities, setActivities] = useState<ActivityRecord[]>(
+    () => getCachedApiData<ActivityRecord[]>('/api/activities') ?? []
+  );
   const [loading, setLoading] = useState(
     () => !(getCachedApiData('/api/progress') && getCachedApiData('/api/projects'))
   );
@@ -1323,6 +1326,7 @@ export function ProgressView({
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     projectId: '',
+    activityId: '',
     reportDate: new Date().toISOString().slice(0, 10),
     detail: '',
     achievement: '',
@@ -1337,12 +1341,14 @@ export function ProgressView({
   const loadData = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [prRes, pRes] = await Promise.all([
+      const [prRes, pRes, aRes] = await Promise.all([
         apiFetch<ProgressRecord[]>('/api/progress'),
         apiFetch<ProjectRecord[]>('/api/projects'),
+        apiFetch<ActivityRecord[]>('/api/activities'),
       ]);
       if (prRes.success && prRes.data) setItems(prRes.data);
       if (pRes.success && pRes.data) setProjects(pRes.data);
+      if (aRes.success && aRes.data) setActivities(aRes.data);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -1358,7 +1364,12 @@ export function ProgressView({
   });
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.projectId, p])), [projects]);
+  const activityMap = useMemo(() => new Map(activities.map((a) => [a.activityId, a])), [activities]);
   const editableProjects = useMemo(() => projects.filter((p) => canEditProject(user, p)), [projects, user]);
+  const projectActivities = useMemo(
+    () => activities.filter((a) => a.projectId === form.projectId),
+    [activities, form.projectId]
+  );
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1449,6 +1460,7 @@ export function ProgressView({
             setEditingProgress(null);
             setForm({
               projectId: editableProjects[0]?.projectId || '',
+              activityId: '',
               reportDate: new Date().toISOString().slice(0, 10),
               detail: '',
               achievement: '',
@@ -1474,6 +1486,8 @@ export function ProgressView({
           ) : (
             items.map((pr) => {
               const editable = canEditProject(user, projectMap.get(pr.projectId));
+              const linkedActivityName =
+                pr.activityName || (pr.activityId ? activityMap.get(pr.activityId)?.name : '');
               return (
                 <div key={pr.progressId} className="p-5 rounded-[20px] bg-[#FAF8F2] border border-[#DFD9C8] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1481,10 +1495,15 @@ export function ProgressView({
                       <button
                         type="button"
                         onClick={() => onOpenProject(pr.projectId)}
-                        className="font-mitr font-medium text-sm text-[#1C2B4F] hover:text-[#F26B1D] cursor-pointer"
+                        className="font-mitr font-medium text-sm text-[#1C2B4F] hover:text-[#F26B1D] cursor-pointer text-left"
                       >
                         {pr.projectName}
                       </button>
+                      {linkedActivityName && (
+                        <p className="text-xs text-[#1C2B4F] mt-0.5">
+                          กิจกรรมย่อย: <span className="font-medium">{linkedActivityName}</span>
+                        </p>
+                      )}
                       <p className="text-xs text-[#515D7D] tabular-nums">
                         รายงานเมื่อ {formatThaiDate(pr.reportDate)} · โดย {pr.recordedByName}
                       </p>
@@ -1502,6 +1521,7 @@ export function ProgressView({
                                 setEditingProgress(pr);
                                 setForm({
                                   projectId: pr.projectId,
+                                  activityId: pr.activityId || '',
                                   reportDate: pr.reportDate,
                                   detail: pr.detail,
                                   achievement: pr.achievement || '',
@@ -1574,7 +1594,7 @@ export function ProgressView({
             <select
               value={form.projectId}
               disabled={Boolean(editingProgress)}
-              onChange={(e) => setForm({ ...form, projectId: e.target.value })}
+              onChange={(e) => setForm({ ...form, projectId: e.target.value, activityId: '' })}
               className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
               required
             >
@@ -1582,6 +1602,25 @@ export function ProgressView({
               {(editingProgress ? projects : editableProjects).map((p) => (
                 <option key={p.projectId} value={p.projectId}>
                   {p.projectCode} · {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กิจกรรมย่อย</label>
+            <select
+              value={form.activityId}
+              onChange={(e) => setForm({ ...form, activityId: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+            >
+              <option value="">
+                {projectActivities.length > 0
+                  ? 'ภาพรวมทั้งโครงการ (ไม่ระบุกิจกรรมย่อย)'
+                  : 'โครงการนี้ยังไม่มีกิจกรรมย่อย'}
+              </option>
+              {projectActivities.map((a) => (
+                <option key={a.activityId} value={a.activityId}>
+                  {a.activityCode ? `${a.activityCode} · ` : ''}{a.name}
                 </option>
               ))}
             </select>

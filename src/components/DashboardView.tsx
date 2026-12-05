@@ -40,7 +40,7 @@ export function DashboardView({
   user: UserRecord;
   settings: PublicSettings;
   departments: DepartmentRecord[];
-  onOpenProject: (projectId: string) => void;
+  onOpenProject: (projectId: string, initialTab?: 'info' | 'activities') => void;
   onNavigate: (view: string) => void;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
@@ -669,7 +669,7 @@ export function DashboardView({
                               <button
                                 key={act.activityId}
                                 type="button"
-                                onClick={() => onOpenProject(p.projectId)}
+                                onClick={() => onOpenProject(p.projectId, 'activities')}
                                 className="w-full flex flex-wrap items-center justify-between gap-2 text-left py-1 px-2 rounded-lg hover:bg-[#FAF8F2] transition-colors cursor-pointer text-xs"
                               >
                                 <span className="flex items-center gap-1.5 min-w-0 text-[#1C2B4F]">
@@ -1041,19 +1041,12 @@ export function DashboardView({
               </table>
             </div>
 
-            <div className="grid grid-cols-2 gap-8 pt-6 text-center text-[12px]">
-              <div className="space-y-6">
+            <div className="flex justify-end pt-6 text-center text-[12px]">
+              <div className="w-72 space-y-6">
                 <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
                 <div>
                   <p>({user.fullName || 'ผู้รับผิดชอบงานแผนงาน'})</p>
                   <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
-                </div>
-              </div>
-              <div className="space-y-6">
-                <p>ลงชื่อ ...................................................... ผู้อนุมัติ</p>
-                <div>
-                  <p>({settings.executiveName})</p>
-                  <p className="text-[11px] text-[#444]">ผู้บริหารสถานศึกษา / ผู้อำนวยการ</p>
                 </div>
               </div>
             </div>

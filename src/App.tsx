@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   Bell,
   Building2,
   CalendarDays,
@@ -39,12 +38,16 @@ import {
   startRealtimeSync,
   stopRealtimeSync,
 } from './lib/realtime';
-import type { DashboardData, DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from './types';
+import type { ActivityRecord, DashboardData, DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from './types';
+import { DashboardView } from './components/DashboardView';
 import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
-import { ConfirmationModal, LoadingOverlay, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
+import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
-const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+if (typeof window !== 'undefined') {
+  preloadApiGet('/api/startup');
+}
+
 const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
 const ProjectDetailView = lazy(() =>
   import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
@@ -122,6 +125,7 @@ function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void
       void import('./components/OperationsViews');
       preloadApiGet('/api/progress');
       preloadApiGet('/api/projects');
+      preloadApiGet('/api/activities');
       break;
     case 'files':
       void import('./components/OperationsViews');
@@ -341,6 +345,7 @@ interface StartupPayload {
   notifications: DashboardData['notifications'];
   dashboard: DashboardData;
   projects?: ProjectRecord[];
+  activities?: ActivityRecord[];
   authUser: UserRecord | null;
   isAdmin: boolean;
   revision?: string;
@@ -356,13 +361,14 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [projectDetailTab, setProjectDetailTab] = useState<'info' | 'activities'>('info');
+  const [projectDetailTabKey, setProjectDetailTabKey] = useState(0);
   const [reportProjectId, setReportProjectId] = useState<string | null>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'all' | 'activity' | 'project'>('all');
-  const [selectedNotif, setSelectedNotif] = useState<DashboardData['notifications'][number] | null>(null);
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -429,6 +435,9 @@ export default function App() {
     if (data.projects) {
       setCachedApiData('/api/projects', data.projects);
     }
+    if (data.activities) {
+      setCachedApiData('/api/activities', data.activities);
+    }
     if (data.isAdmin && data.authUser) {
       setUnlockedActor(data.authUser);
     }
@@ -475,19 +484,16 @@ export default function App() {
     void loadStartup();
   }, [loadStartup]);
 
-  // Preload all view bundles & core operational endpoints unobtrusively right after startup so tab navigation is instant
+  // Preload secondary view bundles & non-boot operational endpoints unobtrusively so tab navigation is instant
   useEffect(() => {
     if (bootLoading || bootError) return;
-    void import('./components/DashboardView');
 
-    const prefetchAll = () => {
+    const prefetchSecondary = () => {
       void import('./components/ProjectsView');
       void import('./components/OperationsViews');
       void import('./components/ReportsView');
       void import('./components/ProjectDetailView');
       void import('./components/AdminViews');
-      preloadApiGet('/api/projects');
-      preloadApiGet('/api/activities');
       preloadApiGet('/api/expenses');
       preloadApiGet('/api/progress');
       preloadApiGet('/api/files');
@@ -502,10 +508,10 @@ export default function App() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(prefetchAll, { timeout: 600 });
+      const idleId = w.requestIdleCallback(prefetchSecondary, { timeout: 800 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(prefetchAll, 120);
+    const timer = window.setTimeout(prefetchSecondary, 180);
     return () => window.clearTimeout(timer);
   }, [bootLoading, bootError, protectedUnlocked]);
 
@@ -542,11 +548,11 @@ export default function App() {
     };
   }, [bootLoading, bootError, protectedUnlocked, loadStartup]);
 
-  const handlePasscodeUnlocked = async (user: UserRecord, latestSettings: PublicSettings) => {
+  const handlePasscodeUnlocked = (user: UserRecord, latestSettings: PublicSettings) => {
     setUnlockedActor(user);
     setSettings(latestSettings);
     setUnlockModalOpen(false);
-    await loadAppContext();
+    void loadAppContext();
     preloadApiGet('/api/departments');
     preloadApiGet('/api/logs');
     emitRealtimeRefresh();
@@ -601,8 +607,11 @@ export default function App() {
     }
   };
 
-  const openProjectDetail = (projectId: string) => {
+  const openProjectDetail = (projectId: string, initialTab: 'info' | 'activities' = 'info') => {
+    preloadApiGet(`/api/projects/${projectId}`);
     setSelectedProjectId(projectId);
+    setProjectDetailTab(initialTab);
+    setProjectDetailTabKey((k) => k + 1);
     setActiveView('project-detail');
     setNotifOpen(false);
     setMobileMenuOpen(false);
@@ -622,8 +631,36 @@ export default function App() {
 
   if (bootLoading) {
     return (
-      <div className="min-h-screen bg-[#F3F0E6]">
-        <LoadingOverlay visible={true} label="กำลังเชื่อมต่อระบบบริหารจัดการโครงการ..." />
+      <div className="min-h-screen flex bg-[#F3F0E6]">
+        <aside className="hidden md:flex flex-col w-64 bg-[#1C2B4F] border-r border-[#152240] p-4 gap-3 shrink-0">
+          <div className="h-12 rounded-2xl bg-white/10" />
+          <div className="space-y-2 pt-2">
+            {Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} className="h-10 rounded-[14px] bg-white/8" />
+            ))}
+          </div>
+        </aside>
+        <div className="flex-1 min-w-0 flex flex-col">
+          <header className="mx-3 sm:mx-6 mt-3">
+            <div className="bg-white border border-[#DFD9C8] rounded-[20px] px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl skeleton-shimmer" />
+                <div className="space-y-1.5">
+                  <div className="w-40 h-4 rounded-md skeleton-shimmer" />
+                  <div className="w-28 h-3 rounded-md skeleton-shimmer" />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-24 h-9 rounded-xl skeleton-shimmer" />
+                <div className="w-10 h-10 rounded-xl skeleton-shimmer" />
+              </div>
+            </div>
+          </header>
+          <main className="flex-1 p-3 sm:p-6 space-y-5">
+            <SkeletonCards count={4} />
+            <SkeletonTable rows={5} />
+          </main>
+        </div>
       </div>
     );
   }
@@ -871,7 +908,17 @@ export default function App() {
               <div ref={notifContainerRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => setNotifOpen((v) => !v)}
+                  onClick={() => {
+                    setNotifOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        for (const item of notifications.slice(0, 6)) {
+                          if (item.projectId) preloadApiGet(`/api/projects/${item.projectId}`);
+                        }
+                      }
+                      return next;
+                    });
+                  }}
                   className="min-w-[44px] min-h-[44px] rounded-xl bg-[#FAF8F2] hover:bg-[#F3F0E6] border border-[#DFD9C8] flex items-center justify-center text-[#1C2B4F] transition-colors relative cursor-pointer"
                   aria-label="การแจ้งเตือนกำหนดดำเนินงาน"
                   aria-expanded={notifOpen}
@@ -890,20 +937,20 @@ export default function App() {
                       onClick={() => setNotifOpen(false)}
                       aria-hidden="true"
                     />
-                    <div className="fixed inset-x-3 top-[74px] max-h-[78dvh] sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[440px] sm:max-h-[75vh] bg-white border border-[#DFD9C8] rounded-[22px] shadow-[0_22px_50px_-12px_rgba(28,43,79,0.28)] flex flex-col overflow-hidden z-50 animate-modal-in">
+                    <div className="fixed inset-x-3 top-[74px] max-h-[calc(100dvh-92px)] sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[460px] sm:max-h-[78vh] bg-white border border-[#DFD9C8] rounded-[22px] shadow-[0_22px_50px_-12px_rgba(28,43,79,0.28)] flex flex-col overflow-hidden z-50 animate-modal-in">
                       <div className="px-4 py-3.5 border-b border-[#DFD9C8] bg-[#FAF8F2] flex items-center justify-between gap-2 shrink-0">
                         <div>
                           <p className="font-mitr font-semibold text-sm text-[#1C2B4F]">
                             แจ้งเตือนกำหนดดำเนินงาน ({notifications.length})
                           </p>
                           <p className="text-[11px] text-[#515D7D]">
-                            คลิกรายการเพื่อดูรายละเอียดวันครบกำหนด
+                            กดที่รายการเพื่อเปิดดูโครงการหรือกิจกรรมย่อยได้ทันที
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => setNotifOpen(false)}
-                          className="min-w-[36px] min-h-[36px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer sm:hidden"
+                          className="min-w-[36px] min-h-[36px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
                           aria-label="ปิดการแจ้งเตือน"
                         >
                           <X className="w-4 h-4" />
@@ -973,11 +1020,17 @@ export default function App() {
                                     <button
                                       key={n.id}
                                       type="button"
+                                      onMouseEnter={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
+                                      onFocus={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
+                                      onTouchStart={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
                                       onClick={() => {
-                                        setNotifOpen(false);
-                                        setSelectedNotif(n);
+                                        if (n.projectId) {
+                                          openProjectDetail(n.projectId, n.kind === 'activity' ? 'activities' : 'info');
+                                        } else {
+                                          setNotifOpen(false);
+                                        }
                                       }}
-                                      className="w-full text-left px-4 py-3 hover:bg-[#FAF8F2] transition-colors cursor-pointer flex items-start gap-3 min-h-[56px]"
+                                      className="w-full text-left px-4 py-3 hover:bg-[#FAF8F2] active:bg-[#F3F0E6] transition-colors cursor-pointer flex items-start gap-3 min-h-[60px]"
                                     >
                                       <div
                                         className={`mt-0.5 shrink-0 ${
@@ -994,7 +1047,7 @@ export default function App() {
                                           <Clock className="w-4 h-4" />
                                         )}
                                       </div>
-                                      <div className="flex-1 min-w-0">
+                                      <div className="flex-1 min-w-0 space-y-0.5">
                                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
                                           <span className="font-semibold text-[#515D7D]">{kindText}</span>
                                           {n.daysLabel && (
@@ -1005,18 +1058,37 @@ export default function App() {
                                               </span>
                                             </>
                                           )}
+                                          {n.progressPercent !== undefined && (
+                                            <>
+                                              <span className="text-[#DFD9C8]">·</span>
+                                              <span className="text-[#515D7D] tabular-nums">
+                                                คืบหน้า {n.progressPercent}%
+                                              </span>
+                                            </>
+                                          )}
                                         </div>
-                                        <p className="text-xs sm:text-sm font-medium text-[#1C2B4F] mt-0.5 leading-snug break-words">
+                                        <p className="text-xs sm:text-sm font-medium text-[#1C2B4F] leading-snug break-words">
                                           {n.activityName || n.projectName || n.title}
                                         </p>
-                                        <p className="text-[11px] text-[#515D7D] mt-0.5 truncate">
+                                        <p className="text-[11px] text-[#515D7D] truncate">
                                           {n.kind === 'activity' && n.projectName
                                             ? `โครงการ: ${n.projectName}`
                                             : n.departmentName || n.detail}
-                                          {n.targetDate ? ` · กำหนด ${formatThaiDate(n.targetDate)}` : ''}
+                                          {n.responsibleName ? ` · ${n.responsibleName}` : ''}
                                         </p>
+                                        {(n.startDate || n.endDate || n.targetDate) && (
+                                          <p className="text-[11px] text-[#515D7D] tabular-nums">
+                                            กำหนดการ:{' '}
+                                            {n.startDate && n.endDate
+                                              ? `${formatThaiDate(n.startDate)} – ${formatThaiDate(n.endDate)}`
+                                              : formatThaiDate(n.targetDate)}
+                                          </p>
+                                        )}
                                       </div>
-                                      <ChevronRight className="w-4 h-4 text-[#515D7D] shrink-0 mt-1" />
+                                      <div className="shrink-0 flex items-center gap-1 text-[11px] font-mitr font-medium text-[#F26B1D] mt-1">
+                                        <span className="hidden sm:inline">เข้าดู</span>
+                                        <ChevronRight className="w-4 h-4" />
+                                      </div>
                                     </button>
                                   );
                                 })}
@@ -1071,6 +1143,8 @@ export default function App() {
             {activeView === 'project-detail' && selectedProjectId && (
               <ProjectDetailView
                 projectId={selectedProjectId}
+                initialTab={projectDetailTab}
+                tabRequestKey={projectDetailTabKey}
                 user={activeActor}
                 settings={settings}
                 departments={departments}
@@ -1183,115 +1257,6 @@ export default function App() {
               ))}
           </Suspense>
         </main>
-
-        {/* Notification Schedule Detail Modal (Accessible to everyone) */}
-        <Modal
-          open={Boolean(selectedNotif)}
-          onClose={() => setSelectedNotif(null)}
-          title={
-            selectedNotif?.kind === 'activity'
-              ? 'รายละเอียดกำหนดดำเนินงานกิจกรรมย่อย'
-              : selectedNotif?.kind === 'review'
-                ? 'รายละเอียดโครงการรอตรวจสอบ'
-                : 'รายละเอียดกำหนดดำเนินงานโครงการ'
-          }
-          subtitle={selectedNotif?.daysLabel || undefined}
-          maxWidth="max-w-lg"
-          size="compact"
-        >
-          {selectedNotif && (
-            <div className="space-y-4">
-              <div
-                className={`p-4 rounded-[16px] border ${
-                  selectedNotif.type === 'danger'
-                    ? 'bg-[#FFF5F5] border-[#C83E2B]/25'
-                    : selectedNotif.type === 'warning'
-                      ? 'bg-[#FFF9F2] border-[#F26B1D]/30'
-                      : 'bg-[#FAF8F2] border-[#DFD9C8]'
-                }`}
-              >
-                <p className="text-xs text-[#515D7D]">สถานะกำหนดเวลา</p>
-                <p
-                  className={`font-mitr font-semibold text-lg mt-0.5 tabular-nums ${
-                    selectedNotif.type === 'danger'
-                      ? 'text-[#C83E2B]'
-                      : selectedNotif.type === 'warning'
-                        ? 'text-[#D95B12]'
-                        : 'text-[#1C2B4F]'
-                  }`}
-                >
-                  {selectedNotif.daysLabel || selectedNotif.detail}
-                </p>
-              </div>
-
-              <div className="space-y-2.5 text-sm">
-                <div>
-                  <p className="text-xs text-[#515D7D]">
-                    {selectedNotif.kind === 'activity' ? 'ชื่อกิจกรรมย่อย' : 'ชื่อโครงการ'}
-                  </p>
-                  <p className="font-mitr font-medium text-[#1C2B4F] mt-0.5">
-                    {selectedNotif.activityName || selectedNotif.projectName || selectedNotif.title}
-                  </p>
-                </div>
-
-                {selectedNotif.kind === 'activity' && selectedNotif.projectName && (
-                  <div>
-                    <p className="text-xs text-[#515D7D]">สังกัดโครงการ</p>
-                    <p className="text-[#1C2B4F] font-medium mt-0.5">{selectedNotif.projectName}</p>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#DFD9C8]">
-                  <div>
-                    <p className="text-xs text-[#515D7D]">กลุ่มงาน / ฝ่ายงาน</p>
-                    <p className="text-[#1C2B4F] mt-0.5">{selectedNotif.departmentName || '-'}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#515D7D]">ผู้รับผิดชอบ</p>
-                    <p className="text-[#1C2B4F] mt-0.5">{selectedNotif.responsibleName || '-'}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#515D7D]">ระยะเวลาดำเนินงาน</p>
-                    <p className="text-[#1C2B4F] tabular-nums mt-0.5">
-                      {selectedNotif.startDate ? formatThaiDate(selectedNotif.startDate) : '-'} –{' '}
-                      {selectedNotif.endDate ? formatThaiDate(selectedNotif.endDate) : '-'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-[#515D7D]">ความก้าวหน้าปัจจุบัน</p>
-                    <p className="font-mitr font-medium text-[#F26B1D] tabular-nums mt-0.5">
-                      {selectedNotif.progressPercent ?? 0}%
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 pt-3 border-t border-[#DFD9C8]">
-                <button
-                  type="button"
-                  onClick={() => setSelectedNotif(null)}
-                  className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm w-full sm:w-auto"
-                >
-                  ปิดหน้าต่าง
-                </button>
-                {selectedNotif.projectId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pid = selectedNotif.projectId!;
-                      setSelectedNotif(null);
-                      openProjectDetail(pid);
-                    }}
-                    className="btn-pastel btn-primary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto"
-                  >
-                    เปิดดูโครงการ
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </Modal>
 
         <Modal
           open={unlockModalOpen}
