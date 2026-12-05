@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
   Building2,
   CalendarDays,
@@ -62,6 +63,9 @@ const ActivitiesView = lazy(() =>
 const BudgetsView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView })));
 const ExpensesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView })));
 const ProgressView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ProgressView })));
+const QuarterlyReportView = lazy(() =>
+  import('./components/QuarterlyReportView').then((m) => ({ default: m.QuarterlyReportView }))
+);
 const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
 const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
 const DepartmentsView = lazy(() =>
@@ -78,6 +82,7 @@ type ActiveView =
   | 'budgets'
   | 'expenses'
   | 'progress'
+  | 'quarterly'
   | 'reports'
   | 'files'
   | 'departments'
@@ -129,6 +134,13 @@ function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void
       preloadApiGet('/api/progress');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
+      break;
+    case 'quarterly':
+      void import('./components/QuarterlyReportView');
+      preloadApiGet('/api/projects');
+      preloadApiGet('/api/activities');
+      preloadApiGet('/api/expenses');
+      preloadApiGet('/api/progress');
       break;
     case 'files':
       void import('./components/OperationsViews');
@@ -211,6 +223,14 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-teal text-white shadow-[0_8px_18px_-4px_rgba(32,191,193,0.4)]',
     pastelBg: 'hover:bg-[#20BFC1]/10',
     accentText: 'text-[#20BFC1]',
+  },
+  {
+    id: 'quarterly',
+    label: 'รายงานรายไตรมาส',
+    icon: BarChart3,
+    activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
+    pastelBg: 'hover:bg-[#745CE9]/10',
+    accentText: 'text-[#745CE9]',
   },
   {
     id: 'reports',
@@ -521,6 +541,7 @@ export default function App() {
     const prefetchSecondary = () => {
       void import('./components/ProjectsView');
       void import('./components/OperationsViews');
+      void import('./components/QuarterlyReportView');
       void import('./components/ReportsView');
       void import('./components/ProjectDetailView');
       void import('./components/AdminViews');
@@ -1232,6 +1253,15 @@ export default function App() {
                 user={activeActor}
                 isUnlocked={protectedUnlocked}
                 onRequireUnlock={requestUnlock}
+                onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'quarterly' && (
+              <QuarterlyReportView
+                user={activeActor}
+                settings={settings}
+                departments={departments}
                 onOpenProject={openProjectDetail}
                 notify={notify}
               />
