@@ -284,16 +284,43 @@
   }
 }
 
-/* Official A4 Government Print Layout */
+/* Official A4 Government Print Layout (งานสารบรรณ) */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 18mm 18mm 18mm 20mm;
+    margin: 15mm 15mm 15mm 20mm;
   }
 
+  html,
   body {
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
     background: #FFFFFF !important;
     color: #000000 !important;
+    font-family: 'Sarabun', sans-serif !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-layout-root {
+    display: block !important;
+    min-height: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+  }
+
+  .print-layout-root > div,
+  main {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: auto !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
   }
 
   .no-print {
@@ -301,6 +328,7 @@
   }
 
   .print-only-sheet {
+    display: block !important;
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
@@ -308,5 +336,47 @@
     margin: 0 !important;
     width: 100% !important;
     max-width: none !important;
+    background: #FFFFFF !important;
+    color: #111111 !important;
+  }
+
+  .print-expand {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  tr,
+  .print-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .print-section-title {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  p,
+  li {
+    orphans: 3;
+    widows: 3;
   }
 }
+

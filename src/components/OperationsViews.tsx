@@ -208,30 +208,28 @@ export function ActivitiesView({
         </div>
         <button
           type="button"
-          onClick={() =>
-            runProtected(() => {
-              if (editableProjects.length === 0) {
-                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนเพิ่มกิจกรรมย่อย');
-                return;
-              }
-              setEditing(null);
-              setForm({
-                projectId: editableProjects[0]?.projectId || '',
-                activityCode: '',
-                name: '',
-                description: '',
-                responsibleName: user.fullName,
-                startDate: new Date().toISOString().slice(0, 10),
-                endDate: new Date().toISOString().slice(0, 10),
-                budget: '0',
-                result: '',
-                progressPercent: '0',
-                status: 'กำลังดำเนินงาน',
-                notes: '',
-              });
-              setModalOpen(true);
-            })
-          }
+          onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนเพิ่มกิจกรรมย่อย');
+              return;
+            }
+            setEditing(null);
+            setForm({
+              projectId: editableProjects[0]?.projectId || '',
+              activityCode: '',
+              name: '',
+              description: '',
+              responsibleName: user.fullName,
+              startDate: new Date().toISOString().slice(0, 10),
+              endDate: new Date().toISOString().slice(0, 10),
+              budget: '0',
+              result: '',
+              progressPercent: '0',
+              status: 'กำลังดำเนินงาน',
+              notes: '',
+            });
+            setModalOpen(true);
+          }}
           className="btn-pastel btn-warning px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -643,7 +641,7 @@ export function BudgetsView({
             onChange={(e) => setDeptId(e.target.value)}
             className="px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-white text-sm disabled:opacity-65"
           >
-            <option value="">ทุกฝ่ายงาน</option>
+            <option value="">ทุกกลุ่มงาน</option>
             {departments.map((d) => (
               <option key={d.departmentId} value={d.departmentId}>
                 {d.name}
@@ -921,30 +919,28 @@ export function ExpensesView({
         </div>
         <button
           type="button"
-          onClick={() =>
-            runProtected(() => {
-              if (editableProjects.length === 0) {
-                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกรายการเบิกจ่าย');
-                return;
-              }
-              setEditing(null);
-              setUploadFile(null);
-              setForm({
-                projectId: editableProjects[0]?.projectId || '',
-                activityId: '',
-                itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
-                date: new Date().toISOString().slice(0, 10),
-                description: '',
-                category: settings.expenseCategories[0] || 'ค่าวัสดุ',
-                amount: '',
-                docNo: '',
-                requester: user.fullName,
-                status: 'เบิกจ่ายแล้ว',
-                notes: '',
-              });
-              setModalOpen(true);
-            })
-          }
+          onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกรายการเบิกจ่าย');
+              return;
+            }
+            setEditing(null);
+            setUploadFile(null);
+            setForm({
+              projectId: editableProjects[0]?.projectId || '',
+              activityId: '',
+              itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
+              date: new Date().toISOString().slice(0, 10),
+              description: '',
+              category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+              amount: '',
+              docNo: '',
+              requester: user.fullName,
+              status: 'เบิกจ่ายแล้ว',
+              notes: '',
+            });
+            setModalOpen(true);
+          }}
           className="btn-pastel btn-primary px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -984,7 +980,7 @@ export function ExpensesView({
           onChange={(e) => setFilterDept(e.target.value)}
           className="px-3 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm disabled:opacity-65"
         >
-          <option value="">ทุกฝ่ายงาน</option>
+          <option value="">ทุกกลุ่มงาน</option>
           {departments.map((d) => (
             <option key={d.departmentId} value={d.departmentId}>
               {d.name}
@@ -1445,25 +1441,23 @@ export function ProgressView({
         </div>
         <button
           type="button"
-          onClick={() =>
-            runProtected(() => {
-              if (editableProjects.length === 0) {
-                notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกความก้าวหน้า');
-                return;
-              }
-              setEditingProgress(null);
-              setForm({
-                projectId: editableProjects[0]?.projectId || '',
-                reportDate: new Date().toISOString().slice(0, 10),
-                detail: '',
-                achievement: '',
-                problem: '',
-                solution: '',
-                progressPercent: String(editableProjects[0]?.progressPercent ?? 0),
-              });
-              setModalOpen(true);
-            })
-          }
+          onClick={() => {
+            if (editableProjects.length === 0) {
+              notify('warning', 'ไม่มีโครงการที่แก้ไขได้', 'กรุณาสร้างโครงการที่คุณรับผิดชอบก่อนบันทึกความก้าวหน้า');
+              return;
+            }
+            setEditingProgress(null);
+            setForm({
+              projectId: editableProjects[0]?.projectId || '',
+              reportDate: new Date().toISOString().slice(0, 10),
+              detail: '',
+              achievement: '',
+              problem: '',
+              solution: '',
+              progressPercent: String(editableProjects[0]?.progressPercent ?? 0),
+            });
+            setModalOpen(true);
+          }}
           className="btn-pastel btn-teal px-5 py-2.5 text-sm"
         >
           <Plus className="w-4 h-4" />
@@ -1727,6 +1721,7 @@ export function FilesView({
       fn();
     }
   };
+  void isUnlocked;
   const [files, setFiles] = useState<FileRecord[]>(
     () => getCachedApiData<FileRecord[]>('/api/files') ?? []
   );
@@ -1782,11 +1777,6 @@ export function FilesView({
   });
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isUnlocked && onRequireUnlock) {
-      e.target.value = '';
-      onRequireUnlock();
-      return;
-    }
     const file = e.target.files?.[0];
     if (!file) return;
     if (!selectedProjectId) {
@@ -1885,15 +1875,7 @@ export function FilesView({
               </option>
             ))}
           </select>
-          <label
-            onClick={(e) => {
-              if (!isUnlocked && onRequireUnlock) {
-                e.preventDefault();
-                onRequireUnlock();
-              }
-            }}
-            className="btn-pastel btn-teal px-5 py-2.5 text-sm cursor-pointer"
-          >
+          <label className="btn-pastel btn-teal px-5 py-2.5 text-sm cursor-pointer">
             <Upload className="w-4 h-4" />
             {uploading ? 'กำลังอัปโหลด...' : 'อัปโหลดเอกสาร'}
             <input type="file" className="hidden" disabled={uploading} onChange={handleUpload} />

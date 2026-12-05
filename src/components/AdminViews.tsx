@@ -31,7 +31,7 @@ import type {
   UserRole,
 } from '../types';
 import { GoogleWorkspacePanel } from './GoogleWorkspacePanel';
-import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator } from './UiKit';
+import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 // ============================================================================
 // 1. USERS MANAGEMENT VIEW (Admin only — Blue Accent)
@@ -851,11 +851,10 @@ export function SettingsView({
               </label>
             </div>
             {form.logoUrl && (
-              <img
+              <TransparentLogo
                 src={form.logoUrl}
                 alt="Logo Preview"
-                referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-2xl border border-[#DFD9C8] object-cover"
+                className="w-16 h-16 object-contain"
               />
             )}
           </div>

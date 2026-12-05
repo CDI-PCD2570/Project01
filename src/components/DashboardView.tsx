@@ -7,17 +7,19 @@ import {
   CheckCircle2,
   Clock,
   FolderKanban,
+  ListChecks,
   Percent,
   PieChart,
+  Printer,
   Receipt,
   RotateCcw,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, formatCurrency, formatNumber, formatThaiDate, getCachedApiData, isApiCacheFresh, preloadApiGet } from '../lib/api';
+import { apiFetch, formatCurrency, formatNumber, formatThaiDate, formatThaiDateTime, getCachedApiData, isApiCacheFresh, preloadApiGet } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
-import { SkeletonCards, SkeletonTable, StatusIndicator } from './UiKit';
+import { SkeletonCards, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 function buildDashboardUrl(fy: string, dept: string, st: string): string {
   const qs = new URLSearchParams();
@@ -171,8 +173,12 @@ export function DashboardView({
     'ระงับ/ชะลอ': '#C83E2B',
   };
 
+  const selectedDepartmentName =
+    departments.find((d) => d.departmentId === departmentId)?.name || 'ทุกกลุ่มงาน';
+
   return (
     <div className="space-y-6 animate-content-in">
+      <div className="no-print space-y-6">
       {/* Top School Banner */}
       {settings.bannerUrl && (
         <div className="pastel-card overflow-hidden relative h-44 sm:h-52">
@@ -193,7 +199,7 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Filter Bar */}
+      {/* Filter Bar + Print A4 Action */}
       <div className="pastel-card p-4 sm:p-5 flex flex-wrap items-end gap-3.5">
         <div className="flex-1 min-w-[160px]">
           <label className="block text-xs font-medium text-[#515D7D] mb-1.5">ปีงบประมาณ</label>
@@ -212,14 +218,14 @@ export function DashboardView({
         </div>
 
         <div className="flex-1 min-w-[180px]">
-          <label className="block text-xs font-medium text-[#515D7D] mb-1.5">ฝ่ายงาน</label>
+          <label className="block text-xs font-medium text-[#515D7D] mb-1.5">กลุ่มงาน</label>
           <select
             value={departmentId}
             disabled={user.role === 'head'}
             onChange={(e) => setDepartmentId(e.target.value)}
             className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-[#1C2B4F] text-sm focus:bg-white focus:border-[#F26B1D] focus:outline-none disabled:opacity-65"
           >
-            <option value="">ทุกฝ่ายงาน</option>
+            <option value="">ทุกกลุ่มงาน</option>
             {departments.map((d) => (
               <option key={d.departmentId} value={d.departmentId}>
                 {d.name}
@@ -244,14 +250,25 @@ export function DashboardView({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={handleClearFilters}
-          className="btn-pastel btn-secondary px-4 py-2.5 text-sm"
-        >
-          <RotateCcw className="w-4 h-4 btn-icon" />
-          ล้างตัวกรอง
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={handleClearFilters}
+            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
+          >
+            <RotateCcw className="w-4 h-4 btn-icon" />
+            ล้างตัวกรอง
+          </button>
+          <button
+            type="button"
+            disabled={loading || !data}
+            onClick={() => window.print()}
+            className="btn-pastel btn-danger min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
+          >
+            <Printer className="w-4 h-4 btn-icon" />
+            พิมพ์รายงาน A4
+          </button>
+        </div>
       </div>
 
       {/* 8 Summary Gradient Cards */}
@@ -458,14 +475,16 @@ export function DashboardView({
               </div>
             </div>
 
-            {/* Chart 4: Budget vs Actual per Project */}
+            {/* Chart 4: Budget vs Actual per Project (ALL Projects) */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     งบประมาณที่ได้รับเทียบกับที่ใช้จริง (รายโครงการ)
                   </h3>
-                  <p className="text-xs text-[#515D7D]">เปรียบเทียบ 8 โครงการล่าสุด</p>
+                  <p className="text-xs text-[#515D7D] tabular-nums">
+                    แสดงทั้งหมด {data.charts.budgetVsActual.length} โครงการ
+                  </p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-blue flex items-center justify-center text-white">
                   <TrendingUp className="w-4 h-4" />
@@ -476,7 +495,7 @@ export function DashboardView({
                   ยังไม่มีโครงการในเงื่อนไขที่เลือก
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                   {data.charts.budgetVsActual.map((item) => {
                     const ratio = item.budget > 0 ? Math.min(100, Math.round((item.spent / item.budget) * 100)) : 0;
                     return (
@@ -489,7 +508,7 @@ export function DashboardView({
                             onFocus={() => preloadApiGet(`/api/projects/${item.projectId}`)}
                             className="font-medium text-[#1C2B4F] hover:text-[#F26B1D] truncate text-left cursor-pointer"
                           >
-                            {item.name}
+                            {item.projectCode ? `${item.projectCode} · ` : ''}{item.name}
                           </button>
                           <span className="tabular-nums text-[#515D7D] shrink-0">
                             {ratio}% ({formatCurrency(item.spent)} / {formatCurrency(item.budget)})
@@ -508,14 +527,16 @@ export function DashboardView({
               )}
             </div>
 
-            {/* Chart 5: Project Progress */}
+            {/* Chart 5: Project Progress (ALL Projects) */}
             <div className="pastel-card p-6">
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
                     ความก้าวหน้าโครงการ (%)
                   </h3>
-                  <p className="text-xs text-[#515D7D]">ระดับความสำเร็จของโครงการล่าสุด</p>
+                  <p className="text-xs text-[#515D7D] tabular-nums">
+                    ระดับความสำเร็จทั้งหมด {data.charts.budgetVsActual.length} โครงการ
+                  </p>
                 </div>
                 <div className="w-9 h-9 rounded-xl grad-teal flex items-center justify-center text-white">
                   <CheckCircle2 className="w-4 h-4" />
@@ -524,11 +545,17 @@ export function DashboardView({
               {data.charts.budgetVsActual.length === 0 ? (
                 <p className="text-sm text-[#515D7D] py-10 text-center">ยังไม่มีข้อมูลความก้าวหน้า</p>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                   {data.charts.budgetVsActual.map((item) => (
                     <div key={item.projectId} className="space-y-1">
                       <div className="flex justify-between text-xs gap-2">
-                        <span className="font-medium text-[#1C2B4F] truncate">{item.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(item.projectId)}
+                          className="font-medium text-[#1C2B4F] hover:text-[#F26B1D] truncate text-left cursor-pointer"
+                        >
+                          {item.name}
+                        </button>
                         <span className="font-mitr font-medium text-[#F26B1D] tabular-nums shrink-0">
                           {item.progressPercent}%
                         </span>
@@ -595,40 +622,72 @@ export function DashboardView({
 
           {/* 4 Actionable Lists */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Recent Projects */}
-            <div className="pastel-card p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">โครงการล่าสุด</h3>
+            {/* ALL Projects + Sub-Activities */}
+            <div className="pastel-card p-6 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">
+                    โครงการล่าสุด / โครงการและกิจกรรมทั้งหมด ({data.lists.recentProjects.length} โครงการ)
+                  </h3>
+                  <p className="text-xs text-[#515D7D]">แสดงรายการโครงการและกิจกรรมย่อยทั้งหมดในเงื่อนไขที่เลือก</p>
+                </div>
                 <button
                   type="button"
                   onClick={() => onNavigate('projects')}
                   className="text-xs font-medium text-[#F26B1D] hover:underline cursor-pointer"
                 >
-                  ดูทั้งหมด
+                  จัดการโครงการทั้งหมด
                 </button>
               </div>
               {data.lists.recentProjects.length === 0 ? (
                 <p className="text-sm text-[#515D7D] py-6 text-center">ยังไม่มีโครงการในระบบ</p>
               ) : (
-                <div className="divide-y divide-[#DFD9C8]">
-                  {data.lists.recentProjects.map((p) => (
-                    <button
-                      key={p.projectId}
-                      type="button"
-                      onClick={() => onOpenProject(p.projectId)}
-                      onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
-                      onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
-                      className="w-full py-3 flex items-center justify-between gap-3 hover:bg-[#FAF8F2] px-2 rounded-xl transition-colors text-left cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium text-sm text-[#1C2B4F] truncate">{p.name}</p>
-                        <p className="text-xs text-[#515D7D] mt-0.5 truncate">
-                          {p.projectCode} · {p.departmentName} · งบ {formatCurrency(p.budget)} บ.
-                        </p>
+                <div className="divide-y divide-[#DFD9C8] max-h-[540px] overflow-y-auto pr-1">
+                  {data.lists.recentProjects.map((p) => {
+                    const acts = p.activities || [];
+                    return (
+                      <div key={p.projectId} className="py-3.5 px-2 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(p.projectId)}
+                          onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                          onFocus={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                          className="w-full flex flex-wrap items-center justify-between gap-3 hover:bg-[#FAF8F2] p-2 -mx-2 rounded-xl transition-colors text-left cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-sm text-[#1C2B4F]">{p.name}</p>
+                            <p className="text-xs text-[#515D7D] mt-0.5 tabular-nums">
+                              {p.projectCode} · {p.departmentName} · งบ {formatCurrency(p.budget)} บ. (ใช้จริง {formatCurrency(p.spentAmount)} บ.) · ก้าวหน้า {p.progressPercent}%
+                            </p>
+                          </div>
+                          <StatusIndicator status={p.isDelayed ? 'ล่าช้า' : p.status} />
+                        </button>
+
+                        {acts.length > 0 && (
+                          <div className="ml-3 sm:ml-5 pl-3 border-l border-[#DFD9C8] space-y-1.5">
+                            {acts.map((act) => (
+                              <button
+                                key={act.activityId}
+                                type="button"
+                                onClick={() => onOpenProject(p.projectId)}
+                                className="w-full flex flex-wrap items-center justify-between gap-2 text-left py-1 px-2 rounded-lg hover:bg-[#FAF8F2] transition-colors cursor-pointer text-xs"
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 text-[#1C2B4F]">
+                                  <ListChecks className="w-3.5 h-3.5 text-[#F26B1D] shrink-0" />
+                                  <span className="font-medium truncate">
+                                    {act.activityCode ? `${act.activityCode} ` : ''}{act.name}
+                                  </span>
+                                </span>
+                                <span className="text-[11px] text-[#515D7D] tabular-nums shrink-0">
+                                  {formatThaiDate(act.startDate)}–{formatThaiDate(act.endDate)} · งบ {formatCurrency(act.budget)} บ. · {act.progressPercent}% · {act.status}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <StatusIndicator status={p.status} />
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -643,7 +702,7 @@ export function DashboardView({
               {data.lists.dueSoonProjects.length === 0 ? (
                 <p className="text-sm text-[#515D7D] py-6 text-center">ไม่มีโครงการใกล้ครบกำหนด</p>
               ) : (
-                <div className="divide-y divide-[#DFD9C8]">
+                <div className="divide-y divide-[#DFD9C8] max-h-[380px] overflow-y-auto pr-1">
                   {data.lists.dueSoonProjects.map((p) => (
                     <button
                       key={p.projectId}
@@ -674,7 +733,7 @@ export function DashboardView({
               {data.lists.delayedProjects.length === 0 ? (
                 <p className="text-sm text-[#515D7D] py-6 text-center">ไม่มีโครงการที่ล่าช้า</p>
               ) : (
-                <div className="divide-y divide-[#DFD9C8]">
+                <div className="divide-y divide-[#DFD9C8] max-h-[380px] overflow-y-auto pr-1">
                   {data.lists.delayedProjects.map((p) => (
                     <button
                       key={p.projectId}
@@ -698,7 +757,7 @@ export function DashboardView({
             </div>
 
             {/* Recent Expenses */}
-            <div className="pastel-card p-6">
+            <div className="pastel-card p-6 lg:col-span-2">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">รายการเบิกจ่ายล่าสุด</h3>
                 <button
@@ -712,7 +771,7 @@ export function DashboardView({
               {data.lists.recentExpenses.length === 0 ? (
                 <p className="text-sm text-[#515D7D] py-6 text-center">ยังไม่มีรายการเบิกจ่าย</p>
               ) : (
-                <div className="divide-y divide-[#DFD9C8]">
+                <div className="divide-y divide-[#DFD9C8] max-h-[380px] overflow-y-auto pr-1">
                   {data.lists.recentExpenses.map((e) => (
                     <div key={e.expenseId} className="py-3 flex items-center justify-between gap-3 px-2">
                       <div className="min-w-0">
@@ -731,6 +790,275 @@ export function DashboardView({
             </div>
           </div>
         </>
+      )}
+      </div>
+
+      {/* Official Thai Sarabun A4 Print Sheet for Dashboard Report */}
+      {data && summary && (
+        <div className="hidden print:block print-only-sheet font-sarabun text-[12.5px] leading-[1.48] text-[#111]">
+          {/* Letterhead */}
+          <div className="print-keep-together flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-3 mb-4">
+            {settings.logoUrl && (
+              <TransparentLogo
+                src={settings.logoUrl}
+                alt={settings.schoolName}
+                className="w-14 h-14 object-contain shrink-0"
+              />
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-[11px] text-[#444]">{settings.affiliation}</p>
+              <h2 className="font-mitr font-semibold text-[16px] text-[#111] leading-snug">
+                {settings.schoolName}
+              </h2>
+              <p className="text-[11px] text-[#444]">{settings.address}</p>
+            </div>
+            <div className="text-right text-[11px] tabular-nums shrink-0">
+              <p className="font-semibold text-[#111]">รายงานสรุปภาพรวมโครงการ</p>
+              <p>ปีงบประมาณ: {fiscalYear || 'ทุกปีงบประมาณ'}</p>
+              <p>พิมพ์เมื่อ: {formatThaiDateTime(new Date().toISOString())}</p>
+            </div>
+          </div>
+
+          <div className="print-keep-together text-center mb-4">
+            <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
+              รายงานผลการดำเนินงานและงบประมาณโครงการ (Dashboard)
+            </h3>
+            <p className="text-[11.5px] text-[#333] mt-0.5">
+              กลุ่มงาน: {selectedDepartmentName} · สถานะ: {status || 'ทุกสถานะ'}
+            </p>
+          </div>
+
+          {/* Section 1: Overview Metrics */}
+          <div className="mb-4 print-keep-together">
+            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+              1. สรุปภาพรวมโครงการและงบประมาณ
+            </h4>
+            <table className="w-full border-collapse border border-[#777] text-[12px] tabular-nums">
+              <tbody>
+                <tr>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">โครงการทั้งหมด</td>
+                  <td className="border border-[#777] px-2.5 py-1.5 w-1/4">{formatNumber(summary.totalProjects)} โครงการ</td>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">งบประมาณได้รับรวม</td>
+                  <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">{formatCurrency(summary.totalBudget)} บาท</td>
+                </tr>
+                <tr>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">กำลังดำเนินงาน</td>
+                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.inProgressProjects)} โครงการ</td>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">เบิกจ่ายแล้วสะสม</td>
+                  <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.totalSpent)} บาท ({summary.spentPercent.toFixed(1)}%)</td>
+                </tr>
+                <tr>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ดำเนินงานเสร็จสิ้น</td>
+                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.completedProjects)} โครงการ</td>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">งบประมาณคงเหลือ</td>
+                  <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.remainingBudget)} บาท</td>
+                </tr>
+                <tr>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">โครงการล่าช้า/เลยกำหนด</td>
+                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.delayedProjects)} โครงการ</td>
+                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ความก้าวหน้าเฉลี่ย</td>
+                  <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                    {data.charts.budgetVsActual.length > 0
+                      ? `${Math.round(data.charts.budgetVsActual.reduce((s, x) => s + Number(x.progressPercent || 0), 0) / data.charts.budgetVsActual.length)}%`
+                      : '0%'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {/* Section 2: By Department */}
+          {data.charts.byDepartment.length > 0 && (
+            <div className="mb-4">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                2. สรุปโครงการและงบประมาณแยกตามกลุ่มงาน
+              </h4>
+              <table className="w-full border-collapse border border-[#777] text-[11.5px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#EFEFEA]">
+                    <th className="border border-[#777] px-2 py-1.5 text-left">กลุ่มงาน / ฝ่ายงาน</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-center w-24">จำนวน (โครงการ)</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-32">งบได้รับ (บาท)</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-32">เบิกจ่ายจริง (บาท)</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">ร้อยละเบิกจ่าย</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.charts.byDepartment.map((d) => {
+                    const pct = d.budget > 0 ? ((d.spent / d.budget) * 100).toFixed(1) : '0.0';
+                    return (
+                      <tr key={d.departmentId}>
+                        <td className="border border-[#777] px-2 py-1">{d.name}</td>
+                        <td className="border border-[#777] px-2 py-1 text-center">{formatNumber(d.count)}</td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.budget)}</td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.spent)}</td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{pct}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Section 3: Budget vs Actual per Project (ALL) */}
+          <div className="mb-4">
+            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+              3. งบประมาณที่ได้รับเทียบกับที่ใช้จริง (รายโครงการทั้งหมด {data.charts.budgetVsActual.length} โครงการ)
+            </h4>
+            {data.charts.budgetVsActual.length === 0 ? (
+              <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
+            ) : (
+              <table className="w-full border-collapse border border-[#777] text-[11px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#EFEFEA]">
+                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-9">ที่</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-left">รหัส / ชื่อโครงการ</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">งบได้รับ</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">ใช้จริง</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">คงเหลือ</th>
+                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">เบิกจ่าย</th>
+                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">ก้าวหน้า</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.charts.budgetVsActual.map((item, idx) => {
+                    const spentPct = item.budget > 0 ? Math.round((item.spent / item.budget) * 100) : 0;
+                    const remain = Math.max(0, Number(item.budget || 0) - Number(item.spent || 0));
+                    return (
+                      <tr key={item.projectId}>
+                        <td className="border border-[#777] px-1.5 py-1 text-center">{idx + 1}</td>
+                        <td className="border border-[#777] px-2 py-1">
+                          {item.projectCode ? `${item.projectCode} · ` : ''}{item.name}
+                          {item.departmentName ? ` (${item.departmentName})` : ''}
+                        </td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.budget)}</td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.spent)}</td>
+                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(remain)}</td>
+                        <td className="border border-[#777] px-1.5 py-1 text-center">{spentPct}%</td>
+                        <td className="border border-[#777] px-1.5 py-1 text-center">{item.progressPercent}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Section 4: ALL Projects & Sub-Activities */}
+          <div className="mb-5">
+            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+              4. รายการโครงการและกิจกรรมย่อยทั้งหมด ({data.lists.recentProjects.length} โครงการ)
+            </h4>
+            {data.lists.recentProjects.length === 0 ? (
+              <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
+            ) : (
+              <table className="w-full border-collapse border border-[#777] text-[11px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#EFEFEA]">
+                    <th className="border border-[#777] px-2 py-1.5 text-left">โครงการ / กิจกรรมย่อย</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-left w-36">ระยะเวลา</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">งบประมาณ</th>
+                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">ก้าวหน้า</th>
+                    <th className="border border-[#777] px-2 py-1.5 text-center w-24">สถานะ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.lists.recentProjects.map((p, idx) => {
+                    const acts = p.activities || [];
+                    return (
+                      <React.Fragment key={p.projectId}>
+                        <tr className="bg-[#F8F8F6]">
+                          <td className="border border-[#777] px-2 py-1 font-semibold">
+                            {idx + 1}. {p.projectCode} {p.name}
+                            <span className="font-normal text-[#444]"> · {p.departmentName}</span>
+                          </td>
+                          <td className="border border-[#777] px-2 py-1">
+                            {formatThaiDate(p.startDate)}–{formatThaiDate(p.endDate)}
+                          </td>
+                          <td className="border border-[#777] px-2 py-1 text-right font-semibold">
+                            {formatCurrency(p.budget)}
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                            {p.progressPercent}%
+                          </td>
+                          <td className="border border-[#777] px-2 py-1 text-center">
+                            {p.isDelayed ? 'ล่าช้า' : p.status}
+                          </td>
+                        </tr>
+                        {acts.map((act) => (
+                          <tr key={act.activityId}>
+                            <td className="border border-[#777] pl-6 pr-2 py-1 text-[#222]">
+                              - {act.activityCode ? `${act.activityCode} ` : ''}{act.name}
+                            </td>
+                            <td className="border border-[#777] px-2 py-1 text-[#333]">
+                              {formatThaiDate(act.startDate)}–{formatThaiDate(act.endDate)}
+                            </td>
+                            <td className="border border-[#777] px-2 py-1 text-right">
+                              {formatCurrency(act.budget)}
+                            </td>
+                            <td className="border border-[#777] px-1.5 py-1 text-center">
+                              {act.progressPercent}%
+                            </td>
+                            <td className="border border-[#777] px-2 py-1 text-center">
+                              {act.status}
+                            </td>
+                          </tr>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Section 5: Monthly Disbursement & Signature Block */}
+          <div className="print-keep-together space-y-5">
+            <div>
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                5. สรุปการเบิกจ่ายรายเดือน (ปีงบประมาณ ต.ค.–ก.ย.)
+              </h4>
+              <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#EFEFEA]">
+                    {data.charts.monthlyExpenses.map((m) => (
+                      <th key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                        {m.month}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    {data.charts.monthlyExpenses.map((m) => (
+                      <td key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                        {formatNumber(m.amount)}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-2 gap-8 pt-6 text-center text-[12px]">
+              <div className="space-y-6">
+                <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
+                <div>
+                  <p>({user.fullName || 'ผู้รับผิดชอบงานแผนงาน'})</p>
+                  <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
+                </div>
+              </div>
+              <div className="space-y-6">
+                <p>ลงชื่อ ...................................................... ผู้อนุมัติ</p>
+                <div>
+                  <p>({settings.executiveName})</p>
+                  <p className="text-[11px] text-[#444]">ผู้บริหารสถานศึกษา / ผู้อำนวยการ</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -142,7 +142,7 @@ const PUBLIC_GUEST_ACTOR: UserRecord = {
   fullName: 'ผู้ใช้งานทั่วไป',
   position: 'ผู้ปฏิบัติงาน',
   departmentId: '',
-  departmentName: 'ทุกฝ่ายงาน',
+  departmentName: 'ทุกกลุ่มงาน',
   role: 'user',
   status: 'active',
   createdAt: '',
@@ -155,7 +155,7 @@ const PROTECTED_ACCESS_ACTOR: UserRecord = {
   fullName: 'ผู้มีสิทธิ์จัดการระบบ',
   position: 'เจ้าหน้าที่จัดการระบบ',
   departmentId: '',
-  departmentName: 'ทุกฝ่ายงาน',
+  departmentName: 'ทุกกลุ่มงาน',
   role: 'admin',
   status: 'active',
   createdAt: '',
@@ -1409,6 +1409,27 @@ function buildProjectMetricIndexes(db: DatabaseSchema) {
   return { deptMap, actStats, expStats, fileCounts, todayMs };
 }
 
+function parseLocalDateMs(dateStr: string | undefined): number | null {
+  const s = String(dateStr || '').trim();
+  if (!s) return null;
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (isoMatch) {
+    const dt = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    dt.setHours(0, 0, 0, 0);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return null;
+  parsed.setHours(0, 0, 0, 0);
+  return parsed.getTime();
+}
+
+function getLocalTodayMs(): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return today.getTime();
+}
+
 function computeProjectMetricsWithIndex(
   project: ProjectRecord,
   idx: ReturnType<typeof buildProjectMetricIndexes>
@@ -1421,12 +1442,12 @@ function computeProjectMetricsWithIndex(
   const remainingBudget = Math.max(0, budget - spentAmount);
   const spentPercent = budget > 0 ? Math.min(100, Math.round((spentAmount / budget) * 1000) / 10) : 0;
 
-  const end = project.endDate ? new Date(project.endDate) : null;
+  const endMs = parseLocalDateMs(project.endDate);
   const isCompleted = project.status === 'เสร็จสิ้น';
   let isDelayed = false;
   let isDueSoon = false;
-  if (end && !Number.isNaN(end.getTime()) && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
-    const diffDays = Math.ceil((end.getTime() - idx.todayMs) / (1000 * 60 * 60 * 24));
+  if (endMs !== null && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
+    const diffDays = Math.round((endMs - idx.todayMs) / (1000 * 60 * 60 * 24));
     if (diffDays < 0) isDelayed = true;
     else if (diffDays <= 14) isDueSoon = true;
   }
@@ -1479,14 +1500,13 @@ function computeProjectMetrics(project: ProjectRecord, db: DatabaseSchema): Proj
   const remainingBudget = Math.max(0, budget - spentAmount);
   const spentPercent = budget > 0 ? Math.min(100, Math.round((spentAmount / budget) * 1000) / 10) : 0;
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const end = project.endDate ? new Date(project.endDate) : null;
+  const todayMs = getLocalTodayMs();
+  const endMs = parseLocalDateMs(project.endDate);
   const isCompleted = project.status === 'เสร็จสิ้น';
   let isDelayed = false;
   let isDueSoon = false;
-  if (end && !Number.isNaN(end.getTime()) && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
-    const diffDays = Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  if (endMs !== null && !isCompleted && project.status !== 'ระงับ/ชะลอ') {
+    const diffDays = Math.round((endMs - todayMs) / (1000 * 60 * 60 * 24));
     if (diffDays < 0) isDelayed = true;
     else if (diffDays <= 14) isDueSoon = true;
   }
@@ -1506,45 +1526,168 @@ function computeProjectMetrics(project: ProjectRecord, db: DatabaseSchema): Proj
   };
 }
 
+function buildScheduleCountdown(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  status: string,
+  progressPercent: number,
+  todayMs: number
+): {
+  type: 'warning' | 'danger';
+  daysRemaining: number;
+  daysLabel: string;
+  headlineTag: string;
+  targetDate: string;
+} | null {
+  if (status === 'เสร็จสิ้น' || status === 'ระงับ/ชะลอ') return null;
+
+  const msPerDay = 1000 * 60 * 60 * 24;
+  const startMs = parseLocalDateMs(startDate);
+  const endMs = parseLocalDateMs(endDate);
+  const startDiff = startMs !== null ? Math.round((startMs - todayMs) / msPerDay) : null;
+  const endDiff = endMs !== null ? Math.round((endMs - todayMs) / msPerDay) : null;
+
+  if (endDiff !== null && endDiff < 0) {
+    const overdue = Math.abs(endDiff);
+    return {
+      type: 'danger',
+      daysRemaining: endDiff,
+      daysLabel: `เลยกำหนด ${overdue} วัน`,
+      headlineTag: 'เลยกำหนดสิ้นสุด',
+      targetDate: String(endDate || ''),
+    };
+  }
+
+  if (endDiff !== null && endDiff === 0) {
+    return {
+      type: 'warning',
+      daysRemaining: 0,
+      daysLabel: 'ครบกำหนดวันนี้',
+      headlineTag: 'ครบกำหนดวันนี้',
+      targetDate: String(endDate || ''),
+    };
+  }
+
+  if (startDiff !== null && startDiff >= 0 && startDiff <= 14 && (status === 'ยังไม่เริ่ม' || Number(progressPercent || 0) === 0 || startDiff > 0)) {
+    const startPart = startDiff === 0 ? 'เริ่มดำเนินงานวันนี้' : `อีก ${startDiff} วันถึงวันเริ่มงาน`;
+    const endPart =
+      endDiff !== null && endDiff > 0
+        ? ` · อีก ${endDiff} วันครบกำหนด`
+        : '';
+    return {
+      type: 'warning',
+      daysRemaining: startDiff,
+      daysLabel: `${startPart}${endPart}`,
+      headlineTag: startDiff === 0 ? 'เริ่มดำเนินงานวันนี้' : `ใกล้เริ่มดำเนินงาน (อีก ${startDiff} วัน)`,
+      targetDate: String(startDate || endDate || ''),
+    };
+  }
+
+  if (endDiff !== null && endDiff > 0 && endDiff <= 14) {
+    return {
+      type: 'warning',
+      daysRemaining: endDiff,
+      daysLabel: `อีก ${endDiff} วันครบกำหนด`,
+      headlineTag: `ใกล้ครบกำหนด (อีก ${endDiff} วัน)`,
+      targetDate: String(endDate || ''),
+    };
+  }
+
+  return null;
+}
+
 function buildNotificationsForProjects(
   enriched: ProjectRecord[],
-  userRole: UserRole
+  activities: ActivityRecord[],
+  _userRole: UserRole
 ): DashboardData['notifications'] {
-  const notifications: DashboardData['notifications'] = [];
-  for (const p of enriched) {
-    if (p.isDelayed && notifications.length < 4) {
-      notifications.push({
-        id: `delay-${p.projectId}`,
-        type: 'danger',
-        title: 'โครงการเลยกำหนดสิ้นสุด',
-        detail: `${p.name} (ครบกำหนด ${p.endDate})`,
-        projectId: p.projectId,
-      });
-    }
+  const todayMs = getLocalTodayMs();
+  const projectMap = new Map(enriched.map((p) => [p.projectId, p]));
+  const scheduleItems: (DashboardData['notifications'][number] & { sortKey: number })[] = [];
+
+  for (const act of activities) {
+    const proj = projectMap.get(act.projectId);
+    if (!proj) continue;
+    const countdown = buildScheduleCountdown(
+      act.startDate,
+      act.endDate,
+      act.status,
+      Number(act.progressPercent || 0),
+      todayMs
+    );
+    if (!countdown) continue;
+    scheduleItems.push({
+      id: `act-${act.activityId}`,
+      kind: 'activity',
+      type: countdown.type,
+      title: `กิจกรรมย่อย: ${act.name}`,
+      detail: `${countdown.daysLabel} · โครงการ "${proj.name}"`,
+      daysLabel: countdown.daysLabel,
+      daysRemaining: countdown.daysRemaining,
+      targetDate: countdown.targetDate,
+      startDate: act.startDate,
+      endDate: act.endDate,
+      projectId: proj.projectId,
+      projectName: proj.name,
+      activityId: act.activityId,
+      activityName: act.name,
+      responsibleName: act.responsibleName || proj.responsibleName,
+      departmentName: proj.departmentName,
+      progressPercent: Number(act.progressPercent || 0),
+      sortKey: countdown.daysRemaining,
+    });
   }
-  let soonCount = 0;
+
   for (const p of enriched) {
-    if (p.isDueSoon && soonCount < 4) {
-      soonCount += 1;
-      notifications.push({
-        id: `soon-${p.projectId}`,
-        type: 'warning',
-        title: 'โครงการใกล้ครบกำหนด',
-        detail: `${p.name} (ครบกำหนด ${p.endDate})`,
-        projectId: p.projectId,
-      });
-    }
+    const countdown = buildScheduleCountdown(
+      p.startDate,
+      p.endDate,
+      p.status,
+      Number(p.progressPercent || 0),
+      todayMs
+    );
+    if (!countdown) continue;
+    scheduleItems.push({
+      id: `proj-${p.projectId}`,
+      kind: 'project',
+      type: countdown.type,
+      title: `โครงการ: ${p.name}`,
+      detail: `${countdown.daysLabel} · ${p.departmentName || ''}`,
+      daysLabel: countdown.daysLabel,
+      daysRemaining: countdown.daysRemaining,
+      targetDate: countdown.targetDate,
+      startDate: p.startDate,
+      endDate: p.endDate,
+      projectId: p.projectId,
+      projectName: p.name,
+      responsibleName: p.responsibleName,
+      departmentName: p.departmentName,
+      progressPercent: Number(p.progressPercent || 0),
+      sortKey: countdown.daysRemaining,
+    });
   }
+
+  scheduleItems.sort((a, b) => a.sortKey - b.sortKey);
+  const notifications: DashboardData['notifications'] = scheduleItems.slice(0, 40).map(({ sortKey: _s, ...item }) => item);
+
   let reviewCount = 0;
   for (const p of enriched) {
-    if (p.approvalStatus === 'รอตรวจสอบ' && reviewCount < 4) {
+    if (p.approvalStatus === 'รอตรวจสอบ' && reviewCount < 10) {
       reviewCount += 1;
       notifications.push({
         id: `review-${p.projectId}`,
+        kind: 'review',
         type: 'info',
-        title: 'รอตรวจสอบโครงการ',
-        detail: `${p.name} (${p.departmentName})`,
+        title: `รอตรวจสอบโครงการ: ${p.name}`,
+        detail: `${p.departmentName || '-'} · ผู้รับผิดชอบ ${p.responsibleName || '-'}`,
+        daysLabel: 'รอตรวจสอบ',
         projectId: p.projectId,
+        projectName: p.name,
+        responsibleName: p.responsibleName,
+        departmentName: p.departmentName,
+        progressPercent: Number(p.progressPercent || 0),
+        startDate: p.startDate,
+        endDate: p.endDate,
       });
     }
   }
@@ -2122,15 +2265,38 @@ function buildDashboardPayload(
 
   const byStatus = Array.from(statusMap.entries()).map(([status, count]) => ({ status, count }));
 
-  const budgetVsActual = enriched.slice(0, 8).map((p) => ({
-    projectId: p.projectId,
-    name: p.name,
-    budget: Number(p.budget || 0),
-    spent: Number(p.spentAmount || 0),
-    progressPercent: Number(p.progressPercent || 0),
-  }));
+  const actSpentMap = new Map<string, number>();
+  for (const exp of db.expenses) {
+    if (exp.activityId) {
+      actSpentMap.set(exp.activityId, (actSpentMap.get(exp.activityId) || 0) + Number(exp.amount || 0));
+    }
+  }
 
   const visibleProjectIds = new Set(enriched.map((p) => p.projectId));
+  const activitiesByProject = new Map<string, ActivityRecord[]>();
+  for (const act of db.activities) {
+    if (!visibleProjectIds.has(act.projectId)) continue;
+    const list = activitiesByProject.get(act.projectId) || [];
+    list.push({
+      ...act,
+      spentAmount: actSpentMap.get(act.activityId) || 0,
+    });
+    activitiesByProject.set(act.projectId, list);
+  }
+
+  const budgetVsActual = enriched.map((p) => ({
+    projectId: p.projectId,
+    projectCode: p.projectCode,
+    name: p.name,
+    departmentName: p.departmentName,
+    status: p.isDelayed ? 'ล่าช้า' : p.status,
+    budget: Number(p.budget || 0),
+    spent: Number(p.spentAmount || 0),
+    remainingBudget: Number(p.remainingBudget || 0),
+    progressPercent: Number(p.progressPercent || 0),
+    activityCount: p.activityCount || 0,
+  }));
+
   const filteredExpenses = db.expenses.filter((e) => visibleProjectIds.has(e.projectId));
 
   const monthNames = ['ต.ค.', 'พ.ย.', 'ธ.ค.', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.'];
@@ -2147,18 +2313,21 @@ function buildDashboardPayload(
 
   const recentProjects = [...enriched]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 5);
+    .map((p) => ({
+      ...p,
+      activities: activitiesByProject.get(p.projectId) || [],
+    }));
 
   const projectNameMap = new Map(db.projects.map((p) => [p.projectId, p.name]));
   const recentExpenses = [...filteredExpenses]
     .sort((a, b) => (b.date || b.createdAt).localeCompare(a.date || a.createdAt))
-    .slice(0, 6)
+    .slice(0, 12)
     .map((e) => ({
       ...e,
       projectName: projectNameMap.get(e.projectId) || '-',
     }));
 
-  const notifications = buildNotificationsForProjects(enriched, options.user.role);
+  const notifications = buildNotificationsForProjects(enriched, db.activities, options.user.role);
 
   return {
     summary: {
@@ -2179,8 +2348,8 @@ function buildDashboardPayload(
     },
     lists: {
       recentProjects,
-      dueSoonProjects: dueSoonProjectsList.slice(0, 5),
-      delayedProjects: delayedProjectsList.slice(0, 5),
+      dueSoonProjects: [...dueSoonProjectsList].sort((a, b) => a.endDate.localeCompare(b.endDate)),
+      delayedProjects: [...delayedProjectsList].sort((a, b) => a.endDate.localeCompare(b.endDate)),
       recentExpenses,
     },
     notifications,
@@ -2232,7 +2401,7 @@ app.get('/api/app-context', optionalAuth, (req: AuthenticatedRequest, res: Respo
     const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
 
     const enrichedProjects = getMemoizedEnrichedProjects(db).list;
-    const notifications = buildNotificationsForProjects(enrichedProjects, user.role);
+    const notifications = buildNotificationsForProjects(enrichedProjects, db.activities, user.role);
 
     return {
       success: true,
@@ -2614,7 +2783,7 @@ function validateProjectPayload(body: Record<string, unknown>) {
   return null;
 }
 
-app.post('/api/projects', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const err = validateProjectPayload(req.body || {});
   if (err) {
@@ -2748,7 +2917,7 @@ app.put('/api/projects/:id', requireAdmin, async (req: AuthenticatedRequest, res
   res.json({ success: true, message: 'อัปเดตโครงการสำเร็จ', data: computeProjectMetrics(project, db) });
 });
 
-app.post('/api/projects/:id/copy', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/projects/:id/copy', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const source = db.projects.find((p) => p.projectId === req.params.id);
@@ -2892,7 +3061,7 @@ app.get('/api/activities', optionalAuth, (req: AuthenticatedRequest, res: Respon
   });
 });
 
-app.post('/api/activities', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/activities', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -2900,10 +3069,6 @@ app.post('/api/activities', requireAdmin, async (req: AuthenticatedRequest, res:
   const project = db.projects.find((p) => p.projectId === projectId);
   if (!project) {
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
-    return;
-  }
-  if (!canMutateProject(user, project)) {
-    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์เพิ่มกิจกรรมในโครงการนี้' });
     return;
   }
 
@@ -3100,7 +3265,7 @@ app.get('/api/expenses', optionalAuth, (req: AuthenticatedRequest, res: Response
   });
 });
 
-app.post('/api/expenses', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/expenses', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3109,10 +3274,6 @@ app.post('/api/expenses', requireAdmin, async (req: AuthenticatedRequest, res: R
   const project = db.projects.find((p) => p.projectId === projectId);
   if (!project) {
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
-    return;
-  }
-  if (!canMutateProject(user, project)) {
-    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์บันทึกรายการเบิกจ่ายในโครงการนี้' });
     return;
   }
 
@@ -3348,7 +3509,7 @@ function syncProjectProgressFromHistory(db: DatabaseSchema, project: ProjectReco
   project.updatedBy = actorUserId;
 }
 
-app.post('/api/progress', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/progress', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3356,10 +3517,6 @@ app.post('/api/progress', requireAdmin, async (req: AuthenticatedRequest, res: R
   const project = db.projects.find((p) => p.projectId === projectId);
   if (!project) {
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
-    return;
-  }
-  if (!canMutateProject(user, project)) {
-    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์บันทึกความก้าวหน้าในโครงการนี้' });
     return;
   }
   const reportDate = String(b.reportDate || '').trim();
@@ -3494,7 +3651,7 @@ app.get('/api/reports', optionalAuth, (req: AuthenticatedRequest, res: Response)
   });
 });
 
-app.post('/api/reports', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/reports', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
   const b = req.body || {};
@@ -3504,14 +3661,14 @@ app.post('/api/reports', requireAdmin, async (req: AuthenticatedRequest, res: Re
     res.status(404).json({ success: false, message: 'ไม่พบข้อมูลโครงการ' });
     return;
   }
-  if (!canMutateProject(user, project)) {
-    res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์จัดทำรายงานผลโครงการนี้' });
-    return;
-  }
 
   const now = nowIso();
   const existing = b.reportId ? db.reports.find((r) => r.reportId === b.reportId && r.projectId === projectId) : null;
   if (existing) {
+    if (!req.isAdmin) {
+      res.status(401).json({ success: false, message: 'กรุณากรอกรหัสผ่านก่อนแก้ไขหรือเปลี่ยนแปลงรายงานผลโครงการ' });
+      return;
+    }
     existing.title = String(b.title || existing.title).trim();
     existing.docNumber = String(b.docNumber || '').trim();
     existing.summary = String(b.summary || '').trim();
@@ -3584,7 +3741,7 @@ app.get('/api/files', optionalAuth, (req: AuthenticatedRequest, res: Response) =
   });
 });
 
-app.post('/api/files/upload', requireAdmin, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/files/upload', optionalAuth, upload.single('file'), async (req: AuthenticatedRequest, res: Response) => {
   const uploaded = req.file;
   if (!uploaded) {
     res.status(400).json({ success: false, message: 'กรุณาเลือกไฟล์ที่ต้องการอัปโหลด' });
@@ -3661,11 +3818,6 @@ app.post('/api/files/upload', requireAdmin, upload.single('file'), async (req: A
     if (!project) {
       cleanupTemp();
       res.status(404).json({ success: false, message: 'กรุณาระบุโครงการที่ต้องการจัดเก็บไฟล์' });
-      return;
-    }
-    if (!canMutateProject(user, project)) {
-      cleanupTemp();
-      res.status(403).json({ success: false, message: 'คุณไม่มีสิทธิ์อัปโหลดไฟล์ในโครงการนี้' });
       return;
     }
 

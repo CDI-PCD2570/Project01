@@ -179,11 +179,9 @@ export function ProjectsView({
   };
 
   const openCreateModal = () => {
-    runProtected(() => {
-      setEditingProject(null);
-      setForm(buildInitialForm());
-      setFormOpen(true);
-    });
+    setEditingProject(null);
+    setForm(buildInitialForm());
+    setFormOpen(true);
   };
 
   const openEditModal = (p: ProjectRecord) => {
@@ -289,9 +287,7 @@ export function ProjectsView({
   };
 
   const handleCopy = (p: ProjectRecord) => {
-    runProtected(() => {
-      void executeCopy(p);
-    });
+    void executeCopy(p);
   };
 
   const handleDelete = async () => {
@@ -462,7 +458,7 @@ export function ProjectsView({
             }}
             className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none disabled:opacity-65"
           >
-            <option value="">ทุกฝ่ายงาน</option>
+            <option value="">ทุกกลุ่มงาน</option>
             {departments.map((d) => (
               <option key={d.departmentId} value={d.departmentId}>
                 {d.name}

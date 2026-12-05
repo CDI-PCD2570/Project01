@@ -11,7 +11,7 @@ import type {
   ReportRecord,
   UserRecord,
 } from '../types';
-import { SkeletonTable } from './UiKit';
+import { SkeletonTable, TransparentLogo } from './UiKit';
 
 interface ReportProjectDetail {
   project: ProjectRecord;
@@ -224,7 +224,7 @@ export function ReportsView({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail || !canMutate) return;
-    if (onRequireUnlock) {
+    if (form.reportId && onRequireUnlock) {
       onRequireUnlock(() => {
         void executeSave();
       });
@@ -388,10 +388,9 @@ export function ReportsView({
           <div className="xl:col-span-7 print-only-sheet bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-8 sm:p-10 text-[#1a1a1a] font-sarabun text-[14px] leading-relaxed">
             <div className="flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-4 mb-5">
               {settings.logoUrl && (
-                <img
+                <TransparentLogo
                   src={settings.logoUrl}
                   alt={settings.schoolName}
-                  referrerPolicy="no-referrer"
                   className="w-16 h-16 object-contain shrink-0"
                 />
               )}

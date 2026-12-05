@@ -360,3 +360,163 @@ export function PaginationBar({
     </div>
   );
 }
+
+const processedLogoCache = new Map<string, string>();
+
+function stripWhiteBorderBackground(img: HTMLImageElement): string | null {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h) return null;
+  const maxDim = 256;
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, cw, ch);
+
+  const imageData = ctx.getImageData(0, 0, cw, ch);
+  const d = imageData.data;
+  const total = cw * ch;
+
+  const isNearWhite = (idx: number): boolean => {
+    const p = idx * 4;
+    const a = d[p + 3];
+    if (a < 30) return true;
+    const r = d[p];
+    const g = d[p + 1];
+    const b = d[p + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    return minC >= 224 && maxC - minC <= 34;
+  };
+
+  // Check if any border corner/edge is near-white; if already transparent edges, keep crisp
+  let hasOpaqueWhiteBorder = false;
+  for (let x = 0; x < cw; x += 2) {
+    const topP = x * 4;
+    const botP = ((ch - 1) * cw + x) * 4;
+    if ((d[topP + 3] > 200 && isNearWhite(x)) || (d[botP + 3] > 200 && isNearWhite((ch - 1) * cw + x))) {
+      hasOpaqueWhiteBorder = true;
+      break;
+    }
+  }
+  if (!hasOpaqueWhiteBorder) return null;
+
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const enqueue = (idx: number) => {
+    if (!visited[idx] && isNearWhite(idx)) {
+      visited[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < cw; x++) {
+    enqueue(x);
+    enqueue((ch - 1) * cw + x);
+  }
+  for (let y = 0; y < ch; y++) {
+    enqueue(y * cw);
+    enqueue(y * cw + (cw - 1));
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const p = idx * 4;
+    d[p + 3] = 0;
+
+    const x = idx % cw;
+    const y = (idx - x) / cw;
+    if (x > 0) enqueue(idx - 1);
+    if (x + 1 < cw) enqueue(idx + 1);
+    if (y > 0) enqueue(idx - cw);
+    if (y + 1 < ch) enqueue(idx + cw);
+  }
+
+  // Softly feather 1px light fringe touching cleared background pixels
+  for (let idx = 0; idx < total; idx++) {
+    if (visited[idx]) continue;
+    const p = idx * 4;
+    if (d[p + 3] === 0) continue;
+    const x = idx % cw;
+    const y = (idx - x) / cw;
+    const touchesCleared =
+      (x > 0 && visited[idx - 1]) ||
+      (x + 1 < cw && visited[idx + 1]) ||
+      (y > 0 && visited[idx - cw]) ||
+      (y + 1 < ch && visited[idx + cw]);
+    if (touchesCleared) {
+      const lum = (d[p] + d[p + 1] + d[p + 2]) / 3;
+      if (lum > 185) {
+        d[p + 3] = Math.round(d[p + 3] * Math.max(0.12, (255 - lum) / 70));
+      }
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+export function TransparentLogo({
+  src,
+  alt,
+  className = 'w-10 h-10 object-contain',
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+}) {
+  const [resolvedSrc, setResolvedSrc] = React.useState<string>(() => processedLogoCache.get(src) || src);
+
+  useEffect(() => {
+    if (!src) return;
+    const cached = processedLogoCache.get(src);
+    if (cached) {
+      setResolvedSrc(cached);
+      return;
+    }
+    setResolvedSrc(src);
+
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const cleaned = stripWhiteBorderBackground(img);
+        if (cleaned) {
+          if (processedLogoCache.size > 40) processedLogoCache.clear();
+          processedLogoCache.set(src, cleaned);
+          setResolvedSrc(cleaned);
+        } else {
+          processedLogoCache.set(src, src);
+        }
+      } catch {
+        // Cross-origin image cannot read pixel data; fall back to raw src cleanly
+      }
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className={`bg-transparent select-none ${className}`}
+    />
+  );
+}
+

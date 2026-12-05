@@ -95,6 +95,7 @@ export interface ProjectRecord {
   fileCount?: number;
   isDelayed?: boolean;
   isDueSoon?: boolean;
+  activities?: ActivityRecord[];
 }
 
 export interface ActivityRecord {
@@ -221,7 +222,18 @@ export interface DashboardData {
   charts: {
     byDepartment: { departmentId: string; name: string; count: number; budget: number; spent: number }[];
     byStatus: { status: string; count: number }[];
-    budgetVsActual: { projectId: string; name: string; budget: number; spent: number; progressPercent: number }[];
+    budgetVsActual: {
+      projectId: string;
+      projectCode?: string;
+      name: string;
+      departmentName?: string;
+      status?: string;
+      budget: number;
+      spent: number;
+      remainingBudget?: number;
+      progressPercent: number;
+      activityCount?: number;
+    }[];
     monthlyExpenses: { month: string; amount: number }[];
   };
   lists: {
@@ -232,10 +244,22 @@ export interface DashboardData {
   };
   notifications: {
     id: string;
+    kind?: 'project' | 'activity' | 'review';
     type: 'warning' | 'danger' | 'info';
     title: string;
     detail: string;
+    daysLabel?: string;
+    daysRemaining?: number;
+    targetDate?: string;
+    startDate?: string;
+    endDate?: string;
     projectId?: string;
+    projectName?: string;
+    activityId?: string;
+    activityName?: string;
+    responsibleName?: string;
+    departmentName?: string;
+    progressPercent?: number;
   }[];
 }
 

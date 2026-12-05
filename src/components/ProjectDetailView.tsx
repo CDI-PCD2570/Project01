@@ -85,6 +85,7 @@ export function ProjectDetailView({
       fn();
     }
   };
+  void isUnlocked;
   const [bundle, setBundle] = useState<ProjectDetailBundle | null>(
     () => getCachedApiData<ProjectDetailBundle>(`/api/projects/${projectId}`) ?? null
   );
@@ -432,23 +433,21 @@ export function ProjectDetailView({
 
   // Activity handlers
   const openAddActivity = () => {
-    runProtected(() => {
-      setEditingAct(null);
-      setActForm({
-        activityCode: `${project.projectCode}-A${activities.length + 1}`,
-        name: '',
-        description: '',
-        responsibleName: project.responsibleName || user.fullName,
-        startDate: project.startDate,
-        endDate: project.endDate,
-        budget: '0',
-        result: '',
-        progressPercent: '0',
-        status: 'กำลังดำเนินงาน',
-        notes: '',
-      });
-      setActModalOpen(true);
+    setEditingAct(null);
+    setActForm({
+      activityCode: `${project.projectCode}-A${activities.length + 1}`,
+      name: '',
+      description: '',
+      responsibleName: project.responsibleName || user.fullName,
+      startDate: project.startDate,
+      endDate: project.endDate,
+      budget: '0',
+      result: '',
+      progressPercent: '0',
+      status: 'กำลังดำเนินงาน',
+      notes: '',
     });
+    setActModalOpen(true);
   };
 
   const openEditActivity = (act: ActivityRecord) => {
@@ -682,11 +681,6 @@ export function ProjectDetailView({
 
   // File handlers
   const handleDirectFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!isUnlocked && onRequireUnlock) {
-      e.target.value = '';
-      onRequireUnlock();
-      return;
-    }
     const picked = e.target.files?.[0];
     if (!picked) return;
     setUploadingFile(true);
@@ -768,9 +762,13 @@ export function ProjectDetailView({
 
   const handleSaveReport = (e: React.FormEvent) => {
     e.preventDefault();
-    runProtected(() => {
-      void executeSaveReport();
-    });
+    if (reportForm.reportId) {
+      runProtected(() => {
+        void executeSaveReport();
+      });
+      return;
+    }
+    void executeSaveReport();
   };
 
   const tabItems: { id: typeof tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -1115,26 +1113,24 @@ export function ProjectDetailView({
             {canMutate && (
               <button
                 type="button"
-                onClick={() =>
-                  runProtected(() => {
-                    setEditingExp(null);
-                    setExpUploadFile(null);
-                    setExpForm({
-                      activityId: '',
-                      itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
-                      date: new Date().toISOString().slice(0, 10),
-                      description: '',
-                      category: settings.expenseCategories[0] || 'ค่าวัสดุ',
-                      amount: '',
-                      docNo: '',
-                      requester: user.fullName,
-                      status: 'เบิกจ่ายแล้ว',
-                      notes: '',
-                      attachmentFileId: '',
-                    });
-                    setExpModalOpen(true);
-                  })
-                }
+                onClick={() => {
+                  setEditingExp(null);
+                  setExpUploadFile(null);
+                  setExpForm({
+                    activityId: '',
+                    itemNo: `EXP-${String(expenses.length + 1).padStart(3, '0')}`,
+                    date: new Date().toISOString().slice(0, 10),
+                    description: '',
+                    category: settings.expenseCategories[0] || 'ค่าวัสดุ',
+                    amount: '',
+                    docNo: '',
+                    requester: user.fullName,
+                    status: 'เบิกจ่ายแล้ว',
+                    notes: '',
+                    attachmentFileId: '',
+                  });
+                  setExpModalOpen(true);
+                }}
                 className="btn-pastel btn-primary px-4 py-2 text-xs"
               >
                 <Plus className="w-4 h-4" />
@@ -1240,22 +1236,20 @@ export function ProjectDetailView({
             {canMutate && (
               <button
                 type="button"
-                onClick={() =>
-                  runProtected(() => {
-                    setEditingProg(null);
-                    setProgForm({
-                      reportDate: new Date().toISOString().slice(0, 10),
-                      detail: '',
-                      achievement: '',
-                      problem: '',
-                      solution: '',
-                      progressPercent: String(project.progressPercent),
-                    });
-                    setProgImageFile(null);
-                    setProgDocFile(null);
-                    setProgModalOpen(true);
-                  })
-                }
+                onClick={() => {
+                  setEditingProg(null);
+                  setProgForm({
+                    reportDate: new Date().toISOString().slice(0, 10),
+                    detail: '',
+                    achievement: '',
+                    problem: '',
+                    solution: '',
+                    progressPercent: String(project.progressPercent),
+                  });
+                  setProgImageFile(null);
+                  setProgDocFile(null);
+                  setProgModalOpen(true);
+                }}
                 className="btn-pastel btn-teal px-4 py-2 text-xs"
               >
                 <Plus className="w-4 h-4" />
@@ -1344,15 +1338,7 @@ export function ProjectDetailView({
               </p>
             </div>
             {canMutate && (
-              <label
-                onClick={(e) => {
-                  if (!isUnlocked && onRequireUnlock) {
-                    e.preventDefault();
-                    onRequireUnlock();
-                  }
-                }}
-                className="btn-pastel btn-teal px-4 py-2 text-xs cursor-pointer"
-              >
+              <label className="btn-pastel btn-teal px-4 py-2 text-xs cursor-pointer">
                 <Upload className="w-4 h-4" />
                 {uploadingFile ? 'กำลังอัปโหลด...' : 'อัปโหลดไฟล์'}
                 <input type="file" className="hidden" disabled={uploadingFile} onChange={handleDirectFileUpload} />
