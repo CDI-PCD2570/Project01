@@ -115,7 +115,7 @@ export function ProjectsView({
   const buildInitialForm = (): ProjectFormState => ({
     projectCode: `PRJ-${settings.defaultFiscalYear}-${String(projects.length + 1).padStart(3, '0')}`,
     name: '',
-    fiscalYear: settings.defaultFiscalYear || settings.fiscalYears[0] || '2569',
+    fiscalYear: '',
     planName: '',
     departmentId: user.departmentId || departments[0]?.departmentId || '',
     responsibleUserId: user.userId === 'PUBLIC-USER' ? users[0]?.userId || 'PUBLIC-USER' : user.userId,
@@ -221,8 +221,8 @@ export function ProjectsView({
     e.preventDefault();
     const budgetNum = Number(form.budget);
     const progNum = Number(form.progressPercent);
-    if (!form.projectCode.trim() || !form.name.trim() || !form.departmentId || !form.startDate || !form.endDate) {
-      notify('warning', 'ข้อมูลไม่ครบถ้วน', 'กรุณากรอกรหัส ชื่อโครงการ ฝ่ายงาน และระยะเวลาดำเนินการ');
+    if (!form.projectCode.trim() || !form.name.trim() || !form.fiscalYear.trim() || !form.departmentId || !form.startDate || !form.endDate) {
+      notify('warning', 'ข้อมูลไม่ครบถ้วน', 'กรุณากรอกรหัส ชื่อโครงการ ปีงบประมาณ กลุ่มงาน และระยะเวลาดำเนินการ');
       return;
     }
     if (Number.isNaN(budgetNum) || budgetNum < 0) {
@@ -360,6 +360,11 @@ export function ProjectsView({
   const safePage = Math.min(page, totalPages);
   const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+  const fiscalYearOptions = useMemo(
+    () => settings.fiscalYears.filter((fy) => fy.trim() !== 'พ.ศ. 2570'),
+    [settings.fiscalYears]
+  );
+
   const responsibleOptions = useMemo(() => {
     const set = new Set<string>(RESPONSIBLE_GROUPS);
     projects.forEach((p) => {
@@ -443,7 +448,7 @@ export function ProjectsView({
             className="px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:border-[#1C2B4F] focus:outline-none"
           >
             <option value="">ทุกปีงบประมาณ</option>
-            {settings.fiscalYears.map((fy) => (
+            {fiscalYearOptions.map((fy) => (
               <option key={fy} value={fy}>
                 ปีงบประมาณ {fy}
               </option>
@@ -581,7 +586,7 @@ export function ProjectsView({
                 <thead>
                   <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
                     <th className="py-3 px-3 font-medium">รหัส / ชื่อโครงการ</th>
-                    <th className="py-3 px-3 font-medium">ฝ่ายงาน · ปี</th>
+                    <th className="py-3 px-3 font-medium">กลุ่มงาน · ปี</th>
                     <th className="py-3 px-3 font-medium">ผู้รับผิดชอบ</th>
                     <th className="py-3 px-3 font-medium text-right">งบประมาณ</th>
                     <th className="py-3 px-3 font-medium text-right">เบิกจ่ายแล้ว</th>
@@ -743,11 +748,13 @@ export function ProjectsView({
                 value={form.fiscalYear}
                 onChange={(e) => setForm({ ...form, fiscalYear: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
+                required
               >
-                {!settings.fiscalYears.includes(form.fiscalYear) && form.fiscalYear && (
+                <option value="" />
+                {!fiscalYearOptions.includes(form.fiscalYear) && form.fiscalYear && (
                   <option value={form.fiscalYear}>{form.fiscalYear}</option>
                 )}
-                {settings.fiscalYears.map((fy) => (
+                {fiscalYearOptions.map((fy) => (
                   <option key={fy} value={fy}>
                     {fy}
                   </option>
@@ -755,7 +762,7 @@ export function ProjectsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ฝ่ายงาน *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กลุ่มงาน *</label>
               <select
                 value={form.departmentId}
                 disabled={!isOpenMode}

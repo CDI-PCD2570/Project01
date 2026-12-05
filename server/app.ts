@@ -2877,7 +2877,7 @@ function validateProjectPayload(body: Record<string, unknown>) {
   const progressPercent = Number(body.progressPercent ?? 0);
 
   if (!name || !projectCode || !fiscalYear || !departmentId || !startDate || !endDate) {
-    return 'กรุณากรอกข้อมูลสำคัญของโครงการ (รหัส, ชื่อโครงการ, ปีงบประมาณ, ฝ่ายงาน, วันเริ่ม-สิ้นสุด) ให้ครบถ้วน';
+    return 'กรุณากรอกข้อมูลสำคัญของโครงการ (รหัส, ชื่อโครงการ, ปีงบประมาณ, กลุ่มงาน, วันเริ่ม-สิ้นสุด) ให้ครบถ้วน';
   }
   if (Number.isNaN(budget) || budget < 0) {
     return 'งบประมาณที่ได้รับต้องเป็นตัวเลขและต้องไม่ติดลบ';

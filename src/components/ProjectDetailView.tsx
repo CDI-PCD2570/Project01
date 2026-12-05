@@ -369,8 +369,8 @@ export function ProjectDetailView({
     e.preventDefault();
     const budgetNum = Number(projForm.budget);
     const progNum = Number(projForm.progressPercent);
-    if (!projForm.projectCode.trim() || !projForm.name.trim() || !projForm.departmentId || !projForm.startDate || !projForm.endDate) {
-      notify('warning', 'ข้อมูลไม่ครบถ้วน', 'กรุณากรอกรหัส ชื่อโครงการ ฝ่ายงาน และระยะเวลาดำเนินการ');
+    if (!projForm.projectCode.trim() || !projForm.name.trim() || !projForm.fiscalYear.trim() || !projForm.departmentId || !projForm.startDate || !projForm.endDate) {
+      notify('warning', 'ข้อมูลไม่ครบถ้วน', 'กรุณากรอกรหัส ชื่อโครงการ ปีงบประมาณ กลุ่มงาน และระยะเวลาดำเนินการ');
       return;
     }
     if (Number.isNaN(budgetNum) || budgetNum < 0) {
@@ -2058,19 +2058,23 @@ export function ProjectDetailView({
                 value={projForm.fiscalYear}
                 onChange={(e) => setProjForm({ ...projForm, fiscalYear: e.target.value })}
                 className="w-full px-3 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+                required
               >
-                {!settings.fiscalYears.includes(projForm.fiscalYear) && projForm.fiscalYear && (
+                <option value="" />
+                {!settings.fiscalYears.filter((fy) => fy.trim() !== 'พ.ศ. 2570').includes(projForm.fiscalYear) && projForm.fiscalYear && (
                   <option value={projForm.fiscalYear}>{projForm.fiscalYear}</option>
                 )}
-                {settings.fiscalYears.map((fy) => (
-                  <option key={fy} value={fy}>
-                    {fy}
-                  </option>
-                ))}
+                {settings.fiscalYears
+                  .filter((fy) => fy.trim() !== 'พ.ศ. 2570')
+                  .map((fy) => (
+                    <option key={fy} value={fy}>
+                      {fy}
+                    </option>
+                  ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ฝ่ายงาน *</label>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กลุ่มงาน *</label>
               <select
                 value={projForm.departmentId}
                 disabled={!isOpenMode}
