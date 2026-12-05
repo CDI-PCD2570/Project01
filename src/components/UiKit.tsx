@@ -465,6 +465,24 @@ function stripWhiteBorderBackground(img: HTMLImageElement): string | null {
   return canvas.toDataURL('image/png');
 }
 
+const LOGO_STORAGE_PREFIX = 'pms:logo:';
+
+function readCachedLogo(src: string): string | undefined {
+  const mem = processedLogoCache.get(src);
+  if (mem) return mem;
+  if (typeof window === 'undefined' || !src) return undefined;
+  try {
+    const stored = window.sessionStorage.getItem(`${LOGO_STORAGE_PREFIX}${src}`);
+    if (stored) {
+      processedLogoCache.set(src, stored);
+      return stored;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return undefined;
+}
+
 export function TransparentLogo({
   src,
   alt,
@@ -474,11 +492,11 @@ export function TransparentLogo({
   alt: string;
   className?: string;
 }) {
-  const [resolvedSrc, setResolvedSrc] = React.useState<string>(() => processedLogoCache.get(src) || src);
+  const [resolvedSrc, setResolvedSrc] = React.useState<string>(() => readCachedLogo(src) || src);
 
   useEffect(() => {
     if (!src) return;
-    const cached = processedLogoCache.get(src);
+    const cached = readCachedLogo(src);
     if (cached) {
       setResolvedSrc(cached);
       return;
@@ -496,6 +514,13 @@ export function TransparentLogo({
         if (cleaned) {
           if (processedLogoCache.size > 40) processedLogoCache.clear();
           processedLogoCache.set(src, cleaned);
+          if (cleaned.length < 180000 && typeof window !== 'undefined') {
+            try {
+              window.sessionStorage.setItem(`${LOGO_STORAGE_PREFIX}${src}`, cleaned);
+            } catch {
+              // ignore sessionStorage quota
+            }
+          }
           setResolvedSrc(cleaned);
         } else {
           processedLogoCache.set(src, src);
@@ -514,6 +539,7 @@ export function TransparentLogo({
     <img
       src={resolvedSrc}
       alt={alt}
+      decoding="async"
       referrerPolicy="no-referrer"
       className={`bg-transparent select-none ${className}`}
     />

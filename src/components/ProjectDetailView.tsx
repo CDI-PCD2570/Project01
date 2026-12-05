@@ -223,7 +223,6 @@ export function ProjectDetailView({
     problems: '',
     recommendations: '',
     preparedBy: user.fullName,
-    approvedBy: settings.executiveName,
     status: 'ฉบับร่าง' as ReportRecord['status'],
   });
 
@@ -258,7 +257,6 @@ export function ProjectDetailView({
             problems: latestReport.problems,
             recommendations: latestReport.recommendations,
             preparedBy: latestReport.preparedBy,
-            approvedBy: latestReport.approvedBy,
             status: latestReport.status,
           });
         } else {
@@ -266,7 +264,6 @@ export function ProjectDetailView({
             ...prev,
             title: `รายงานผลการดำเนินงาน ${res.data!.project.name}`,
             preparedBy: res.data!.project.responsibleName || user.fullName,
-            approvedBy: settings.executiveName,
           }));
         }
       }
@@ -297,7 +294,6 @@ export function ProjectDetailView({
           problems: latestReport.problems,
           recommendations: latestReport.recommendations,
           preparedBy: latestReport.preparedBy,
-          approvedBy: latestReport.approvedBy,
           status: latestReport.status,
         });
       }
@@ -1554,22 +1550,13 @@ export function ProjectDetailView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้จัดทำรายงาน</label>
                 <input
                   type="text"
                   value={reportForm.preparedBy}
                   onChange={(e) => setReportForm({ ...reportForm, preparedBy: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้บังคับบัญชา / ผู้อนุมัติ</label>
-                <input
-                  type="text"
-                  value={reportForm.approvedBy}
-                  onChange={(e) => setReportForm({ ...reportForm, approvedBy: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
                 />
               </div>

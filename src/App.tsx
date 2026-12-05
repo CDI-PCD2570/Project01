@@ -29,9 +29,12 @@ import {
   apiFetch,
   formatThaiDate,
   getAuthToken,
+  patchStartupSnapshot,
   preloadApiGet,
+  readStartupSnapshot,
   setAuthToken,
   setCachedApiData,
+  writeStartupSnapshot,
 } from './lib/api';
 import {
   emitRealtimeRefresh,
@@ -97,7 +100,6 @@ const PUBLIC_USER: UserRecord = {
 function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void {
   switch (viewId) {
     case 'dashboard':
-      void import('./components/DashboardView');
       preloadApiGet('/api/dashboard?');
       break;
     case 'projects':
@@ -352,12 +354,29 @@ interface StartupPayload {
   revision?: string;
 }
 
+function hydrateInitialSnapshot(snap: StartupPayload | null): StartupPayload | null {
+  if (!snap) return null;
+  setCachedApiData('/api/dashboard?', snap.dashboard);
+  setCachedApiData('/api/departments', snap.departments);
+  setCachedApiData('/api/users', snap.users);
+  if (snap.projects) {
+    setCachedApiData('/api/projects', snap.projects);
+  }
+  if (snap.activities) {
+    setCachedApiData('/api/activities', snap.activities);
+  }
+  return snap;
+}
+
 export default function App() {
-  const [settings, setSettings] = useState<PublicSettings | null>(null);
-  const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
-  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [initialSnapshot] = useState<StartupPayload | null>(() =>
+    hydrateInitialSnapshot(readStartupSnapshot<StartupPayload>())
+  );
+  const [settings, setSettings] = useState<PublicSettings | null>(() => initialSnapshot?.settings ?? null);
+  const [departments, setDepartments] = useState<DepartmentRecord[]>(() => initialSnapshot?.departments ?? []);
+  const [users, setUsers] = useState<UserRecord[]>(() => initialSnapshot?.users ?? []);
   const [unlockedActor, setUnlockedActor] = useState<UserRecord | null>(null);
-  const [bootLoading, setBootLoading] = useState(true);
+  const [bootLoading, setBootLoading] = useState<boolean>(() => !initialSnapshot);
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
@@ -372,7 +391,9 @@ export default function App() {
   const [notifFilter, setNotifFilter] = useState<'all' | 'activity' | 'project'>('all');
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const notifPanelRef = useRef<HTMLDivElement | null>(null);
-  const [notifications, setNotifications] = useState<DashboardData['notifications']>([]);
+  const [notifications, setNotifications] = useState<DashboardData['notifications']>(
+    () => initialSnapshot?.notifications ?? []
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
@@ -444,6 +465,7 @@ export default function App() {
     if (data.activities) {
       setCachedApiData('/api/activities', data.activities);
     }
+    writeStartupSnapshot(data);
     if (data.isAdmin && data.authUser) {
       setUnlockedActor(data.authUser);
     }
@@ -486,11 +508,13 @@ export default function App() {
     [applyStartupPayload]
   );
 
+  const hasInitialSnapshotRef = useRef(Boolean(initialSnapshot));
+
   useEffect(() => {
-    void loadStartup();
+    void loadStartup({ silent: hasInitialSnapshotRef.current });
   }, [loadStartup]);
 
-  // Preload secondary view bundles & non-boot operational endpoints unobtrusively so tab navigation is instant
+  // Preload lazy JS chunks unobtrusively during browser idle time without saturating startup network
   useEffect(() => {
     if (bootLoading || bootError) return;
 
@@ -500,26 +524,18 @@ export default function App() {
       void import('./components/ReportsView');
       void import('./components/ProjectDetailView');
       void import('./components/AdminViews');
-      preloadApiGet('/api/expenses');
-      preloadApiGet('/api/progress');
-      preloadApiGet('/api/files');
-      preloadApiGet('/api/reports');
-      if (protectedUnlocked) {
-        preloadApiGet('/api/departments');
-        preloadApiGet('/api/logs');
-      }
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      const idleId = w.requestIdleCallback(prefetchSecondary, { timeout: 800 });
+      const idleId = w.requestIdleCallback(prefetchSecondary, { timeout: 2500 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(prefetchSecondary, 180);
+    const timer = window.setTimeout(prefetchSecondary, 900);
     return () => window.clearTimeout(timer);
-  }, [bootLoading, bootError, protectedUnlocked]);
+  }, [bootLoading, bootError]);
 
   const loadAppContext = useCallback(async () => {
     const res = await apiFetch<{
@@ -536,6 +552,13 @@ export default function App() {
       setNotifications(res.data.notifications);
       setCachedApiData('/api/departments', res.data.departments);
       setCachedApiData('/api/users', res.data.users);
+      patchStartupSnapshot({
+        settings: res.data.settings,
+        departments: res.data.departments,
+        users: res.data.users,
+        notifications: res.data.notifications,
+        revision: res.data.revision,
+      });
       if (res.data.revision) {
         setLastKnownRevision(res.data.revision);
       }

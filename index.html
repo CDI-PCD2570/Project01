@@ -23,6 +23,24 @@
         rel="stylesheet"
       />
     </noscript>
+    <script>
+      (function () {
+        try {
+          window.__PMS_BOOT_PROMISE__ = fetch('/api/startup', {
+            headers: { Accept: 'application/json' },
+            cache: 'no-cache',
+          })
+            .then(function (r) {
+              return r.ok ? r.json() : null;
+            })
+            .catch(function () {
+              return null;
+            });
+        } catch (e) {
+          // ignore early boot fetch error
+        }
+      })();
+    </script>
   </head>
   <body class="bg-[#F3F0E6] text-[#1C2B4F] antialiased">
     <div id="root"></div>

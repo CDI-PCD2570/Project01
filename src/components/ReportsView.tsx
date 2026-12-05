@@ -58,7 +58,6 @@ export function ReportsView({
     problems: '',
     recommendations: '',
     preparedBy: user.fullName,
-    approvedBy: settings.executiveName,
     status: 'ฉบับร่าง' as ReportRecord['status'],
   });
 
@@ -121,7 +120,6 @@ export function ReportsView({
           problems: existing.problems,
           recommendations: existing.recommendations,
           preparedBy: existing.preparedBy,
-          approvedBy: existing.approvedBy,
           status: existing.status,
         });
       } else {
@@ -134,7 +132,6 @@ export function ReportsView({
           problems: '',
           recommendations: '',
           preparedBy: res.data.project.responsibleName || user.fullName,
-          approvedBy: settings.executiveName,
           status: 'ฉบับร่าง',
         });
       }
@@ -173,7 +170,7 @@ export function ReportsView({
     }
     void loadProjectDetail(selectedProjectId, Boolean(cachedDetail));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProjectId, settings.executiveName, user.fullName]);
+  }, [selectedProjectId, user.fullName]);
 
   useRealtimeRefresh(() => {
     void loadProjects(true);
@@ -352,25 +349,14 @@ export function ReportsView({
                 className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รายงาน</label>
-                <input
-                  type="text"
-                  value={form.preparedBy}
-                  onChange={(e) => setForm({ ...form, preparedBy: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้บริหาร / ผู้อนุมัติ</label>
-                <input
-                  type="text"
-                  value={form.approvedBy}
-                  onChange={(e) => setForm({ ...form, approvedBy: e.target.value })}
-                  className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ผู้รายงาน</label>
+              <input
+                type="text"
+                value={form.preparedBy}
+                onChange={(e) => setForm({ ...form, preparedBy: e.target.value })}
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
+              />
             </div>
             {canMutate ? (
               <button type="submit" disabled={saving} className="btn-pastel btn-success w-full py-2.5 text-sm">

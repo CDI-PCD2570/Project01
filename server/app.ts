@@ -472,6 +472,12 @@ function getMemoizedEnrichedProjects(db: DatabaseSchema): {
   return { list: enrichedProjectsCache, byId: enrichedProjectsMapCache };
 }
 
+function computeStableEtag(db: DatabaseSchema | null, rawLength: number): string {
+  const rev = db ? getDbRevision(db) : `v${dbVersion}`;
+  const hash = crypto.createHash('sha1').update(rev).digest('base64url').slice(0, 12);
+  return `W/"${hash}-${rawLength}"`;
+}
+
 function sendCachedJson(
   req: Request,
   res: Response,
@@ -485,7 +491,7 @@ function sendCachedJson(
   let entry = responsePayloadCache.get(cacheKey);
   if (!entry) {
     const raw = JSON.stringify(computeBody());
-    const etag = `W/"v${dbVersion}-${raw.length}"`;
+    const etag = computeStableEtag(cachedDb, raw.length);
     entry = { raw, etag };
     if (responsePayloadCache.size > 200) {
       const firstKey = responsePayloadCache.keys().next().value;
@@ -1259,6 +1265,17 @@ export async function initStorage(): Promise<void> {
   await storageInitPromise;
 }
 
+function cachePrebuiltJson(key: string, db: DatabaseSchema, payload: unknown): void {
+  if (responsePayloadCache.has(key)) return;
+  const raw = JSON.stringify(payload);
+  const gz = raw.length >= 2048 ? zlib.gzipSync(raw, { level: 1 }) : undefined;
+  responsePayloadCache.set(key, {
+    raw,
+    gz,
+    etag: computeStableEtag(db, raw.length),
+  });
+}
+
 export function warmStartupCache(): void {
   try {
     const db = loadDb();
@@ -1266,17 +1283,28 @@ export function warmStartupCache(): void {
       responsePayloadCache.clear();
       responseCacheVersion = dbVersion;
     }
-    const cacheKey = 'startup:0:::';
-    if (!responsePayloadCache.has(cacheKey)) {
-      const payload = buildStartupPayload(db, false, PUBLIC_GUEST_ACTOR, '', '', '');
-      const raw = JSON.stringify(payload);
-      const gz = raw.length >= 2048 ? zlib.gzipSync(raw, { level: 1 }) : undefined;
-      responsePayloadCache.set(cacheKey, {
-        raw,
-        gz,
-        etag: `W/"v${dbVersion}-${raw.length}"`,
-      });
-    }
+
+    const startupPayload = buildStartupPayload(db, false, PUBLIC_GUEST_ACTOR, '', '', '');
+    cachePrebuiltJson('startup:0:::', db, startupPayload);
+
+    cachePrebuiltJson('app-context:0', db, {
+      success: true,
+      message: 'สำเร็จ',
+      data: {
+        settings: startupPayload.data.settings,
+        departments: startupPayload.data.departments,
+        users: startupPayload.data.users,
+        notifications: startupPayload.data.notifications,
+        isAdmin: false,
+        revision: startupPayload.data.revision,
+      },
+    });
+
+    cachePrebuiltJson('dashboard:::', db, {
+      success: true,
+      message: 'สำเร็จ',
+      data: startupPayload.data.dashboard,
+    });
   } catch {
     // non-fatal cache warmup
   }

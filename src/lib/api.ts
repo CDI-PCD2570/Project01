@@ -7,6 +7,106 @@ let authToken: string | null = null;
 const getCache = new Map<string, { data: unknown; ts: number; stale?: boolean }>();
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
+const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v1';
+
+interface BootWindow extends Window {
+  __PMS_BOOT_PROMISE__?: Promise<ApiResponse<unknown> | null>;
+}
+
+export interface PublicStartupSnapshot<T = Record<string, unknown>> {
+  data: T;
+  savedAt: number;
+}
+
+export function clearStartupSnapshot(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STARTUP_SNAPSHOT_KEY);
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+export function readStartupSnapshot<T extends object>(): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STARTUP_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PublicStartupSnapshot<Record<string, unknown>>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+      clearStartupSnapshot();
+      return null;
+    }
+    const d = parsed.data;
+    if (!d.settings || !d.dashboard || !Array.isArray(d.departments) || !Array.isArray(d.users)) {
+      clearStartupSnapshot();
+      return null;
+    }
+    // Enforce public-only boundary: never hydrate admin session state from localStorage
+    return {
+      ...d,
+      authUser: null,
+      isAdmin: false,
+    } as T;
+  } catch {
+    clearStartupSnapshot();
+    return null;
+  }
+}
+
+export function writeStartupSnapshot(payload: {
+  settings: unknown;
+  departments: unknown[];
+  users: unknown[];
+  notifications: unknown[];
+  dashboard: unknown;
+  projects?: unknown[];
+  activities?: unknown[];
+  revision?: string;
+}): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const publicOnly = {
+      settings: payload.settings,
+      departments: payload.departments,
+      users: payload.users,
+      notifications: payload.notifications,
+      dashboard: payload.dashboard,
+      projects: payload.projects,
+      activities: payload.activities,
+      revision: payload.revision,
+    };
+    window.localStorage.setItem(
+      STARTUP_SNAPSHOT_KEY,
+      JSON.stringify({ data: publicOnly, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+export function patchStartupSnapshot(partial: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = readStartupSnapshot<Record<string, unknown>>();
+    if (!existing) return;
+    const next = {
+      ...existing,
+      ...partial,
+      authUser: undefined,
+      isAdmin: undefined,
+    };
+    delete next.authUser;
+    delete next.isAdmin;
+    window.localStorage.setItem(
+      STARTUP_SNAPSHOT_KEY,
+      JSON.stringify({ data: next, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
 export function getCachedApiData<T>(url: string): T | undefined {
   return getCache.has(url) ? (getCache.get(url)!.data as T) : undefined;
 }
@@ -71,6 +171,24 @@ async function executeApiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
+  // Consume early parallel <head> boot fetch once for unauthenticated initial startup
+  if (!authToken && method === 'GET' && url === '/api/startup' && typeof window !== 'undefined') {
+    const bw = window as BootWindow;
+    const bootPromise = bw.__PMS_BOOT_PROMISE__;
+    if (bootPromise) {
+      delete bw.__PMS_BOOT_PROMISE__;
+      try {
+        const bootJson = (await bootPromise) as ApiResponse<T> | null;
+        if (bootJson && bootJson.success && bootJson.data !== undefined) {
+          getCache.set(url, { data: bootJson.data, ts: Date.now(), stale: false });
+          return bootJson;
+        }
+      } catch {
+        // fall through to standard fetch
+      }
+    }
+  }
+
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 30000);
 
@@ -105,6 +223,7 @@ async function executeApiFetch<T = unknown>(
         getCache.set(url, { data: json.data, ts: Date.now(), stale: false });
       } else if (method !== 'GET') {
         invalidateApiCache();
+        clearStartupSnapshot();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('app:mutation'));
         }
@@ -185,6 +304,7 @@ export async function apiUpload<T = unknown>(
     }
     if (json.success) {
       invalidateApiCache();
+      clearStartupSnapshot();
     }
     return json;
   } catch (err) {
