@@ -190,6 +190,25 @@ function doesDateMatchQuarter(
   return true;
 }
 
+function getQuarterRank(quarter: QuarterKey): number {
+  if (quarter === 'Q1') return 1;
+  if (quarter === 'Q2') return 2;
+  if (quarter === 'Q3') return 3;
+  return 4;
+}
+
+function doesDateMatchUpToQuarter(
+  dateStr: string | undefined,
+  quarter: QuarterKey,
+  fiscalYearFilter: string
+): boolean {
+  const info = getDateFiscalInfo(dateStr);
+  if (!info) return false;
+  if (fiscalYearFilter && info.fiscalYearBE !== fiscalYearFilter) return false;
+  if (quarter === 'ALL') return true;
+  return getQuarterRank(info.quarter) <= getQuarterRank(quarter);
+}
+
 function getCurrentFiscalQuarter(): Exclude<QuarterKey, 'ALL'> {
   const m = new Date().getMonth();
   if (m >= 9) return 'Q1';
@@ -201,6 +220,7 @@ function getCurrentFiscalQuarter(): Exclude<QuarterKey, 'ALL'> {
 interface ReportProjectRow {
   project: ProjectRecord;
   quarterSpent: number;
+  cumulativeSpent: number;
   totalActivityCount: number;
   quarterActivityCount: number;
   quarterProgressCount: number;
@@ -229,7 +249,29 @@ interface ReportSelectionState {
   selectedActivityIds: string[] | null;
 }
 
-const SELECTION_STORAGE_KEY = 'pms:quarterly_report_selection:v1';
+type QuarterSelectionMap = Record<QuarterKey, ReportSelectionState>;
+
+const EMPTY_QUARTER_SELECTION_MAP: QuarterSelectionMap = {
+  ALL: { selectedProjectIds: null, selectedActivityIds: null },
+  Q1: { selectedProjectIds: null, selectedActivityIds: null },
+  Q2: { selectedProjectIds: null, selectedActivityIds: null },
+  Q3: { selectedProjectIds: null, selectedActivityIds: null },
+  Q4: { selectedProjectIds: null, selectedActivityIds: null },
+};
+
+const SELECTION_STORAGE_KEY = 'pms:quarterly_report_selection:v2';
+
+function parseSelectionEntry(raw: unknown): ReportSelectionState {
+  const obj = raw as { selectedProjectIds?: unknown; selectedActivityIds?: unknown } | null | undefined;
+  return {
+    selectedProjectIds: Array.isArray(obj?.selectedProjectIds)
+      ? obj.selectedProjectIds.filter((x): x is string => typeof x === 'string')
+      : null,
+    selectedActivityIds: Array.isArray(obj?.selectedActivityIds)
+      ? obj.selectedActivityIds.filter((x): x is string => typeof x === 'string')
+      : null,
+  };
+}
 
 export function QuarterlyReportView({
   user,
@@ -268,50 +310,53 @@ export function QuarterlyReportView({
   const [activityPickerSearch, setActivityPickerSearch] = useState<string>('');
   const [activityPickerProjectId, setActivityPickerProjectId] = useState<string>('');
 
-  const [reportSelection, setReportSelection] = useState<ReportSelectionState>(() => {
-    if (typeof window === 'undefined') {
-      return { selectedProjectIds: null, selectedActivityIds: null };
-    }
+  const [reportSelectionByQuarter, setReportSelectionByQuarter] = useState<QuarterSelectionMap>(() => {
+    if (typeof window === 'undefined') return EMPTY_QUARTER_SELECTION_MAP;
     try {
       const raw = window.localStorage.getItem(SELECTION_STORAGE_KEY);
-      if (!raw) return { selectedProjectIds: null, selectedActivityIds: null };
-      const parsed = JSON.parse(raw) as {
-        selectedProjectIds?: unknown;
-        selectedActivityIds?: unknown;
-      };
+      if (!raw) return EMPTY_QUARTER_SELECTION_MAP;
+      const parsed = JSON.parse(raw) as Partial<Record<QuarterKey, unknown>>;
       return {
-        selectedProjectIds: Array.isArray(parsed?.selectedProjectIds)
-          ? parsed.selectedProjectIds.filter((x): x is string => typeof x === 'string')
-          : null,
-        selectedActivityIds: Array.isArray(parsed?.selectedActivityIds)
-          ? parsed.selectedActivityIds.filter((x): x is string => typeof x === 'string')
-          : null,
+        ALL: parseSelectionEntry(parsed?.ALL),
+        Q1: parseSelectionEntry(parsed?.Q1),
+        Q2: parseSelectionEntry(parsed?.Q2),
+        Q3: parseSelectionEntry(parsed?.Q3),
+        Q4: parseSelectionEntry(parsed?.Q4),
       };
     } catch {
-      return { selectedProjectIds: null, selectedActivityIds: null };
+      return EMPTY_QUARTER_SELECTION_MAP;
     }
   });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(reportSelection));
+      window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(reportSelectionByQuarter));
     } catch {
       // ignore storage quota errors
     }
-  }, [reportSelection]);
+  }, [reportSelectionByQuarter]);
 
-  const selectedProjectSet = useMemo(
-    () => (reportSelection.selectedProjectIds === null ? null : new Set(reportSelection.selectedProjectIds)),
-    [reportSelection.selectedProjectIds]
-  );
-  const selectedActivitySet = useMemo(
-    () => (reportSelection.selectedActivityIds === null ? null : new Set(reportSelection.selectedActivityIds)),
-    [reportSelection.selectedActivityIds]
-  );
+  const activeSelection = reportSelectionByQuarter[selectedQuarter];
+  const activeQuarterLabelText =
+    THAI_QUARTERS.find((q) => q.key === selectedQuarter)?.shortLabel || 'ทั้งปีงบประมาณ';
+
+  const handleSelectQuarter = (nextQuarter: QuarterKey) => {
+    setSelectedQuarter(nextQuarter);
+    setActivityPickerProjectId('');
+  };
+
+  const updateCurrentQuarterSelection = (
+    updater: (prevQuarterSelection: ReportSelectionState) => ReportSelectionState
+  ) => {
+    setReportSelectionByQuarter((prev) => ({
+      ...prev,
+      [selectedQuarter]: updater(prev[selectedQuarter]),
+    }));
+  };
 
   const toggleProjectSelection = (projectId: string, candidateIds: string[]) => {
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
       const exists = baseList.includes(projectId);
       const next = exists ? baseList.filter((id) => id !== projectId) : [...baseList, projectId];
@@ -321,7 +366,7 @@ export function QuarterlyReportView({
 
   const addSingleProjectToReport = (projectId: string, candidateIds: string[]) => {
     if (!projectId) return;
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
       if (baseList.includes(projectId)) return prev;
       return { ...prev, selectedProjectIds: [...baseList, projectId] };
@@ -329,7 +374,7 @@ export function QuarterlyReportView({
   };
 
   const removeProjectFromReport = (proj: ProjectRecord, candidateIds: string[]) => {
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
       return {
         ...prev,
@@ -338,22 +383,22 @@ export function QuarterlyReportView({
     });
     notify(
       'info',
-      'ลบแถบโครงการออกจากรายงานผู้บริหารแล้ว',
-      `ซ่อน "${proj.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
+      `ลบแถบโครงการออกจาก${activeQuarterLabelText}แล้ว`,
+      `ซ่อน "${proj.name}" เฉพาะ${activeQuarterLabelText}ในหน้ารายงานนี้ (ไม่กระทบไตรมาสอื่นและข้อมูลจริงในระบบ)`
     );
   };
 
   const selectAllProjects = () => {
-    setReportSelection((prev) => ({ ...prev, selectedProjectIds: null }));
-    notify('success', 'แสดงโครงการทั้งหมดในรายงานแล้ว');
+    updateCurrentQuarterSelection((prev) => ({ ...prev, selectedProjectIds: null }));
+    notify('success', `แสดงโครงการทั้งหมดใน${activeQuarterLabelText}แล้ว`);
   };
 
   const clearAllProjects = () => {
-    setReportSelection((prev) => ({ ...prev, selectedProjectIds: [] }));
+    updateCurrentQuarterSelection((prev) => ({ ...prev, selectedProjectIds: [] }));
   };
 
   const toggleActivitySelection = (activityId: string, candidateIds: string[]) => {
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
       const exists = baseList.includes(activityId);
       const next = exists ? baseList.filter((id) => id !== activityId) : [...baseList, activityId];
@@ -363,7 +408,7 @@ export function QuarterlyReportView({
 
   const addSingleActivityToReport = (activityId: string, candidateIds: string[]) => {
     if (!activityId) return;
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
       if (baseList.includes(activityId)) return prev;
       return { ...prev, selectedActivityIds: [...baseList, activityId] };
@@ -371,7 +416,7 @@ export function QuarterlyReportView({
   };
 
   const removeActivityFromReport = (act: ActivityRecord, candidateIds: string[]) => {
-    setReportSelection((prev) => {
+    updateCurrentQuarterSelection((prev) => {
       const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
       return {
         ...prev,
@@ -380,18 +425,18 @@ export function QuarterlyReportView({
     });
     notify(
       'info',
-      'ลบแถบกิจกรรมย่อยออกจากรายงานผู้บริหารแล้ว',
-      `ซ่อน "${act.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
+      `ลบแถบกิจกรรมย่อยออกจาก${activeQuarterLabelText}แล้ว`,
+      `ซ่อน "${act.name}" เฉพาะ${activeQuarterLabelText}ในหน้ารายงานนี้ (ไม่กระทบไตรมาสอื่นและข้อมูลจริงในระบบ)`
     );
   };
 
   const selectAllActivities = () => {
-    setReportSelection((prev) => ({ ...prev, selectedActivityIds: null }));
-    notify('success', 'แสดงกิจกรรมย่อยทั้งหมดในรายงานแล้ว');
+    updateCurrentQuarterSelection((prev) => ({ ...prev, selectedActivityIds: null }));
+    notify('success', `แสดงกิจกรรมย่อยทั้งหมดใน${activeQuarterLabelText}แล้ว`);
   };
 
   const clearAllActivities = () => {
-    setReportSelection((prev) => ({ ...prev, selectedActivityIds: [] }));
+    updateCurrentQuarterSelection((prev) => ({ ...prev, selectedActivityIds: [] }));
   };
 
   const loadData = async (silent = false) => {
@@ -539,7 +584,7 @@ export function QuarterlyReportView({
     }
 
     return (qKey: QuarterKey) => {
-      // 1. Candidate Projects for this quarter
+      // 1. Candidate Projects strictly matching this quarter's period/records
       const candidateProjectRows: ReportProjectRow[] = [];
       for (const proj of baseProjects) {
         const effFy = fiscalYear || proj.fiscalYear;
@@ -548,31 +593,37 @@ export function QuarterlyReportView({
         const projProgs = progByProject.get(proj.projectId) || [];
 
         const projScheduleHit = doesRangeOverlapQuarter(proj.startDate, proj.endDate, qKey, effFy);
-        const projExpInQuarter = projExps.filter((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear));
-        const projProgInQuarter = projProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear));
+        const projExpInQuarter = projExps.filter((e) => doesDateMatchQuarter(e.date, qKey, effFy));
+        const projProgInQuarter = projProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, effFy));
         const quarterActHits = projActs.filter((act) => {
           const actExps = expByActivity.get(act.activityId) || [];
           const actProgs = progByActivity.get(act.activityId) || [];
           return (
             doesRangeOverlapQuarter(act.startDate, act.endDate, qKey, effFy) ||
-            actExps.some((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear)) ||
-            actProgs.some((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear))
+            actExps.some((e) => doesDateMatchQuarter(e.date, qKey, effFy)) ||
+            actProgs.some((pr) => doesDateMatchQuarter(pr.reportDate, qKey, effFy))
           );
         });
 
         if (
           qKey === 'ALL' ||
           projScheduleHit ||
-          quarterActHits.length > 0 ||
           projExpInQuarter.length > 0 ||
           projProgInQuarter.length > 0
         ) {
           const pQuarterSpent = projExpInQuarter.reduce((s, e) => s + Number(e.amount || 0), 0);
-          const relevantProgs = qKey === 'ALL' ? projProgs : projProgInQuarter.length > 0 ? projProgInQuarter : projProgs;
+          const pCumulativeSpent =
+            qKey === 'ALL' && !fiscalYear
+              ? Number(proj.spentAmount || 0)
+              : projExps
+                  .filter((e) => doesDateMatchUpToQuarter(e.date, qKey, effFy))
+                  .reduce((s, e) => s + Number(e.amount || 0), 0);
+          const relevantProgs = qKey === 'ALL' ? projProgs : projProgInQuarter;
           const problemEntry = relevantProgs.find((pr) => pr.problem && pr.problem.trim());
           candidateProjectRows.push({
             project: proj,
             quarterSpent: pQuarterSpent,
+            cumulativeSpent: pCumulativeSpent,
             totalActivityCount: projActs.length,
             quarterActivityCount: quarterActHits.length,
             quarterProgressCount: projProgInQuarter.length,
@@ -583,7 +634,7 @@ export function QuarterlyReportView({
         }
       }
 
-      // 2. Candidate Sub-Activities for this quarter (completely independent of selected Projects)
+      // 2. Candidate Sub-Activities strictly matching this quarter's period/records
       const candidateActivityRows: ReportActivityRow[] = [];
       for (const act of baseActivities) {
         const parent = projectById.get(act.projectId);
@@ -592,12 +643,17 @@ export function QuarterlyReportView({
         const actProgs = progByActivity.get(act.activityId) || [];
 
         const actScheduleHit = doesRangeOverlapQuarter(act.startDate, act.endDate, qKey, effFy);
-        const actExpInQuarter = actExps.filter((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear));
-        const actProgInQuarter = actProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear));
+        const actExpInQuarter = actExps.filter((e) => doesDateMatchQuarter(e.date, qKey, effFy));
+        const actProgInQuarter = actProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, effFy));
 
         if (qKey === 'ALL' || actScheduleHit || actExpInQuarter.length > 0 || actProgInQuarter.length > 0) {
           const actQuarterSpent = actExpInQuarter.reduce((s, e) => s + Number(e.amount || 0), 0);
-          const actCumSpent = Number(act.spentAmount ?? actExps.reduce((s, e) => s + Number(e.amount || 0), 0));
+          const actCumSpent =
+            qKey === 'ALL' && !fiscalYear
+              ? Number(act.spentAmount ?? actExps.reduce((s, e) => s + Number(e.amount || 0), 0))
+              : actExps
+                  .filter((e) => doesDateMatchUpToQuarter(e.date, qKey, effFy))
+                  .reduce((s, e) => s + Number(e.amount || 0), 0);
           const endDt = parseDateSafe(act.endDate);
           const actDelayed =
             Boolean(endDt && endDt.getTime() < todayMs) &&
@@ -605,7 +661,7 @@ export function QuarterlyReportView({
             act.progressPercent < 100 &&
             act.status !== 'ระงับ/ชะลอ';
 
-          const relevantProgs = qKey === 'ALL' ? actProgs : actProgInQuarter.length > 0 ? actProgInQuarter : actProgs;
+          const relevantProgs = qKey === 'ALL' ? actProgs : actProgInQuarter;
           const latestActProg = relevantProgs[0];
           const problemEntry = relevantProgs.find((pr) => pr.problem && pr.problem.trim());
 
@@ -627,18 +683,24 @@ export function QuarterlyReportView({
         }
       }
 
-      // 3. Apply Independent Individual User Selection
+      // 3. Apply THIS quarter's own independent selection (completely isolated from other quarters)
+      const qSelection = reportSelectionByQuarter[qKey];
+      const qSelectedProjectSet =
+        qSelection.selectedProjectIds === null ? null : new Set(qSelection.selectedProjectIds);
+      const qSelectedActivitySet =
+        qSelection.selectedActivityIds === null ? null : new Set(qSelection.selectedActivityIds);
+
       const projectRows =
-        selectedProjectSet === null
+        qSelectedProjectSet === null
           ? candidateProjectRows
-          : candidateProjectRows.filter((r) => selectedProjectSet.has(r.project.projectId));
+          : candidateProjectRows.filter((r) => qSelectedProjectSet.has(r.project.projectId));
 
       const activityRows =
-        selectedActivitySet === null
+        qSelectedActivitySet === null
           ? candidateActivityRows
-          : candidateActivityRows.filter((a) => selectedActivitySet.has(a.activityId));
+          : candidateActivityRows.filter((a) => qSelectedActivitySet.has(a.activityId));
 
-      // 4. Compute Executive KPI Metrics from selected Projects & selected Activities
+      // 4. Compute Executive KPI Metrics from selected Projects & selected Activities for this quarter
       const totalProjects = projectRows.length;
       const totalActivities = activityRows.length;
       const completedActivities = activityRows.filter(
@@ -652,7 +714,7 @@ export function QuarterlyReportView({
       // Combine budget from both selected Projects and selected Sub-Activities
       const effectiveBudget = totalProjectBudget + totalPlannedActivityBudget;
 
-      // Deduplicate expenses belonging to selected Projects and/or selected Sub-Activities
+      // Deduplicate expenses belonging to selected Projects and/or selected Sub-Activities scoped to quarter period
       const rowProjIdSet = new Set(projectRows.map((r) => r.project.projectId));
       const rowActIdSet = new Set(activityRows.map((a) => a.activityId));
       let quarterSpent = 0;
@@ -661,9 +723,15 @@ export function QuarterlyReportView({
         const inSelectedProj = rowProjIdSet.has(e.projectId);
         const inSelectedAct = Boolean(e.activityId && rowActIdSet.has(e.activityId));
         if (!inSelectedProj && !inSelectedAct) continue;
+        const expParent = projectById.get(e.projectId);
+        const effFyExp = fiscalYear || expParent?.fiscalYear || '';
         const amt = Number(e.amount || 0);
-        cumulativeSpent += amt;
-        if (doesDateMatchQuarter(e.date, qKey, fiscalYear)) {
+        if (qKey === 'ALL' && !fiscalYear) {
+          cumulativeSpent += amt;
+        } else if (doesDateMatchUpToQuarter(e.date, qKey, effFyExp)) {
+          cumulativeSpent += amt;
+        }
+        if (doesDateMatchQuarter(e.date, qKey, effFyExp)) {
           quarterSpent += amt;
         }
       }
@@ -686,7 +754,7 @@ export function QuarterlyReportView({
       const activityCompletionRate =
         totalActivities > 0 ? Math.round((completedActivities / totalActivities) * 1000) / 10 : 0;
 
-      // Problems from both selected projects and selected sub-activities (deduplicated)
+      // Problems from both selected projects and selected sub-activities strictly within this quarter
       const problemsMap = new Map<
         string,
         {
@@ -763,8 +831,7 @@ export function QuarterlyReportView({
     projectById,
     fiscalYear,
     todayMs,
-    selectedProjectSet,
-    selectedActivitySet,
+    reportSelectionByQuarter,
   ]);
 
   const quarterlyComparison = useMemo(
@@ -925,10 +992,15 @@ export function QuarterlyReportView({
       const inSelectedAct = Boolean(e.activityId && selectedActivityIdSet.has(e.activityId));
       if (!inSelectedProj && !inSelectedAct) continue;
       const parent = projectById.get(e.projectId);
+      const effFyExp = fiscalYear || parent?.fiscalYear || '';
       const entry = ensureDept(parent?.departmentId || 'OTHER', parent?.departmentName || 'ไม่ระบุกลุ่มงาน');
       const amt = Number(e.amount || 0);
-      entry.cumulativeSpent += amt;
-      if (doesDateMatchQuarter(e.date, selectedQuarter, fiscalYear)) {
+      if (selectedQuarter === 'ALL' && !fiscalYear) {
+        entry.cumulativeSpent += amt;
+      } else if (doesDateMatchUpToQuarter(e.date, selectedQuarter, effFyExp)) {
+        entry.cumulativeSpent += amt;
+      }
+      if (doesDateMatchQuarter(e.date, selectedQuarter, effFyExp)) {
         entry.quarterSpent += amt;
       }
     }
@@ -1107,7 +1179,7 @@ export function QuarterlyReportView({
         p.endDate,
         String(p.budget || 0),
         String(row.quarterSpent),
-        String(p.spentAmount || 0),
+        String(row.cumulativeSpent),
         String(p.progressPercent || 0),
         p.isDelayed ? 'ล่าช้า' : p.status,
       ]);
@@ -1206,7 +1278,7 @@ export function QuarterlyReportView({
             <div className="flex flex-wrap gap-1.5 p-1.5 rounded-2xl bg-[#FAF8F2] border border-[#DFD9C8]">
               <button
                 type="button"
-                onClick={() => setSelectedQuarter('ALL')}
+                onClick={() => handleSelectQuarter('ALL')}
                 className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-mitr font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   selectedQuarter === 'ALL'
                     ? 'bg-[#1C2B4F] text-[#F3F0E6] shadow-sm'
@@ -1221,7 +1293,7 @@ export function QuarterlyReportView({
                   <button
                     key={q.key}
                     type="button"
-                    onClick={() => setSelectedQuarter(q.key)}
+                    onClick={() => handleSelectQuarter(q.key)}
                     className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-mitr font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
                         ? 'bg-[#F26B1D] text-white shadow-sm'
@@ -1419,7 +1491,7 @@ export function QuarterlyReportView({
                     <button
                       key={meta.key}
                       type="button"
-                      onClick={() => setSelectedQuarter(meta.key)}
+                      onClick={() => handleSelectQuarter(meta.key)}
                       className={`text-left rounded-2xl border p-4 transition-colors cursor-pointer space-y-3 ${
                         isActive
                           ? 'bg-[#FAF8F2] border-[#1C2B4F] ring-1 ring-[#1C2B4F]'
@@ -1473,7 +1545,10 @@ export function QuarterlyReportView({
                           </div>
                         </div>
                         <p className="text-[11px] text-[#515D7D] tabular-nums">
-                          เป้าเบิกจ่ายสะสมไตรมาส: {meta.targetDisbursementPct}% · ล่าช้า {metrics.delayedActivities} กิจกรรม
+                          เป้าสะสม: {meta.targetDisbursementPct}% · ล่าช้า {metrics.delayedActivities} กิจกรรม
+                          {(reportSelectionByQuarter[meta.key].selectedProjectIds !== null ||
+                            reportSelectionByQuarter[meta.key].selectedActivityIds !== null) &&
+                            ' · เลือกเฉพาะราย'}
                         </p>
                       </div>
                     </button>
@@ -1664,16 +1739,18 @@ export function QuarterlyReportView({
                   <div className="flex flex-wrap items-center gap-2">
                     <FolderKanban className="w-4 h-4 text-[#1C2B4F]" />
                     <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
-                      ส่วนที่ 1: รายการโครงการสำหรับรายงานผู้บริหาร ({activeData.metrics.totalProjects}/{activeData.candidateProjectRows.length} โครงการ)
+                      ส่วนที่ 1: รายการโครงการสำหรับรายงานผู้บริหาร —{' '}
+                      {activeQuarterMeta ? activeQuarterMeta.label : 'ทั้งปีงบประมาณ'} (
+                      {activeData.metrics.totalProjects}/{activeData.candidateProjectRows.length} โครงการ)
                     </h3>
                   </div>
                   <p className="text-xs text-[#515D7D] mt-0.5">
-                    เลือกเฉพาะรายโครงการที่ต้องการนำเสนอ · การเลือกหรือกดปุ่ม “ลบแถบ” มีผลเฉพาะหน้ารายงานนี้ ข้อมูลจริงในระบบยังคงบันทึกอยู่
+                    แสดงโครงการที่มีระยะเวลาหรือรายการใน{activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'} · การเลือกหรือกด “ลบแถบ” เฉพาะสำหรับ{activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'} ไม่กระทบไตรมาสอื่น
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 no-print">
-                  {reportSelection.selectedProjectIds !== null && (
+                  {activeSelection.selectedProjectIds !== null && (
                     <button
                       type="button"
                       onClick={selectAllProjects}
@@ -1802,7 +1879,7 @@ export function QuarterlyReportView({
                       ? 'ติ๊กเลือกโครงการเฉพาะรายจากตัวเลือกด้านบน หรือกดปุ่มแสดงโครงการทั้งหมด'
                       : 'ลองเปลี่ยนตัวกรองไตรมาส ปีงบประมาณ หรือเลือก “ทั้งหมด (4 ไตรมาส)”'}
                   </p>
-                  {reportSelection.selectedProjectIds !== null && activeData.candidateProjectRows.length > 0 && (
+                  {activeSelection.selectedProjectIds !== null && activeData.candidateProjectRows.length > 0 && (
                     <button
                       type="button"
                       onClick={selectAllProjects}
@@ -1866,7 +1943,7 @@ export function QuarterlyReportView({
                               {formatCurrency(row.quarterSpent)}
                             </td>
                             <td className="py-3 px-3 text-right text-[#1C2B4F]">
-                              {formatCurrency(p.spentAmount)}
+                              {formatCurrency(row.cumulativeSpent)}
                             </td>
                             <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1C2B4F]">
                               {p.progressPercent}%
@@ -1901,16 +1978,18 @@ export function QuarterlyReportView({
                   <div className="flex flex-wrap items-center gap-2">
                     <ListChecks className="w-4 h-4 text-[#1E7E62]" />
                     <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
-                      ส่วนที่ 2: รายการกิจกรรมย่อยสำหรับรายงานผู้บริหาร ({activeData.metrics.totalActivities}/{activeData.candidateActivityRows.length} กิจกรรม)
+                      ส่วนที่ 2: รายการกิจกรรมย่อยสำหรับรายงานผู้บริหาร —{' '}
+                      {activeQuarterMeta ? activeQuarterMeta.label : 'ทั้งปีงบประมาณ'} (
+                      {activeData.metrics.totalActivities}/{activeData.candidateActivityRows.length} กิจกรรม)
                     </h3>
                   </div>
                   <p className="text-xs text-[#515D7D] mt-0.5">
-                    เลือกเฉพาะรายกิจกรรมย่อยได้อิสระ แยกคนละส่วนกับตารางโครงการ · การเลือกหรือกดปุ่ม “ลบแถบ” มีผลเฉพาะหน้ารายงานนี้เท่านั้น
+                    แสดงกิจกรรมย่อยที่มีระยะเวลาหรือรายการใน{activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'} · เลือกแยกคนละส่วนกับโครงการและแยกอิสระเฉพาะ{activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'} ไม่กระทบไตรมาสอื่น
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 no-print">
-                  {reportSelection.selectedActivityIds !== null && (
+                  {activeSelection.selectedActivityIds !== null && (
                     <button
                       type="button"
                       onClick={selectAllActivities}
@@ -2054,7 +2133,7 @@ export function QuarterlyReportView({
                       ? 'ติ๊กเลือกกิจกรรมย่อยเฉพาะรายจากตัวเลือกด้านบน หรือกดปุ่มแสดงกิจกรรมย่อยทั้งหมด'
                       : 'ลองเปลี่ยนตัวกรองไตรมาส ปีงบประมาณ หรือเลือก “ทั้งหมด (4 ไตรมาส)”'}
                   </p>
-                  {reportSelection.selectedActivityIds !== null && activeData.candidateActivityRows.length > 0 && (
+                  {activeSelection.selectedActivityIds !== null && activeData.candidateActivityRows.length > 0 && (
                     <button
                       type="button"
                       onClick={selectAllActivities}
