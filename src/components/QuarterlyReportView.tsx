@@ -649,16 +649,24 @@ export function QuarterlyReportView({
       const totalProjectBudget = projectRows.reduce((s, r) => s + Number(r.project.budget || 0), 0);
       const totalPlannedActivityBudget = activityRows.reduce((s, a) => s + Number(a.budget || 0), 0);
 
-      const projectQuarterSpent = projectRows.reduce((s, r) => s + r.quarterSpent, 0);
-      const activityQuarterSpent = activityRows.reduce((s, a) => s + a.quarterSpent, 0);
-      const projectCumulativeSpent = projectRows.reduce((s, r) => s + Number(r.project.spentAmount || 0), 0);
-      const activityCumulativeSpent = activityRows.reduce((s, a) => s + a.cumulativeSpent, 0);
+      // Combine budget from both selected Projects and selected Sub-Activities
+      const effectiveBudget = totalProjectBudget + totalPlannedActivityBudget;
 
-      // Avoid double counting when both projects and activities exist; fall back cleanly to activities if user cleared all projects
-      const usingActivityBudgetFallback = totalProjects === 0 && totalActivities > 0;
-      const effectiveBudget = usingActivityBudgetFallback ? totalPlannedActivityBudget : totalProjectBudget;
-      const quarterSpent = usingActivityBudgetFallback ? activityQuarterSpent : projectQuarterSpent;
-      const cumulativeSpent = usingActivityBudgetFallback ? activityCumulativeSpent : projectCumulativeSpent;
+      // Deduplicate expenses belonging to selected Projects and/or selected Sub-Activities
+      const rowProjIdSet = new Set(projectRows.map((r) => r.project.projectId));
+      const rowActIdSet = new Set(activityRows.map((a) => a.activityId));
+      let quarterSpent = 0;
+      let cumulativeSpent = 0;
+      for (const e of expenses) {
+        const inSelectedProj = rowProjIdSet.has(e.projectId);
+        const inSelectedAct = Boolean(e.activityId && rowActIdSet.has(e.activityId));
+        if (!inSelectedProj && !inSelectedAct) continue;
+        const amt = Number(e.amount || 0);
+        cumulativeSpent += amt;
+        if (doesDateMatchQuarter(e.date, qKey, fiscalYear)) {
+          quarterSpent += amt;
+        }
+      }
 
       const projectProgressSum = projectRows.reduce((s, r) => s + Number(r.project.progressPercent || 0), 0);
       const activityProgressSum = activityRows.reduce((s, a) => s + Number(a.progressPercent || 0), 0);
@@ -731,7 +739,6 @@ export function QuarterlyReportView({
           totalProjectBudget,
           totalPlannedActivityBudget,
           effectiveBudget,
-          usingActivityBudgetFallback,
           quarterSpent,
           cumulativeSpent,
           remainingBudget: Math.max(0, effectiveBudget - cumulativeSpent),
@@ -837,7 +844,7 @@ export function QuarterlyReportView({
     });
   }, [activeData.candidateActivityRows, activityPickerSearch, activityPickerProjectId]);
 
-  // Group / Department Breakdown for Active Quarter (reflects independent Project & Activity selections)
+  // Group / Department Breakdown for Active Quarter (combines selected Project & Sub-Activity budgets)
   const groupBreakdown = useMemo(() => {
     const map = new Map<
       string,
@@ -849,10 +856,8 @@ export function QuarterlyReportView({
         completedActivities: number;
         projectBudget: number;
         activityBudget: number;
-        projectQuarterSpent: number;
-        activityQuarterSpent: number;
-        projectCumulativeSpent: number;
-        activityCumulativeSpent: number;
+        quarterSpent: number;
+        cumulativeSpent: number;
         projectProgressSum: number;
         activityProgressSum: number;
         delayedCount: number;
@@ -868,10 +873,8 @@ export function QuarterlyReportView({
         completedActivities: 0,
         projectBudget: 0,
         activityBudget: 0,
-        projectQuarterSpent: 0,
-        activityQuarterSpent: 0,
-        projectCumulativeSpent: 0,
-        activityCumulativeSpent: 0,
+        quarterSpent: 0,
+        cumulativeSpent: 0,
         projectProgressSum: 0,
         activityProgressSum: 0,
         delayedCount: 0,
@@ -889,10 +892,8 @@ export function QuarterlyReportView({
         completedActivities: 0,
         projectBudget: 0,
         activityBudget: 0,
-        projectQuarterSpent: 0,
-        activityQuarterSpent: 0,
-        projectCumulativeSpent: 0,
-        activityCumulativeSpent: 0,
+        quarterSpent: 0,
+        cumulativeSpent: 0,
         projectProgressSum: 0,
         activityProgressSum: 0,
         delayedCount: 0,
@@ -906,8 +907,6 @@ export function QuarterlyReportView({
       const entry = ensureDept(p.departmentId || 'OTHER', p.departmentName || 'ไม่ระบุกลุ่มงาน');
       entry.projects += 1;
       entry.projectBudget += Number(p.budget || 0);
-      entry.projectQuarterSpent += row.quarterSpent;
-      entry.projectCumulativeSpent += Number(p.spentAmount || 0);
       entry.projectProgressSum += Number(p.progressPercent || 0);
       if (p.isDelayed) entry.delayedCount += 1;
     }
@@ -917,24 +916,31 @@ export function QuarterlyReportView({
       entry.activities += 1;
       if (act.status === 'เสร็จสิ้น' || act.progressPercent >= 100) entry.completedActivities += 1;
       entry.activityBudget += Number(act.budget || 0);
-      entry.activityQuarterSpent += act.quarterSpent;
-      entry.activityCumulativeSpent += act.cumulativeSpent;
       entry.activityProgressSum += Number(act.progressPercent || 0);
       if (act.isDelayed) entry.delayedCount += 1;
+    }
+
+    for (const e of expenses) {
+      const inSelectedProj = selectedProjectIdSet.has(e.projectId);
+      const inSelectedAct = Boolean(e.activityId && selectedActivityIdSet.has(e.activityId));
+      if (!inSelectedProj && !inSelectedAct) continue;
+      const parent = projectById.get(e.projectId);
+      const entry = ensureDept(parent?.departmentId || 'OTHER', parent?.departmentName || 'ไม่ระบุกลุ่มงาน');
+      const amt = Number(e.amount || 0);
+      entry.cumulativeSpent += amt;
+      if (doesDateMatchQuarter(e.date, selectedQuarter, fiscalYear)) {
+        entry.quarterSpent += amt;
+      }
     }
 
     return Array.from(map.values())
       .filter((g) => g.projects > 0 || g.activities > 0)
       .map((g) => {
-        const budget = g.projects > 0 ? g.projectBudget : g.activityBudget;
-        const quarterSpent = g.projects > 0 ? g.projectQuarterSpent : g.activityQuarterSpent;
-        const cumulativeSpent = g.projects > 0 ? g.projectCumulativeSpent : g.activityCumulativeSpent;
+        const budget = g.projectBudget + g.activityBudget;
         return {
           ...g,
           budget,
-          quarterSpent,
-          cumulativeSpent,
-          spentPct: budget > 0 ? Math.round((cumulativeSpent / budget) * 1000) / 10 : 0,
+          spentPct: budget > 0 ? Math.round((g.cumulativeSpent / budget) * 1000) / 10 : 0,
           avgProjectProg: g.projects > 0 ? Math.round((g.projectProgressSum / g.projects) * 10) / 10 : 0,
           avgActivityProg:
             g.activities > 0
@@ -945,7 +951,17 @@ export function QuarterlyReportView({
         };
       })
       .sort((a, b) => b.budget - a.budget);
-  }, [activeData.projectRows, activeData.activityRows, departments]);
+  }, [
+    activeData.projectRows,
+    activeData.activityRows,
+    departments,
+    expenses,
+    selectedProjectIdSet,
+    selectedActivityIdSet,
+    projectById,
+    selectedQuarter,
+    fiscalYear,
+  ]);
 
   // Executive Analytical Summary (Dynamic, grounded directly in selected Projects & Sub-Activities)
   const executiveAnalysis = useMemo(() => {
@@ -994,9 +1010,7 @@ export function QuarterlyReportView({
           ? `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อยู่ ${Math.abs(diffFromTarget).toFixed(1)} จุด ควรเร่งรัดการเบิกจ่าย`
           : `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อย่างมีนัยสำคัญ (${Math.abs(diffFromTarget).toFixed(1)} จุด) ควรติดตามเร่งด่วน`;
 
-    const budgetScopeLabel = m.usingActivityBudgetFallback
-      ? `งบกิจกรรมย่อยที่คัดเลือกรวม ${formatCurrency(m.effectiveBudget)} บาท`
-      : `งบประมาณโครงการที่คัดเลือกรวม ${formatCurrency(m.totalProjectBudget)} บาท (งบกิจกรรมย่อยที่คัดเลือก ${formatCurrency(m.totalPlannedActivityBudget)} บาท)`;
+    const budgetScopeLabel = `งบประมาณรวมเฉพาะที่คัดเลือก ${formatCurrency(m.effectiveBudget)} บาท (งบโครงการ ${formatCurrency(m.totalProjectBudget)} บาท + งบกิจกรรมย่อย ${formatCurrency(m.totalPlannedActivityBudget)} บาท)`;
 
     const budgetNarrative = `${budgetScopeLabel} มีการเบิกจ่ายจริงเฉพาะในไตรมาสนี้ ${formatCurrency(m.quarterSpent)} บาท (${m.quarterSpentPercent}%) และเบิกจ่ายสะสมรวม ${formatCurrency(m.cumulativeSpent)} บาท (${m.spentPercent}%) คงเหลือ ${formatCurrency(m.remainingBudget)} บาท — ${budgetPaceText}`;
 
@@ -1339,18 +1353,14 @@ export function QuarterlyReportView({
 
               <div className="pastel-card p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs text-[#515D7D]">
-                  <span>
-                    {activeData.metrics.usingActivityBudgetFallback
-                      ? 'เบิกจ่ายกิจกรรมย่อยที่เลือก'
-                      : 'การเบิกจ่ายในไตรมาส / สะสมรวม'}
-                  </span>
+                  <span>งบรวมที่เลือก · เบิกจ่ายไตรมาส</span>
                   <Wallet className="w-4 h-4 text-[#F26B1D]" />
                 </div>
                 <p className="font-mitr font-semibold text-2xl text-[#F26B1D] tabular-nums">
-                  {formatCurrency(activeData.metrics.quarterSpent)} บ.
+                  {formatCurrency(activeData.metrics.effectiveBudget)} บ.
                 </p>
                 <p className="text-xs text-[#515D7D] tabular-nums">
-                  สะสม {formatCurrency(activeData.metrics.cumulativeSpent)} / {formatCurrency(activeData.metrics.effectiveBudget)} บ. ({activeData.metrics.spentPercent}%)
+                  โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม {formatCurrency(activeData.metrics.totalPlannedActivityBudget)} · เบิกไตรมาส {formatCurrency(activeData.metrics.quarterSpent)} บ. ({activeData.metrics.spentPercent}%)
                 </p>
               </div>
 
@@ -1431,7 +1441,7 @@ export function QuarterlyReportView({
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#515D7D]">งบประมาณรวม</span>
+                          <span className="text-[#515D7D]">งบรวม (โครงการ+กิจกรรม)</span>
                           <span className="font-medium text-[#1C2B4F]">
                             {formatCurrency(metrics.effectiveBudget)} บ.
                           </span>
@@ -2173,7 +2183,7 @@ export function QuarterlyReportView({
             {activeQuarterMeta ? activeQuarterMeta.label : 'สรุปรวม 4 ไตรมาส'}
           </h3>
           <p className="text-[11px] text-[#333] mt-0.5">
-            กลุ่มงาน: {selectedDeptName} · ผู้รับผิดชอบ: {responsibleFilter || 'ทั้งหมด'}
+            ระยะเวลา: {activeQuarterMeta ? activeQuarterMeta.monthsLabel : 'ตุลาคม – กันยายน (ทั้งปีงบประมาณ)'} · กลุ่มงาน: {selectedDeptName} · ผู้รับผิดชอบ: {responsibleFilter || 'ทั้งหมด'}
           </p>
         </div>
 
@@ -2192,10 +2202,13 @@ export function QuarterlyReportView({
                   {formatNumber(activeData.metrics.totalProjects)} โครงการ
                 </td>
                 <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                  งบประมาณรวมตามรายการที่เลือก
+                  งบรวม (โครงการ + กิจกรรมย่อย)
                 </td>
                 <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">
                   {formatCurrency(activeData.metrics.effectiveBudget)} บาท
+                  <span className="block text-[9.5px] font-normal text-[#444]">
+                    (โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม {formatCurrency(activeData.metrics.totalPlannedActivityBudget)})
+                  </span>
                 </td>
               </tr>
               <tr>
@@ -2268,8 +2281,9 @@ export function QuarterlyReportView({
             <thead>
               <tr className="bg-[#EFEFEA]">
                 <th className="border border-[#777] px-2 py-1 text-left">ไตรมาส</th>
+                <th className="border border-[#777] px-2 py-1 text-left">ระยะเวลา</th>
                 <th className="border border-[#777] px-2 py-1 text-center">โครงการ / กิจกรรมย่อย</th>
-                <th className="border border-[#777] px-2 py-1 text-right">งบประมาณ (บาท)</th>
+                <th className="border border-[#777] px-2 py-1 text-right">งบรวมที่เลือก (บาท)</th>
                 <th className="border border-[#777] px-2 py-1 text-right">เบิกจ่ายในไตรมาส (บาท)</th>
                 <th className="border border-[#777] px-2 py-1 text-center">ก้าวหน้าเฉลี่ยกิจกรรม</th>
                 <th className="border border-[#777] px-2 py-1 text-center">ล่าช้า</th>
@@ -2278,7 +2292,8 @@ export function QuarterlyReportView({
             <tbody>
               {quarterlyComparison.map(({ meta, metrics }) => (
                 <tr key={meta.key}>
-                  <td className="border border-[#777] px-2 py-1 font-semibold">{meta.label}</td>
+                  <td className="border border-[#777] px-2 py-1 font-semibold">{meta.shortLabel}</td>
+                  <td className="border border-[#777] px-2 py-1">{meta.monthsLabel}</td>
                   <td className="border border-[#777] px-2 py-1 text-center">
                     {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
                   </td>
@@ -2312,11 +2327,12 @@ export function QuarterlyReportView({
               <thead>
                 <tr className="bg-[#EFEFEA]">
                   <th className="border border-[#777] px-2 py-1 text-left">รหัส / ชื่อโครงการ</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-36">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">งบประมาณ</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาส</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-32">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-28">ระยะเวลา</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-20">งบประมาณ</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-20">เบิกจ่ายไตรมาส</th>
                   <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
-                  <th className="border border-[#777] px-2 py-1 text-center w-20">สถานะ</th>
+                  <th className="border border-[#777] px-2 py-1 text-center w-18">สถานะ</th>
                 </tr>
               </thead>
               <tbody>
@@ -2329,6 +2345,9 @@ export function QuarterlyReportView({
                       </td>
                       <td className="border border-[#777] px-2 py-1">
                         {p.departmentName} ({p.responsibleName})
+                      </td>
+                      <td className="border border-[#777] px-2 py-1">
+                        {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
                       </td>
                       <td className="border border-[#777] px-2 py-1 text-right">
                         {formatCurrency(p.budget)}
@@ -2362,11 +2381,12 @@ export function QuarterlyReportView({
               <thead>
                 <tr className="bg-[#EFEFEA]">
                   <th className="border border-[#777] px-2 py-1 text-left">กิจกรรมย่อย (โครงการ)</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-36">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">งบกิจกรรม</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาส</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-32">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-28">ระยะเวลา</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-20">งบกิจกรรม</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-20">เบิกจ่ายไตรมาส</th>
                   <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
-                  <th className="border border-[#777] px-2 py-1 text-center w-20">สถานะ</th>
+                  <th className="border border-[#777] px-2 py-1 text-center w-18">สถานะ</th>
                 </tr>
               </thead>
               <tbody>
@@ -2383,6 +2403,9 @@ export function QuarterlyReportView({
                     </td>
                     <td className="border border-[#777] px-2 py-1 text-[#222]">
                       {act.departmentName} ({act.responsibleName || '-'})
+                    </td>
+                    <td className="border border-[#777] px-2 py-1">
+                      {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
                     </td>
                     <td className="border border-[#777] px-2 py-1 text-right">
                       {formatCurrency(act.budget)}
