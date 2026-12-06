@@ -4,7 +4,7 @@ import {
   BarChart3,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Download,
   ExternalLink,
   FolderKanban,
@@ -12,6 +12,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Wallet,
 } from 'lucide-react';
@@ -197,24 +198,38 @@ function getCurrentFiscalQuarter(): Exclude<QuarterKey, 'ALL'> {
   return 'Q4';
 }
 
-interface LinkedActivityRow extends ActivityRecord {
+interface ReportProjectRow {
+  project: ProjectRecord;
+  quarterSpent: number;
+  totalActivityCount: number;
+  quarterActivityCount: number;
+  quarterProgressCount: number;
+  latestProblem: string;
+  latestSolution: string;
+  latestReportDate: string;
+}
+
+interface ReportActivityRow extends ActivityRecord {
+  projectName: string;
+  projectCode: string;
+  departmentId: string;
+  departmentName: string;
+  fiscalYear: string;
   quarterSpent: number;
   cumulativeSpent: number;
   isDelayed: boolean;
   latestNote?: string;
+  latestProblem: string;
+  latestSolution: string;
+  latestReportDate: string;
 }
 
-interface LinkedProjectRow {
-  project: ProjectRecord;
-  activities: LinkedActivityRow[];
-  totalActivityCount: number;
-  quarterSpent: number;
-  quarterProgressCount: number;
-  avgActivityProgress: number;
-  completedActivities: number;
-  delayedActivities: number;
-  latestProblem: string;
+interface ReportSelectionState {
+  selectedProjectIds: string[] | null;
+  selectedActivityIds: string[] | null;
 }
+
+const SELECTION_STORAGE_KEY = 'pms:quarterly_report_selection:v1';
 
 export function QuarterlyReportView({
   user,
@@ -245,77 +260,138 @@ export function QuarterlyReportView({
   const [departmentId, setDepartmentId] = useState<string>(user.role === 'head' ? user.departmentId : '');
   const [responsibleFilter, setResponsibleFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
-  const [collapsedProjectIds, setCollapsedProjectIds] = useState<Record<string, boolean>>({});
-  const [reportExclusions, setReportExclusions] = useState<{
-    projectIds: string[];
-    activityIds: string[];
-  }>(() => {
-    if (typeof window === 'undefined') return { projectIds: [], activityIds: [] };
+
+  // Independent per-section picker UI controls (no-print)
+  const [showProjectPicker, setShowProjectPicker] = useState<boolean>(true);
+  const [showActivityPicker, setShowActivityPicker] = useState<boolean>(true);
+  const [projectPickerSearch, setProjectPickerSearch] = useState<string>('');
+  const [activityPickerSearch, setActivityPickerSearch] = useState<string>('');
+  const [activityPickerProjectId, setActivityPickerProjectId] = useState<string>('');
+
+  const [reportSelection, setReportSelection] = useState<ReportSelectionState>(() => {
+    if (typeof window === 'undefined') {
+      return { selectedProjectIds: null, selectedActivityIds: null };
+    }
     try {
-      const raw = window.localStorage.getItem('pms:quarterly_report_exclusions:v1');
-      if (!raw) return { projectIds: [], activityIds: [] };
-      const parsed = JSON.parse(raw) as { projectIds?: unknown; activityIds?: unknown };
+      const raw = window.localStorage.getItem(SELECTION_STORAGE_KEY);
+      if (!raw) return { selectedProjectIds: null, selectedActivityIds: null };
+      const parsed = JSON.parse(raw) as {
+        selectedProjectIds?: unknown;
+        selectedActivityIds?: unknown;
+      };
       return {
-        projectIds: Array.isArray(parsed?.projectIds)
-          ? parsed.projectIds.filter((x): x is string => typeof x === 'string')
-          : [],
-        activityIds: Array.isArray(parsed?.activityIds)
-          ? parsed.activityIds.filter((x): x is string => typeof x === 'string')
-          : [],
+        selectedProjectIds: Array.isArray(parsed?.selectedProjectIds)
+          ? parsed.selectedProjectIds.filter((x): x is string => typeof x === 'string')
+          : null,
+        selectedActivityIds: Array.isArray(parsed?.selectedActivityIds)
+          ? parsed.selectedActivityIds.filter((x): x is string => typeof x === 'string')
+          : null,
       };
     } catch {
-      return { projectIds: [], activityIds: [] };
+      return { selectedProjectIds: null, selectedActivityIds: null };
     }
   });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      window.localStorage.setItem('pms:quarterly_report_exclusions:v1', JSON.stringify(reportExclusions));
+      window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(reportSelection));
     } catch {
       // ignore storage quota errors
     }
-  }, [reportExclusions]);
+  }, [reportSelection]);
 
-  const excludedProjectSet = useMemo(
-    () => new Set(reportExclusions.projectIds),
-    [reportExclusions.projectIds]
+  const selectedProjectSet = useMemo(
+    () => (reportSelection.selectedProjectIds === null ? null : new Set(reportSelection.selectedProjectIds)),
+    [reportSelection.selectedProjectIds]
   );
-  const excludedActivitySet = useMemo(
-    () => new Set(reportExclusions.activityIds),
-    [reportExclusions.activityIds]
+  const selectedActivitySet = useMemo(
+    () => (reportSelection.selectedActivityIds === null ? null : new Set(reportSelection.selectedActivityIds)),
+    [reportSelection.selectedActivityIds]
   );
-  const excludedCount = reportExclusions.projectIds.length + reportExclusions.activityIds.length;
 
-  const excludeProjectFromReport = (proj: ProjectRecord) => {
-    setReportExclusions((prev) =>
-      prev.projectIds.includes(proj.projectId)
-        ? prev
-        : { ...prev, projectIds: [...prev.projectIds, proj.projectId] }
-    );
+  const toggleProjectSelection = (projectId: string, candidateIds: string[]) => {
+    setReportSelection((prev) => {
+      const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
+      const exists = baseList.includes(projectId);
+      const next = exists ? baseList.filter((id) => id !== projectId) : [...baseList, projectId];
+      return { ...prev, selectedProjectIds: next };
+    });
+  };
+
+  const addSingleProjectToReport = (projectId: string, candidateIds: string[]) => {
+    if (!projectId) return;
+    setReportSelection((prev) => {
+      const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
+      if (baseList.includes(projectId)) return prev;
+      return { ...prev, selectedProjectIds: [...baseList, projectId] };
+    });
+  };
+
+  const removeProjectFromReport = (proj: ProjectRecord, candidateIds: string[]) => {
+    setReportSelection((prev) => {
+      const baseList = prev.selectedProjectIds === null ? candidateIds : prev.selectedProjectIds;
+      return {
+        ...prev,
+        selectedProjectIds: baseList.filter((id) => id !== proj.projectId),
+      };
+    });
     notify(
       'info',
-      'นำแถบโครงการออกจากรายงานผู้บริหารแล้ว',
+      'ลบแถบโครงการออกจากรายงานผู้บริหารแล้ว',
       `ซ่อน "${proj.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
     );
   };
 
-  const excludeActivityFromReport = (act: ActivityRecord) => {
-    setReportExclusions((prev) =>
-      prev.activityIds.includes(act.activityId)
-        ? prev
-        : { ...prev, activityIds: [...prev.activityIds, act.activityId] }
-    );
+  const selectAllProjects = () => {
+    setReportSelection((prev) => ({ ...prev, selectedProjectIds: null }));
+    notify('success', 'แสดงโครงการทั้งหมดในรายงานแล้ว');
+  };
+
+  const clearAllProjects = () => {
+    setReportSelection((prev) => ({ ...prev, selectedProjectIds: [] }));
+  };
+
+  const toggleActivitySelection = (activityId: string, candidateIds: string[]) => {
+    setReportSelection((prev) => {
+      const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
+      const exists = baseList.includes(activityId);
+      const next = exists ? baseList.filter((id) => id !== activityId) : [...baseList, activityId];
+      return { ...prev, selectedActivityIds: next };
+    });
+  };
+
+  const addSingleActivityToReport = (activityId: string, candidateIds: string[]) => {
+    if (!activityId) return;
+    setReportSelection((prev) => {
+      const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
+      if (baseList.includes(activityId)) return prev;
+      return { ...prev, selectedActivityIds: [...baseList, activityId] };
+    });
+  };
+
+  const removeActivityFromReport = (act: ActivityRecord, candidateIds: string[]) => {
+    setReportSelection((prev) => {
+      const baseList = prev.selectedActivityIds === null ? candidateIds : prev.selectedActivityIds;
+      return {
+        ...prev,
+        selectedActivityIds: baseList.filter((id) => id !== act.activityId),
+      };
+    });
     notify(
       'info',
-      'นำแถบกิจกรรมย่อยออกจากรายงานผู้บริหารแล้ว',
+      'ลบแถบกิจกรรมย่อยออกจากรายงานผู้บริหารแล้ว',
       `ซ่อน "${act.name}" เฉพาะหน้ารายงานรายไตรมาส (ข้อมูลจริงในระบบยังคงบันทึกอยู่)`
     );
   };
 
-  const restoreAllReportRows = () => {
-    setReportExclusions({ projectIds: [], activityIds: [] });
-    notify('success', 'กู้คืนรายการในรายงานรายไตรมาสทั้งหมดแล้ว');
+  const selectAllActivities = () => {
+    setReportSelection((prev) => ({ ...prev, selectedActivityIds: null }));
+    notify('success', 'แสดงกิจกรรมย่อยทั้งหมดในรายงานแล้ว');
+  };
+
+  const clearAllActivities = () => {
+    setReportSelection((prev) => ({ ...prev, selectedActivityIds: [] }));
   };
 
   const loadData = async (silent = false) => {
@@ -372,37 +448,54 @@ export function QuarterlyReportView({
     return Array.from(set);
   }, [projects, activities]);
 
-  // Base projects filtered by fiscalYear, departmentId, responsibleFilter, search (independent of quarter for 4-quarter matrix)
+  const projectById = useMemo(() => {
+    const map = new Map<string, ProjectRecord>();
+    for (const p of projects) map.set(p.projectId, p);
+    return map;
+  }, [projects]);
+
+  // Independent filtered candidate Projects (before quarter & individual selection)
   const baseProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((p) => {
       if (fiscalYear && p.fiscalYear !== fiscalYear) return false;
       if (departmentId && p.departmentId !== departmentId) return false;
-      if (responsibleFilter) {
-        const projMatch = p.responsibleName === responsibleFilter;
-        const actMatch = activities.some(
-          (a) => a.projectId === p.projectId && a.responsibleName === responsibleFilter
-        );
-        if (!projMatch && !actMatch) return false;
-      }
+      if (responsibleFilter && p.responsibleName !== responsibleFilter) return false;
       if (q) {
         const projHit =
           p.name.toLowerCase().includes(q) ||
           p.projectCode.toLowerCase().includes(q) ||
           (p.departmentName || '').toLowerCase().includes(q) ||
           p.responsibleName.toLowerCase().includes(q);
-        const actHit = activities.some(
-          (a) =>
-            a.projectId === p.projectId &&
-            (a.name.toLowerCase().includes(q) ||
-              (a.activityCode || '').toLowerCase().includes(q) ||
-              (a.responsibleName || '').toLowerCase().includes(q))
-        );
-        if (!projHit && !actHit) return false;
+        if (!projHit) return false;
       }
       return true;
     });
-  }, [projects, activities, fiscalYear, departmentId, responsibleFilter, search]);
+  }, [projects, fiscalYear, departmentId, responsibleFilter, search]);
+
+  // Independent filtered candidate Sub-Activities (before quarter & individual selection)
+  const baseActivities = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activities.filter((a) => {
+      const parent = projectById.get(a.projectId);
+      if (fiscalYear && parent?.fiscalYear !== fiscalYear) return false;
+      if (departmentId && parent?.departmentId !== departmentId) return false;
+      if (responsibleFilter) {
+        const actResp = a.responsibleName || parent?.responsibleName || '';
+        if (actResp !== responsibleFilter) return false;
+      }
+      if (q) {
+        const actHit =
+          a.name.toLowerCase().includes(q) ||
+          (a.activityCode || '').toLowerCase().includes(q) ||
+          (a.responsibleName || '').toLowerCase().includes(q) ||
+          (parent?.name || '').toLowerCase().includes(q) ||
+          (parent?.projectCode || '').toLowerCase().includes(q);
+        if (!actHit) return false;
+      }
+      return true;
+    });
+  }, [activities, projectById, fiscalYear, departmentId, responsibleFilter, search]);
 
   const todayMs = useMemo(() => {
     const d = new Date();
@@ -410,7 +503,7 @@ export function QuarterlyReportView({
     return d.getTime();
   }, []);
 
-  // Helper that computes complete connected Project + Sub-Activity dataset for any quarter ('ALL' | 'Q1'..'Q4')
+  // Build completely decoupled candidate & selected datasets for Projects and Sub-Activities for any quarter
   const buildQuarterDataset = useMemo(() => {
     const actsByProject = new Map<string, ActivityRecord[]>();
     for (const a of activities) {
@@ -446,139 +539,190 @@ export function QuarterlyReportView({
     }
 
     return (qKey: QuarterKey) => {
-      const rows: LinkedProjectRow[] = [];
-      let totalProjects = 0;
-      let totalActivities = 0;
-      let completedActivities = 0;
-      let delayedActivities = 0;
-      let totalProjectBudget = 0;
-      let totalPlannedActivityBudget = 0;
-      let quarterSpent = 0;
-      let cumulativeSpent = 0;
-      let projectProgressSum = 0;
-      let activityProgressSum = 0;
-      let completedProjects = 0;
-      let delayedProjects = 0;
-      let dueSoonProjects = 0;
-      const problemsList: { projectId: string; projectName: string; activityName?: string; problem: string; solution: string; reportDate: string }[] = [];
-
+      // 1. Candidate Projects for this quarter
+      const candidateProjectRows: ReportProjectRow[] = [];
       for (const proj of baseProjects) {
-        if (excludedProjectSet.has(proj.projectId)) continue;
         const effFy = fiscalYear || proj.fiscalYear;
-        const projActs = (actsByProject.get(proj.projectId) || []).filter(
-          (a) =>
-            !excludedActivitySet.has(a.activityId) &&
-            (!responsibleFilter || a.responsibleName === responsibleFilter || proj.responsibleName === responsibleFilter)
-        );
+        const projActs = actsByProject.get(proj.projectId) || [];
         const projExps = expByProject.get(proj.projectId) || [];
         const projProgs = progByProject.get(proj.projectId) || [];
-
-        const matchedActs: LinkedActivityRow[] = [];
-        for (const act of projActs) {
-          const actExps = expByActivity.get(act.activityId) || [];
-          const actProgs = progByActivity.get(act.activityId) || [];
-
-          const actScheduleHit = doesRangeOverlapQuarter(act.startDate, act.endDate, qKey, effFy);
-          const actExpInQuarter = actExps.filter((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear));
-          const actProgInQuarter = actProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear));
-
-          if (qKey === 'ALL' || actScheduleHit || actExpInQuarter.length > 0 || actProgInQuarter.length > 0) {
-            const actQuarterSpent = actExpInQuarter.reduce((s, e) => s + Number(e.amount || 0), 0);
-            const actCumSpent = Number(act.spentAmount ?? actExps.reduce((s, e) => s + Number(e.amount || 0), 0));
-            const endDt = parseDateSafe(act.endDate);
-            const actDelayed =
-              Boolean(endDt && endDt.getTime() < todayMs) &&
-              act.status !== 'เสร็จสิ้น' &&
-              act.progressPercent < 100 &&
-              act.status !== 'ระงับ/ชะลอ';
-
-            const latestActProg = (actProgInQuarter[0] || actProgs[0]);
-            matchedActs.push({
-              ...act,
-              quarterSpent: actQuarterSpent,
-              cumulativeSpent: actCumSpent,
-              isDelayed: actDelayed,
-              latestNote: latestActProg?.problem || latestActProg?.achievement || latestActProg?.detail || '',
-            });
-          }
-        }
 
         const projScheduleHit = doesRangeOverlapQuarter(proj.startDate, proj.endDate, qKey, effFy);
         const projExpInQuarter = projExps.filter((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear));
         const projProgInQuarter = projProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear));
+        const quarterActHits = projActs.filter((act) => {
+          const actExps = expByActivity.get(act.activityId) || [];
+          const actProgs = progByActivity.get(act.activityId) || [];
+          return (
+            doesRangeOverlapQuarter(act.startDate, act.endDate, qKey, effFy) ||
+            actExps.some((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear)) ||
+            actProgs.some((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear))
+          );
+        });
 
         if (
           qKey === 'ALL' ||
           projScheduleHit ||
-          matchedActs.length > 0 ||
+          quarterActHits.length > 0 ||
           projExpInQuarter.length > 0 ||
           projProgInQuarter.length > 0
         ) {
           const pQuarterSpent = projExpInQuarter.reduce((s, e) => s + Number(e.amount || 0), 0);
-          const pCumSpent = Number(proj.spentAmount || 0);
-          const pBudget = Number(proj.budget || 0);
-
-          const pCompletedActs = matchedActs.filter((a) => a.status === 'เสร็จสิ้น' || a.progressPercent >= 100).length;
-          const pDelayedActs = matchedActs.filter((a) => a.isDelayed).length;
-          const pAvgActProg =
-            matchedActs.length > 0
-              ? Math.round((matchedActs.reduce((s, a) => s + Number(a.progressPercent || 0), 0) / matchedActs.length) * 10) / 10
-              : proj.progressPercent;
-
           const relevantProgs = qKey === 'ALL' ? projProgs : projProgInQuarter.length > 0 ? projProgInQuarter : projProgs;
           const problemEntry = relevantProgs.find((pr) => pr.problem && pr.problem.trim());
-          if (problemEntry) {
-            problemsList.push({
-              projectId: proj.projectId,
-              projectName: proj.name,
-              activityName: problemEntry.activityName,
-              problem: problemEntry.problem,
-              solution: problemEntry.solution || '',
-              reportDate: problemEntry.reportDate,
-            });
-          }
-
-          rows.push({
+          candidateProjectRows.push({
             project: proj,
-            activities: matchedActs,
-            totalActivityCount: projActs.length,
             quarterSpent: pQuarterSpent,
+            totalActivityCount: projActs.length,
+            quarterActivityCount: quarterActHits.length,
             quarterProgressCount: projProgInQuarter.length,
-            avgActivityProgress: pAvgActProg,
-            completedActivities: pCompletedActs,
-            delayedActivities: pDelayedActs,
             latestProblem: problemEntry?.problem || '',
+            latestSolution: problemEntry?.solution || '',
+            latestReportDate: problemEntry?.reportDate || '',
           });
-
-          totalProjects += 1;
-          totalActivities += matchedActs.length;
-          completedActivities += pCompletedActs;
-          delayedActivities += pDelayedActs;
-          totalProjectBudget += pBudget;
-          totalPlannedActivityBudget += matchedActs.reduce((s, a) => s + Number(a.budget || 0), 0);
-          quarterSpent += pQuarterSpent;
-          cumulativeSpent += pCumSpent;
-          projectProgressSum += Number(proj.progressPercent || 0);
-          for (const a of matchedActs) {
-            activityProgressSum += Number(a.progressPercent || 0);
-          }
-          if (proj.status === 'เสร็จสิ้น' || proj.progressPercent >= 100) completedProjects += 1;
-          if (proj.isDelayed) delayedProjects += 1;
-          if (proj.isDueSoon) dueSoonProjects += 1;
         }
       }
 
-      const avgProjectProgress = totalProjects > 0 ? Math.round((projectProgressSum / totalProjects) * 10) / 10 : 0;
+      // 2. Candidate Sub-Activities for this quarter (completely independent of selected Projects)
+      const candidateActivityRows: ReportActivityRow[] = [];
+      for (const act of baseActivities) {
+        const parent = projectById.get(act.projectId);
+        const effFy = fiscalYear || parent?.fiscalYear || '';
+        const actExps = expByActivity.get(act.activityId) || [];
+        const actProgs = progByActivity.get(act.activityId) || [];
+
+        const actScheduleHit = doesRangeOverlapQuarter(act.startDate, act.endDate, qKey, effFy);
+        const actExpInQuarter = actExps.filter((e) => doesDateMatchQuarter(e.date, qKey, fiscalYear));
+        const actProgInQuarter = actProgs.filter((pr) => doesDateMatchQuarter(pr.reportDate, qKey, fiscalYear));
+
+        if (qKey === 'ALL' || actScheduleHit || actExpInQuarter.length > 0 || actProgInQuarter.length > 0) {
+          const actQuarterSpent = actExpInQuarter.reduce((s, e) => s + Number(e.amount || 0), 0);
+          const actCumSpent = Number(act.spentAmount ?? actExps.reduce((s, e) => s + Number(e.amount || 0), 0));
+          const endDt = parseDateSafe(act.endDate);
+          const actDelayed =
+            Boolean(endDt && endDt.getTime() < todayMs) &&
+            act.status !== 'เสร็จสิ้น' &&
+            act.progressPercent < 100 &&
+            act.status !== 'ระงับ/ชะลอ';
+
+          const relevantProgs = qKey === 'ALL' ? actProgs : actProgInQuarter.length > 0 ? actProgInQuarter : actProgs;
+          const latestActProg = relevantProgs[0];
+          const problemEntry = relevantProgs.find((pr) => pr.problem && pr.problem.trim());
+
+          candidateActivityRows.push({
+            ...act,
+            projectName: parent?.name || 'ไม่พบข้อมูลโครงการ',
+            projectCode: parent?.projectCode || '-',
+            departmentId: parent?.departmentId || 'OTHER',
+            departmentName: parent?.departmentName || 'ไม่ระบุกลุ่มงาน',
+            fiscalYear: parent?.fiscalYear || '-',
+            quarterSpent: actQuarterSpent,
+            cumulativeSpent: actCumSpent,
+            isDelayed: actDelayed,
+            latestNote: latestActProg?.problem || latestActProg?.achievement || latestActProg?.detail || '',
+            latestProblem: problemEntry?.problem || '',
+            latestSolution: problemEntry?.solution || '',
+            latestReportDate: problemEntry?.reportDate || '',
+          });
+        }
+      }
+
+      // 3. Apply Independent Individual User Selection
+      const projectRows =
+        selectedProjectSet === null
+          ? candidateProjectRows
+          : candidateProjectRows.filter((r) => selectedProjectSet.has(r.project.projectId));
+
+      const activityRows =
+        selectedActivitySet === null
+          ? candidateActivityRows
+          : candidateActivityRows.filter((a) => selectedActivitySet.has(a.activityId));
+
+      // 4. Compute Executive KPI Metrics from selected Projects & selected Activities
+      const totalProjects = projectRows.length;
+      const totalActivities = activityRows.length;
+      const completedActivities = activityRows.filter(
+        (a) => a.status === 'เสร็จสิ้น' || a.progressPercent >= 100
+      ).length;
+      const delayedActivities = activityRows.filter((a) => a.isDelayed).length;
+
+      const totalProjectBudget = projectRows.reduce((s, r) => s + Number(r.project.budget || 0), 0);
+      const totalPlannedActivityBudget = activityRows.reduce((s, a) => s + Number(a.budget || 0), 0);
+
+      const projectQuarterSpent = projectRows.reduce((s, r) => s + r.quarterSpent, 0);
+      const activityQuarterSpent = activityRows.reduce((s, a) => s + a.quarterSpent, 0);
+      const projectCumulativeSpent = projectRows.reduce((s, r) => s + Number(r.project.spentAmount || 0), 0);
+      const activityCumulativeSpent = activityRows.reduce((s, a) => s + a.cumulativeSpent, 0);
+
+      // Avoid double counting when both projects and activities exist; fall back cleanly to activities if user cleared all projects
+      const usingActivityBudgetFallback = totalProjects === 0 && totalActivities > 0;
+      const effectiveBudget = usingActivityBudgetFallback ? totalPlannedActivityBudget : totalProjectBudget;
+      const quarterSpent = usingActivityBudgetFallback ? activityQuarterSpent : projectQuarterSpent;
+      const cumulativeSpent = usingActivityBudgetFallback ? activityCumulativeSpent : projectCumulativeSpent;
+
+      const projectProgressSum = projectRows.reduce((s, r) => s + Number(r.project.progressPercent || 0), 0);
+      const activityProgressSum = activityRows.reduce((s, a) => s + Number(a.progressPercent || 0), 0);
+
+      const completedProjects = projectRows.filter(
+        (r) => r.project.status === 'เสร็จสิ้น' || r.project.progressPercent >= 100
+      ).length;
+      const delayedProjects = projectRows.filter((r) => r.project.isDelayed).length;
+      const dueSoonProjects = projectRows.filter((r) => r.project.isDueSoon).length;
+
+      const avgProjectProgress =
+        totalProjects > 0 ? Math.round((projectProgressSum / totalProjects) * 10) / 10 : 0;
       const avgActivityProgress =
-        totalActivities > 0 ? Math.round((activityProgressSum / totalActivities) * 10) / 10 : avgProjectProgress;
-      const spentPercent = totalProjectBudget > 0 ? Math.round((cumulativeSpent / totalProjectBudget) * 1000) / 10 : 0;
-      const quarterSpentPercent =
-        totalProjectBudget > 0 ? Math.round((quarterSpent / totalProjectBudget) * 1000) / 10 : 0;
+        totalActivities > 0 ? Math.round((activityProgressSum / totalActivities) * 10) / 10 : 0;
+      const spentPercent = effectiveBudget > 0 ? Math.round((cumulativeSpent / effectiveBudget) * 1000) / 10 : 0;
+      const quarterSpentPercent = effectiveBudget > 0 ? Math.round((quarterSpent / effectiveBudget) * 1000) / 10 : 0;
       const activityCompletionRate =
         totalActivities > 0 ? Math.round((completedActivities / totalActivities) * 1000) / 10 : 0;
 
+      // Problems from both selected projects and selected sub-activities (deduplicated)
+      const problemsMap = new Map<
+        string,
+        {
+          projectId: string;
+          projectName: string;
+          activityName?: string;
+          problem: string;
+          solution: string;
+          reportDate: string;
+        }
+      >();
+      for (const row of projectRows) {
+        if (row.latestProblem) {
+          const key = `${row.project.projectId}::${row.latestProblem}`;
+          problemsMap.set(key, {
+            projectId: row.project.projectId,
+            projectName: row.project.name,
+            problem: row.latestProblem,
+            solution: row.latestSolution,
+            reportDate: row.latestReportDate,
+          });
+        }
+      }
+      for (const act of activityRows) {
+        if (act.latestProblem) {
+          const key = `${act.projectId}::${act.latestProblem}`;
+          if (!problemsMap.has(key)) {
+            problemsMap.set(key, {
+              projectId: act.projectId,
+              projectName: act.projectName,
+              activityName: act.name,
+              problem: act.latestProblem,
+              solution: act.latestSolution,
+              reportDate: act.latestReportDate,
+            });
+          }
+        }
+      }
+
       return {
-        rows,
+        candidateProjectRows,
+        candidateActivityRows,
+        projectRows,
+        activityRows,
         metrics: {
           totalProjects,
           totalActivities,
@@ -586,9 +730,11 @@ export function QuarterlyReportView({
           delayedActivities,
           totalProjectBudget,
           totalPlannedActivityBudget,
+          effectiveBudget,
+          usingActivityBudgetFallback,
           quarterSpent,
           cumulativeSpent,
-          remainingBudget: Math.max(0, totalProjectBudget - cumulativeSpent),
+          remainingBudget: Math.max(0, effectiveBudget - cumulativeSpent),
           spentPercent,
           quarterSpentPercent,
           avgProjectProgress,
@@ -598,10 +744,21 @@ export function QuarterlyReportView({
           delayedProjects,
           dueSoonProjects,
         },
-        problemsList,
+        problemsList: Array.from(problemsMap.values()),
       };
     };
-  }, [baseProjects, activities, expenses, progressLogs, fiscalYear, responsibleFilter, todayMs, excludedProjectSet, excludedActivitySet]);
+  }, [
+    activities,
+    expenses,
+    progressLogs,
+    baseProjects,
+    baseActivities,
+    projectById,
+    fiscalYear,
+    todayMs,
+    selectedProjectSet,
+    selectedActivitySet,
+  ]);
 
   const quarterlyComparison = useMemo(
     () =>
@@ -619,7 +776,68 @@ export function QuarterlyReportView({
     [selectedQuarter]
   );
 
-  // Group / Department Breakdown for Active Quarter
+  const candidateProjectIds = useMemo(
+    () => activeData.candidateProjectRows.map((r) => r.project.projectId),
+    [activeData.candidateProjectRows]
+  );
+  const candidateActivityIds = useMemo(
+    () => activeData.candidateActivityRows.map((a) => a.activityId),
+    [activeData.candidateActivityRows]
+  );
+
+  const selectedProjectIdSet = useMemo(
+    () => new Set(activeData.projectRows.map((r) => r.project.projectId)),
+    [activeData.projectRows]
+  );
+  const selectedActivityIdSet = useMemo(
+    () => new Set(activeData.activityRows.map((a) => a.activityId)),
+    [activeData.activityRows]
+  );
+
+  // Picker filtered lists (inside each picker panel)
+  const pickerProjectCandidates = useMemo(() => {
+    const q = projectPickerSearch.trim().toLowerCase();
+    if (!q) return activeData.candidateProjectRows;
+    return activeData.candidateProjectRows.filter(
+      ({ project: p }) =>
+        p.name.toLowerCase().includes(q) ||
+        p.projectCode.toLowerCase().includes(q) ||
+        (p.departmentName || '').toLowerCase().includes(q) ||
+        p.responsibleName.toLowerCase().includes(q)
+    );
+  }, [activeData.candidateProjectRows, projectPickerSearch]);
+
+  const pickerActivityParentProjects = useMemo(() => {
+    const map = new Map<string, { projectId: string; label: string }>();
+    for (const a of activeData.candidateActivityRows) {
+      if (!map.has(a.projectId)) {
+        map.set(a.projectId, {
+          projectId: a.projectId,
+          label: `${a.projectCode} · ${a.projectName}`,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, 'th'));
+  }, [activeData.candidateActivityRows]);
+
+  const pickerActivityCandidates = useMemo(() => {
+    const q = activityPickerSearch.trim().toLowerCase();
+    return activeData.candidateActivityRows.filter((a) => {
+      if (activityPickerProjectId && a.projectId !== activityPickerProjectId) return false;
+      if (q) {
+        return (
+          a.name.toLowerCase().includes(q) ||
+          (a.activityCode || '').toLowerCase().includes(q) ||
+          a.projectName.toLowerCase().includes(q) ||
+          a.projectCode.toLowerCase().includes(q) ||
+          (a.responsibleName || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [activeData.candidateActivityRows, activityPickerSearch, activityPickerProjectId]);
+
+  // Group / Department Breakdown for Active Quarter (reflects independent Project & Activity selections)
   const groupBreakdown = useMemo(() => {
     const map = new Map<
       string,
@@ -629,9 +847,12 @@ export function QuarterlyReportView({
         projects: number;
         activities: number;
         completedActivities: number;
-        budget: number;
-        quarterSpent: number;
-        cumulativeSpent: number;
+        projectBudget: number;
+        activityBudget: number;
+        projectQuarterSpent: number;
+        activityQuarterSpent: number;
+        projectCumulativeSpent: number;
+        activityCumulativeSpent: number;
         projectProgressSum: number;
         activityProgressSum: number;
         delayedCount: number;
@@ -645,91 +866,121 @@ export function QuarterlyReportView({
         projects: 0,
         activities: 0,
         completedActivities: 0,
-        budget: 0,
-        quarterSpent: 0,
-        cumulativeSpent: 0,
+        projectBudget: 0,
+        activityBudget: 0,
+        projectQuarterSpent: 0,
+        activityQuarterSpent: 0,
+        projectCumulativeSpent: 0,
+        activityCumulativeSpent: 0,
         projectProgressSum: 0,
         activityProgressSum: 0,
         delayedCount: 0,
       });
     }
 
-    for (const row of activeData.rows) {
-      const p = row.project;
-      const key = p.departmentId || 'OTHER';
-      const existing = map.get(key) || {
-        departmentId: key,
-        name: p.departmentName || 'ไม่ระบุกลุ่มงาน',
+    const ensureDept = (deptId: string, deptName: string) => {
+      const existing = map.get(deptId);
+      if (existing) return existing;
+      const created = {
+        departmentId: deptId,
+        name: deptName || 'ไม่ระบุกลุ่มงาน',
         projects: 0,
         activities: 0,
         completedActivities: 0,
-        budget: 0,
-        quarterSpent: 0,
-        cumulativeSpent: 0,
+        projectBudget: 0,
+        activityBudget: 0,
+        projectQuarterSpent: 0,
+        activityQuarterSpent: 0,
+        projectCumulativeSpent: 0,
+        activityCumulativeSpent: 0,
         projectProgressSum: 0,
         activityProgressSum: 0,
         delayedCount: 0,
       };
-      existing.projects += 1;
-      existing.activities += row.activities.length;
-      existing.completedActivities += row.completedActivities;
-      existing.budget += Number(p.budget || 0);
-      existing.quarterSpent += row.quarterSpent;
-      existing.cumulativeSpent += Number(p.spentAmount || 0);
-      existing.projectProgressSum += Number(p.progressPercent || 0);
-      existing.activityProgressSum += row.activities.reduce((s, a) => s + Number(a.progressPercent || 0), 0);
-      if (p.isDelayed || row.delayedActivities > 0) existing.delayedCount += 1;
-      map.set(key, existing);
+      map.set(deptId, created);
+      return created;
+    };
+
+    for (const row of activeData.projectRows) {
+      const p = row.project;
+      const entry = ensureDept(p.departmentId || 'OTHER', p.departmentName || 'ไม่ระบุกลุ่มงาน');
+      entry.projects += 1;
+      entry.projectBudget += Number(p.budget || 0);
+      entry.projectQuarterSpent += row.quarterSpent;
+      entry.projectCumulativeSpent += Number(p.spentAmount || 0);
+      entry.projectProgressSum += Number(p.progressPercent || 0);
+      if (p.isDelayed) entry.delayedCount += 1;
+    }
+
+    for (const act of activeData.activityRows) {
+      const entry = ensureDept(act.departmentId || 'OTHER', act.departmentName || 'ไม่ระบุกลุ่มงาน');
+      entry.activities += 1;
+      if (act.status === 'เสร็จสิ้น' || act.progressPercent >= 100) entry.completedActivities += 1;
+      entry.activityBudget += Number(act.budget || 0);
+      entry.activityQuarterSpent += act.quarterSpent;
+      entry.activityCumulativeSpent += act.cumulativeSpent;
+      entry.activityProgressSum += Number(act.progressPercent || 0);
+      if (act.isDelayed) entry.delayedCount += 1;
     }
 
     return Array.from(map.values())
-      .filter((g) => g.projects > 0)
-      .map((g) => ({
-        ...g,
-        spentPct: g.budget > 0 ? Math.round((g.cumulativeSpent / g.budget) * 1000) / 10 : 0,
-        avgProjectProg: g.projects > 0 ? Math.round((g.projectProgressSum / g.projects) * 10) / 10 : 0,
-        avgActivityProg:
-          g.activities > 0
-            ? Math.round((g.activityProgressSum / g.activities) * 10) / 10
-            : g.projects > 0
-              ? Math.round((g.projectProgressSum / g.projects) * 10) / 10
-              : 0,
-      }))
+      .filter((g) => g.projects > 0 || g.activities > 0)
+      .map((g) => {
+        const budget = g.projects > 0 ? g.projectBudget : g.activityBudget;
+        const quarterSpent = g.projects > 0 ? g.projectQuarterSpent : g.activityQuarterSpent;
+        const cumulativeSpent = g.projects > 0 ? g.projectCumulativeSpent : g.activityCumulativeSpent;
+        return {
+          ...g,
+          budget,
+          quarterSpent,
+          cumulativeSpent,
+          spentPct: budget > 0 ? Math.round((cumulativeSpent / budget) * 1000) / 10 : 0,
+          avgProjectProg: g.projects > 0 ? Math.round((g.projectProgressSum / g.projects) * 10) / 10 : 0,
+          avgActivityProg:
+            g.activities > 0
+              ? Math.round((g.activityProgressSum / g.activities) * 10) / 10
+              : g.projects > 0
+                ? Math.round((g.projectProgressSum / g.projects) * 10) / 10
+                : 0,
+        };
+      })
       .sort((a, b) => b.budget - a.budget);
-  }, [activeData.rows, departments]);
+  }, [activeData.projectRows, activeData.activityRows, departments]);
 
-  // Executive Analytical Summary (Dynamic, grounded directly in real data)
+  // Executive Analytical Summary (Dynamic, grounded directly in selected Projects & Sub-Activities)
   const executiveAnalysis = useMemo(() => {
     const m = activeData.metrics;
     const qTitle = activeQuarterMeta ? activeQuarterMeta.label : 'ทั้งปีงบประมาณ (ไตรมาส 1–4)';
     const targetPct = activeQuarterMeta ? activeQuarterMeta.targetDisbursementPct : 100;
 
-    if (m.totalProjects === 0) {
+    if (m.totalProjects === 0 && m.totalActivities === 0) {
       return {
-        executionNarrative: `ยังไม่พบโครงการหรือกิจกรรมย่อยที่ดำเนินงานในช่วง ${qTitle} ตามเงื่อนไขที่กรองอยู่`,
+        executionNarrative: `ยังไม่มีโครงการหรือกิจกรรมย่อยที่คัดเลือกไว้สำหรับช่วง ${qTitle}`,
         budgetNarrative: 'ยังไม่มีข้อมูลการเบิกจ่ายและงบประมาณสำหรับประเมินผลในช่วงเวลานี้',
-        groupNarrative: 'กรุณาปรับตัวกรองปีงบประมาณ กลุ่มงาน หรือเลือกไตรมาสอื่นเพื่อดูผลวิเคราะห์',
-        riskNarrative: 'ไม่พบประเด็นความเสี่ยงเนื่องจากไม่มีรายการโครงการในช่วงที่เลือก',
-        recommendations: ['ตรวจสอบช่วงวันที่เริ่มต้น–สิ้นสุดของโครงการและกิจกรรมย่อยให้สอดคล้องกับปีงบประมาณ'],
+        groupNarrative: 'กรุณาเลือกรายการโครงการหรือกิจกรรมย่อยเฉพาะราย หรือปรับตัวกรองด้านบนเพื่อดูผลวิเคราะห์',
+        riskNarrative: 'ไม่พบประเด็นความเสี่ยงเนื่องจากยังไม่มีรายการที่คัดเลือกในรายงาน',
+        recommendations: ['เลือกรายการโครงการหรือกิจกรรมย่อยในส่วนที่ 1 และส่วนที่ 2 เพื่อแสดงผลสรุปสำหรับผู้บริหาร'],
         budgetPaceStatus: 'neutral' as 'on_track' | 'watch' | 'lagging' | 'neutral',
       };
     }
 
-    const projectsWithoutActs = activeData.rows.filter((r) => r.totalActivityCount === 0).length;
+    const projectsWithoutActs = activeData.projectRows.filter((r) => r.totalActivityCount === 0).length;
     const gap = Math.round((m.avgProjectProgress - m.avgActivityProgress) * 10) / 10;
     let alignmentNote = '';
-    if (m.totalActivities === 0) {
-      alignmentNote = 'ยังไม่มีกิจกรรมย่อยเชื่อมโยงกับโครงการในช่วงเวลานี้ ควรบันทึกกิจกรรมย่อยเพื่อใช้ติดตามผลเชิงลึก';
+    if (m.totalProjects === 0 && m.totalActivities > 0) {
+      alignmentNote = `รายงานฉบับนี้คัดเลือกเฉพาะกิจกรรมย่อยจำนวน ${formatNumber(m.totalActivities)} รายการ มีความก้าวหน้าเฉลี่ย ${m.avgActivityProgress}%`;
+    } else if (m.totalActivities === 0) {
+      alignmentNote = `รายงานฉบับนี้คัดเลือกเฉพาะระดับโครงการจำนวน ${formatNumber(m.totalProjects)} โครงการ ความก้าวหน้าเฉลี่ย ${m.avgProjectProgress}%`;
     } else if (Math.abs(gap) <= 5) {
-      alignmentNote = `ความก้าวหน้าภาพรวมโครงการ (${m.avgProjectProgress}%) สอดคล้องกับค่าเฉลี่ยกิจกรรมย่อย (${m.avgActivityProgress}%)`;
+      alignmentNote = `ความก้าวหน้าโครงการที่เลือก (${m.avgProjectProgress}%) สอดคล้องกับกิจกรรมย่อยที่เลือก (${m.avgActivityProgress}%)`;
     } else if (gap > 5) {
-      alignmentNote = `ความก้าวหน้าโครงการหลัก (${m.avgProjectProgress}%) สูงกว่าค่าเฉลี่ยกิจกรรมย่อย (${m.avgActivityProgress}%) ควรเร่งปิดกิจกรรมย่อยที่ค้างอยู่`;
+      alignmentNote = `ความก้าวหน้าโครงการที่เลือก (${m.avgProjectProgress}%) สูงกว่าค่าเฉลี่ยกิจกรรมย่อย (${m.avgActivityProgress}%) ควรเร่งปิดกิจกรรมย่อยที่ค้างอยู่`;
     } else {
-      alignmentNote = `กิจกรรมย่อยคืบหน้าเฉลี่ย ${m.avgActivityProgress}% ขณะที่ภาพรวมโครงการอยู่ที่ ${m.avgProjectProgress}%`;
+      alignmentNote = `กิจกรรมย่อยที่เลือกคืบหน้าเฉลี่ย ${m.avgActivityProgress}% ขณะที่ภาพรวมโครงการที่เลือกอยู่ที่ ${m.avgProjectProgress}%`;
     }
 
-    const executionNarrative = `ใน${qTitle} มีโครงการที่ดำเนินงาน ${formatNumber(m.totalProjects)} โครงการ เชื่อมโยงกับกิจกรรมย่อย ${formatNumber(m.totalActivities)} กิจกรรม (ดำเนินการเสร็จสิ้นแล้ว ${formatNumber(m.completedActivities)} กิจกรรม คิดเป็น ${m.activityCompletionRate}%) ${alignmentNote}${
-      projectsWithoutActs > 0 ? ` และมี ${formatNumber(projectsWithoutActs)} โครงการที่ยังไม่ได้กำหนดกิจกรรมย่อย` : ''
+    const executionNarrative = `ใน${qTitle} มีรายการที่คัดเลือกเข้าสู่รายงานผู้บริหารประกอบด้วย โครงการ ${formatNumber(m.totalProjects)} โครงการ และกิจกรรมย่อย ${formatNumber(m.totalActivities)} กิจกรรม (เสร็จสิ้นแล้ว ${formatNumber(m.completedActivities)} กิจกรรม คิดเป็น ${m.activityCompletionRate}%) — ${alignmentNote}${
+      projectsWithoutActs > 0 ? ` (มี ${formatNumber(projectsWithoutActs)} โครงการที่ยังไม่ได้กำหนดกิจกรรมย่อย)` : ''
     }`;
 
     const diffFromTarget = Math.round((m.spentPercent - targetPct) * 10) / 10;
@@ -743,12 +994,16 @@ export function QuarterlyReportView({
           ? `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อยู่ ${Math.abs(diffFromTarget).toFixed(1)} จุด ควรเร่งรัดการเบิกจ่าย`
           : `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อย่างมีนัยสำคัญ (${Math.abs(diffFromTarget).toFixed(1)} จุด) ควรติดตามเร่งด่วน`;
 
-    const budgetNarrative = `งบประมาณโครงการในไตรมาสนี้รวม ${formatCurrency(m.totalProjectBudget)} บาท (จัดสรรในกิจกรรมย่อย ${formatCurrency(m.totalPlannedActivityBudget)} บาท) มีการเบิกจ่ายจริงเฉพาะในไตรมาสนี้ ${formatCurrency(m.quarterSpent)} บาท (${m.quarterSpentPercent}%) และเบิกจ่ายสะสมรวม ${formatCurrency(m.cumulativeSpent)} บาท (${m.spentPercent}%) คงเหลือ ${formatCurrency(m.remainingBudget)} บาท — ${budgetPaceText}`;
+    const budgetScopeLabel = m.usingActivityBudgetFallback
+      ? `งบกิจกรรมย่อยที่คัดเลือกรวม ${formatCurrency(m.effectiveBudget)} บาท`
+      : `งบประมาณโครงการที่คัดเลือกรวม ${formatCurrency(m.totalProjectBudget)} บาท (งบกิจกรรมย่อยที่คัดเลือก ${formatCurrency(m.totalPlannedActivityBudget)} บาท)`;
+
+    const budgetNarrative = `${budgetScopeLabel} มีการเบิกจ่ายจริงเฉพาะในไตรมาสนี้ ${formatCurrency(m.quarterSpent)} บาท (${m.quarterSpentPercent}%) และเบิกจ่ายสะสมรวม ${formatCurrency(m.cumulativeSpent)} บาท (${m.spentPercent}%) คงเหลือ ${formatCurrency(m.remainingBudget)} บาท — ${budgetPaceText}`;
 
     const topGroup = [...groupBreakdown].sort((a, b) => b.avgActivityProg - a.avgActivityProg)[0];
     const laggingGroup = [...groupBreakdown].sort((a, b) => b.delayedCount - a.delayedCount || a.spentPct - b.spentPct)[0];
     const groupNarrative = topGroup
-      ? `กลุ่มงานที่มีผลความก้าวหน้าเฉลี่ยกิจกรรมย่อยสูงสุดคือ "${topGroup.name}" (${topGroup.avgActivityProg}%, เบิกจ่าย ${topGroup.spentPct}% จากงบ ${formatCurrency(topGroup.budget)} บาท)${
+      ? `กลุ่มงานที่มีผลความก้าวหน้าเฉลี่ยสูงสุดคือ "${topGroup.name}" (${topGroup.activities > 0 ? topGroup.avgActivityProg : topGroup.avgProjectProg}%, เบิกจ่าย ${topGroup.spentPct}% จากงบ ${formatCurrency(topGroup.budget)} บาท)${
           laggingGroup && laggingGroup.departmentId !== topGroup.departmentId && laggingGroup.delayedCount > 0
             ? ` ขณะที่ "${laggingGroup.name}" มีรายการล่าช้า ${laggingGroup.delayedCount} รายการ ควรกำกับติดตามใกล้ชิด`
             : ''
@@ -759,10 +1014,10 @@ export function QuarterlyReportView({
       m.delayedProjects > 0 || m.delayedActivities > 0 || activeData.problemsList.length > 0
         ? `พบโครงการล่าช้าเกินกำหนด ${formatNumber(m.delayedProjects)} โครงการ, กิจกรรมย่อยล่าช้า ${formatNumber(m.delayedActivities)} กิจกรรม และโครงการใกล้ครบกำหนดใน 14 วัน ${formatNumber(m.dueSoonProjects)} โครงการ${
             activeData.problemsList.length > 0
-              ? ` พร้อมบันทึกปัญหา/อุปสรรคจากภาคสนาม ${activeData.problemsList.length} ประเด็น`
+              ? ` พร้อมบันทึกปัญหา/อุปสรรค ${activeData.problemsList.length} ประเด็น`
               : ''
           }`
-        : `ผลการดำเนินงานทุกรายการใน${qTitle} เป็นไปตามกรอบเวลา ไม่พบโครงการหรือกิจกรรมย่อยที่ล่าช้าเกินกำหนด`;
+        : `ผลการดำเนินงานทุกรายการที่คัดเลือกใน${qTitle} เป็นไปตามกรอบเวลา ไม่พบรายการที่ล่าช้าเกินกำหนด`;
 
     const recommendations: string[] = [];
     if (m.delayedProjects > 0 || m.delayedActivities > 0) {
@@ -772,12 +1027,12 @@ export function QuarterlyReportView({
     }
     if (budgetPaceStatus !== 'on_track' && m.remainingBudget > 0) {
       recommendations.push(
-        `ผลักดันการเบิกจ่ายงบประมาณคงเหลือ ${formatCurrency(m.remainingBudget)} บาท ของโครงการที่ดำเนินกิจกรรมเสร็จแล้วให้ส่งเอกสารเบิกจ่ายภายในสิ้นไตรมาส`
+        `ผลักดันการเบิกจ่ายงบประมาณคงเหลือ ${formatCurrency(m.remainingBudget)} บาท ของรายการที่ดำเนินการแล้วเสร็จให้ส่งเอกสารเบิกจ่ายภายในสิ้นไตรมาส`
       );
     }
     if (projectsWithoutActs > 0) {
       recommendations.push(
-        `กำชับผู้รับผิดชอบโครงการที่ยังไม่มีกิจกรรมย่อย (${formatNumber(projectsWithoutActs)} โครงการ) ให้บันทึกแผนกิจกรรมย่อยเพื่อใช้วัดผลเฉลี่ยโครงการหลักอย่างแม่นยำ`
+        `กำชับผู้รับผิดชอบโครงการที่ยังไม่มีกิจกรรมย่อย (${formatNumber(projectsWithoutActs)} โครงการ) ให้บันทึกแผนกิจกรรมย่อยเพื่อใช้วัดผลอย่างครบถ้วน`
       );
     }
     if (m.dueSoonProjects > 0) {
@@ -786,7 +1041,7 @@ export function QuarterlyReportView({
       );
     }
     if (recommendations.length === 0) {
-      recommendations.push('รักษามาตรฐานการกำกับติดตามและบันทึกความก้าวหน้ากิจกรรมย่อยอย่างต่อเนื่อง เพื่อเตรียมสรุปผลประจำปีงบประมาณ');
+      recommendations.push('รักษามาตรฐานการกำกับติดตามและบันทึกความก้าวหน้าอย่างต่อเนื่อง เพื่อเตรียมสรุปผลประจำปีงบประมาณ');
     }
 
     return {
@@ -799,22 +1054,9 @@ export function QuarterlyReportView({
     };
   }, [activeData, activeQuarterMeta, groupBreakdown]);
 
-  const toggleProjectExpand = (projectId: string) => {
-    setCollapsedProjectIds((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
-  };
-
-  const setAllExpanded = (expanded: boolean) => {
-    if (expanded) {
-      setCollapsedProjectIds({});
-    } else {
-      const next: Record<string, boolean> = {};
-      for (const r of activeData.rows) next[r.project.projectId] = true;
-      setCollapsedProjectIds(next);
-    }
-  };
-
   const handleExportCsv = () => {
     const headers = [
+      'ประเภท',
       'ไตรมาส',
       'ปีงบประมาณ',
       'รหัสโครงการ',
@@ -834,47 +1076,48 @@ export function QuarterlyReportView({
 
     const qLabel = activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปีงบประมาณ';
     const csvRows: string[][] = [headers];
-    for (const row of activeData.rows) {
+
+    for (const row of activeData.projectRows) {
       const p = row.project;
-      if (row.activities.length === 0) {
-        csvRows.push([
-          qLabel,
-          p.fiscalYear,
-          p.projectCode,
-          p.name,
-          p.departmentName || '',
-          '-',
-          '(ไม่มีกิจกรรมย่อยในไตรมาสนี้)',
-          p.responsibleName,
-          p.startDate,
-          p.endDate,
-          String(p.budget || 0),
-          String(row.quarterSpent),
-          String(p.spentAmount || 0),
-          String(p.progressPercent || 0),
-          p.isDelayed ? 'ล่าช้า' : p.status,
-        ]);
-      } else {
-        for (const a of row.activities) {
-          csvRows.push([
-            qLabel,
-            p.fiscalYear,
-            p.projectCode,
-            p.name,
-            p.departmentName || '',
-            a.activityCode || '-',
-            a.name,
-            a.responsibleName || p.responsibleName,
-            a.startDate,
-            a.endDate,
-            String(a.budget || 0),
-            String(a.quarterSpent),
-            String(a.cumulativeSpent),
-            String(a.progressPercent || 0),
-            a.isDelayed ? 'ล่าช้า' : a.status,
-          ]);
-        }
-      }
+      csvRows.push([
+        'โครงการ',
+        qLabel,
+        p.fiscalYear,
+        p.projectCode,
+        p.name,
+        p.departmentName || '',
+        '-',
+        '-',
+        p.responsibleName,
+        p.startDate,
+        p.endDate,
+        String(p.budget || 0),
+        String(row.quarterSpent),
+        String(p.spentAmount || 0),
+        String(p.progressPercent || 0),
+        p.isDelayed ? 'ล่าช้า' : p.status,
+      ]);
+    }
+
+    for (const a of activeData.activityRows) {
+      csvRows.push([
+        'กิจกรรมย่อย',
+        qLabel,
+        a.fiscalYear,
+        a.projectCode,
+        a.projectName,
+        a.departmentName,
+        a.activityCode || '-',
+        a.name,
+        a.responsibleName || '-',
+        a.startDate,
+        a.endDate,
+        String(a.budget || 0),
+        String(a.quarterSpent),
+        String(a.cumulativeSpent),
+        String(a.progressPercent || 0),
+        a.isDelayed ? 'ล่าช้า' : a.status,
+      ]);
     }
 
     const csvString =
@@ -898,7 +1141,7 @@ export function QuarterlyReportView({
 
   const maxQuarterBudget = Math.max(
     1,
-    ...quarterlyComparison.map((q) => Math.max(q.metrics.totalProjectBudget, q.metrics.quarterSpent))
+    ...quarterlyComparison.map((q) => Math.max(q.metrics.effectiveBudget, q.metrics.quarterSpent))
   );
 
   return (
@@ -1070,7 +1313,7 @@ export function QuarterlyReportView({
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="pastel-card p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs text-[#515D7D]">
-                  <span>โครงการ · กิจกรรมย่อยที่เชื่อมโยง</span>
+                  <span>โครงการ · กิจกรรมย่อยที่เลือก</span>
                   <FolderKanban className="w-4 h-4 text-[#1C2B4F]" />
                 </div>
                 <p className="font-mitr font-semibold text-2xl text-[#1C2B4F] tabular-nums">
@@ -1096,14 +1339,18 @@ export function QuarterlyReportView({
 
               <div className="pastel-card p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs text-[#515D7D]">
-                  <span>การเบิกจ่ายในไตรมาส / สะสมรวม</span>
+                  <span>
+                    {activeData.metrics.usingActivityBudgetFallback
+                      ? 'เบิกจ่ายกิจกรรมย่อยที่เลือก'
+                      : 'การเบิกจ่ายในไตรมาส / สะสมรวม'}
+                  </span>
                   <Wallet className="w-4 h-4 text-[#F26B1D]" />
                 </div>
                 <p className="font-mitr font-semibold text-2xl text-[#F26B1D] tabular-nums">
                   {formatCurrency(activeData.metrics.quarterSpent)} บ.
                 </p>
                 <p className="text-xs text-[#515D7D] tabular-nums">
-                  สะสม {formatCurrency(activeData.metrics.cumulativeSpent)} / {formatCurrency(activeData.metrics.totalProjectBudget)} บ. ({activeData.metrics.spentPercent}%)
+                  สะสม {formatCurrency(activeData.metrics.cumulativeSpent)} / {formatCurrency(activeData.metrics.effectiveBudget)} บ. ({activeData.metrics.spentPercent}%)
                 </p>
               </div>
 
@@ -1139,7 +1386,7 @@ export function QuarterlyReportView({
                     เปรียบเทียบผลการดำเนินงานทั้ง 4 ไตรมาส
                   </h3>
                   <p className="text-xs text-[#515D7D]">
-                    คลิกที่ไตรมาสเพื่อสลับดูรายละเอียดและรายการเชื่อมต่อโครงการ–กิจกรรมย่อยของไตรมาสนั้น
+                    คลิกที่ไตรมาสเพื่อสลับดูรายละเอียดโครงการและกิจกรรมย่อยที่คัดเลือกไว้ของไตรมาสนั้น
                   </p>
                 </div>
                 <span className="text-xs text-[#515D7D] tabular-nums">
@@ -1152,11 +1399,11 @@ export function QuarterlyReportView({
                   const isActive = selectedQuarter === meta.key;
                   const budgetBarWidth = Math.max(
                     4,
-                    Math.round((metrics.totalProjectBudget / maxQuarterBudget) * 100)
+                    Math.round((metrics.effectiveBudget / maxQuarterBudget) * 100)
                   );
                   const spentBarWidth =
-                    metrics.totalProjectBudget > 0
-                      ? Math.min(100, Math.round((metrics.quarterSpent / metrics.totalProjectBudget) * 100))
+                    metrics.effectiveBudget > 0
+                      ? Math.min(100, Math.round((metrics.quarterSpent / metrics.effectiveBudget) * 100))
                       : 0;
                   return (
                     <button
@@ -1184,9 +1431,9 @@ export function QuarterlyReportView({
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#515D7D]">งบโครงการรวม</span>
+                          <span className="text-[#515D7D]">งบประมาณรวม</span>
                           <span className="font-medium text-[#1C2B4F]">
-                            {formatCurrency(metrics.totalProjectBudget)} บ.
+                            {formatCurrency(metrics.effectiveBudget)} บ.
                           </span>
                         </div>
                         <div className="flex justify-between">
@@ -1207,7 +1454,7 @@ export function QuarterlyReportView({
                         <div className="h-2 rounded-full bg-[#EDE8D8] overflow-hidden">
                           <div
                             className="h-full rounded-full bg-[#1C2B4F]/25"
-                            style={{ width: `${metrics.totalProjectBudget > 0 ? budgetBarWidth : 0}%` }}
+                            style={{ width: `${metrics.effectiveBudget > 0 ? budgetBarWidth : 0}%` }}
                           >
                             <div
                               className="h-full rounded-full bg-[#F26B1D]"
@@ -1400,75 +1647,168 @@ export function QuarterlyReportView({
               </div>
             )}
 
-            {/* Connected Project -> Sub-Activity Hierarchy Table */}
+            {/* Section 1: Independent Projects Selection & Table */}
             <div className="pastel-card p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
-                    บัญชีเชื่อมโยงโครงการและกิจกรรมย่อย ({activeQuarterMeta ? activeQuarterMeta.label : 'ทั้งปีงบประมาณ'})
-                  </h3>
-                  <p className="text-xs text-[#515D7D]">
-                    แสดงโครงการหลักพร้อมกิจกรรมย่อยที่อยู่ในกรอบเวลาหรือมีการเบิกจ่าย/รายงานผลในไตรมาสที่เลือก · ปุ่มลบในตารางใช้คัดกรองเฉพาะหน้ารายงานผู้บริหารเท่านั้น ข้อมูลจริงในระบบยังคงอยู่ครบถ้วน
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FolderKanban className="w-4 h-4 text-[#1C2B4F]" />
+                    <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
+                      ส่วนที่ 1: รายการโครงการสำหรับรายงานผู้บริหาร ({activeData.metrics.totalProjects}/{activeData.candidateProjectRows.length} โครงการ)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#515D7D] mt-0.5">
+                    เลือกเฉพาะรายโครงการที่ต้องการนำเสนอ · การเลือกหรือกดปุ่ม “ลบแถบ” มีผลเฉพาะหน้ารายงานนี้ ข้อมูลจริงในระบบยังคงบันทึกอยู่
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 no-print">
-                  {excludedCount > 0 && (
+                  {reportSelection.selectedProjectIds !== null && (
                     <button
                       type="button"
-                      onClick={restoreAllReportRows}
+                      onClick={selectAllProjects}
                       className="btn-pastel btn-warning px-3 py-1.5 text-xs"
                     >
                       <RotateCcw className="w-3.5 h-3.5 btn-icon" />
-                      กู้คืนรายการที่นำออก ({excludedCount})
+                      แสดงโครงการทั้งหมด
                     </button>
                   )}
-                  {activeData.rows.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setAllExpanded(true)}
-                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                      >
-                        ขยายทั้งหมด
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAllExpanded(false)}
-                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                      >
-                        ย่อทั้งหมด
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowProjectPicker((v) => !v)}
+                    className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 btn-icon" />
+                    {showProjectPicker ? 'ซ่อนตัวเลือกโครงการ' : 'เลือกโครงการเฉพาะราย'}
+                    {showProjectPicker ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
               </div>
 
-              {activeData.rows.length === 0 ? (
-                <div className="py-12 text-center space-y-3 border-t border-[#DFD9C8]">
+              {showProjectPicker && (
+                <div className="no-print rounded-2xl border border-[#DFD9C8] bg-[#FAF8F2] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                      <div className="relative flex-1 min-w-[180px] max-w-xs">
+                        <Search className="w-3.5 h-3.5 text-[#515D7D] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={projectPickerSearch}
+                          onChange={(e) => setProjectPickerSearch(e.target.value)}
+                          placeholder="ค้นหาชื่อหรือรหัสโครงการ..."
+                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] focus:outline-none"
+                        />
+                      </div>
+
+                      <select
+                        value=""
+                        onChange={(e) => addSingleProjectToReport(e.target.value, candidateProjectIds)}
+                        className="px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] focus:outline-none max-w-[260px]"
+                      >
+                        <option value="">+ เพิ่มโครงการเฉพาะรายจากรายการ...</option>
+                        {activeData.candidateProjectRows
+                          .filter(({ project: p }) => !selectedProjectIdSet.has(p.projectId))
+                          .map(({ project: p }) => (
+                            <option key={p.projectId} value={p.projectId}>
+                              {p.projectCode} · {p.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-[#515D7D] tabular-nums">
+                        เลือกแล้ว {activeData.projectRows.length} / {activeData.candidateProjectRows.length} โครงการ
+                      </span>
+                      <button
+                        type="button"
+                        onClick={selectAllProjects}
+                        className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#F3F0E6] text-xs font-medium text-[#1C2B4F] cursor-pointer whitespace-nowrap"
+                      >
+                        เลือกทั้งหมด
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllProjects}
+                        className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#FDECE9] text-xs font-medium text-[#C83E2B] cursor-pointer whitespace-nowrap"
+                      >
+                        ล้างที่เลือก
+                      </button>
+                    </div>
+                  </div>
+
+                  {pickerProjectCandidates.length === 0 ? (
+                    <p className="text-xs text-[#515D7D] py-2">
+                      ไม่พบโครงการตามเงื่อนไขที่ค้นหาในไตรมาสนี้
+                    </p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 pr-1">
+                      {pickerProjectCandidates.map(({ project: p }) => {
+                        const checked = selectedProjectIdSet.has(p.projectId);
+                        return (
+                          <label
+                            key={p.projectId}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-white border-[#1C2B4F]/40'
+                                : 'bg-[#F6F3EA] border-[#DFD9C8]/80 opacity-80 hover:opacity-100'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleProjectSelection(p.projectId, candidateProjectIds)}
+                              className="mt-0.5 rounded accent-[#1C2B4F] cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium text-[#1C2B4F] truncate">
+                                {p.projectCode} · {p.name}
+                              </p>
+                              <p className="text-[11px] text-[#515D7D] tabular-nums truncate mt-0.5">
+                                {p.departmentName} · ปี {p.fiscalYear} · งบ {formatCurrency(p.budget)} บ. · ก้าวหน้า {p.progressPercent}%
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeData.projectRows.length === 0 ? (
+                <div className="py-10 text-center space-y-3 border-t border-[#DFD9C8]">
                   <p className="font-mitr text-sm text-[#1C2B4F]">
-                    ไม่มีรายการโครงการและกิจกรรมย่อยในช่วง {activeQuarterMeta ? activeQuarterMeta.label : 'ที่เลือก'}
+                    {activeData.candidateProjectRows.length > 0
+                      ? 'ยังไม่ได้เลือกโครงการสำหรับแสดงในรายงานส่วนนี้'
+                      : `ไม่มีรายการโครงการในช่วง ${activeQuarterMeta ? activeQuarterMeta.label : 'ที่เลือก'}`}
                   </p>
                   <p className="text-xs text-[#515D7D]">
-                    ลองเปลี่ยนตัวกรองไตรมาส เลือก “ทั้งหมด (4 ไตรมาส)” หรือกู้คืนรายการที่นำออกจากรายงาน
+                    {activeData.candidateProjectRows.length > 0
+                      ? 'ติ๊กเลือกโครงการเฉพาะรายจากตัวเลือกด้านบน หรือกดปุ่มแสดงโครงการทั้งหมด'
+                      : 'ลองเปลี่ยนตัวกรองไตรมาส ปีงบประมาณ หรือเลือก “ทั้งหมด (4 ไตรมาส)”'}
                   </p>
-                  {excludedCount > 0 && (
+                  {reportSelection.selectedProjectIds !== null && activeData.candidateProjectRows.length > 0 && (
                     <button
                       type="button"
-                      onClick={restoreAllReportRows}
+                      onClick={selectAllProjects}
                       className="btn-pastel btn-secondary px-4 py-2 text-xs mx-auto"
                     >
                       <RotateCcw className="w-3.5 h-3.5 btn-icon" />
-                      กู้คืนรายการที่นำออก ({excludedCount})
+                      แสดงโครงการทั้งหมด ({activeData.candidateProjectRows.length})
                     </button>
                   )}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[1000px] text-sm tabular-nums">
+                  <table className="w-full text-left border-collapse min-w-[960px] text-sm tabular-nums">
                     <thead>
                       <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
-                        <th className="py-2.5 px-3 font-medium">รหัส / โครงการและกิจกรรมย่อย</th>
+                        <th className="py-2.5 px-3 font-medium">รหัส / ชื่อโครงการ</th>
                         <th className="py-2.5 px-3 font-medium">กลุ่มงาน · ผู้รับผิดชอบ</th>
                         <th className="py-2.5 px-3 font-medium">ระยะเวลา</th>
                         <th className="py-2.5 px-3 font-medium text-right">งบประมาณ</th>
@@ -1476,144 +1816,323 @@ export function QuarterlyReportView({
                         <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้า</th>
                         <th className="py-2.5 px-3 font-medium">สถานะ</th>
-                        <th className="py-2.5 px-3 font-medium text-right no-print">นำออกจากรายงาน</th>
+                        <th className="py-2.5 px-3 font-medium text-right no-print">จัดการแถบ</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#DFD9C8]/70">
-                      {activeData.rows.map((row) => {
+                      {activeData.projectRows.map((row) => {
                         const p = row.project;
-                        const isCollapsed = Boolean(collapsedProjectIds[p.projectId]);
                         return (
-                          <React.Fragment key={p.projectId}>
-                            <tr className="bg-[#FAF8F2]/85 hover:bg-[#FAF8F2] transition-colors">
-                              <td className="py-3 px-3">
-                                <div className="flex items-start gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleProjectExpand(p.projectId)}
-                                    className="mt-0.5 text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer shrink-0"
-                                    aria-label={isCollapsed ? 'ขยายกิจกรรมย่อย' : 'ย่อกิจกรรมย่อย'}
-                                  >
-                                    {isCollapsed ? (
-                                      <ChevronRight className="w-4 h-4" />
-                                    ) : (
-                                      <ChevronDown className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="text-xs text-[#515D7D]">{p.projectCode}</span>
-                                      <span className="text-xs text-[#515D7D]">· ปี {p.fiscalYear}</span>
-                                      <span className="text-xs text-[#515D7D]">
-                                        · กิจกรรมย่อย {row.activities.length} รายการ
-                                      </span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenProject(p.projectId, 'activities')}
-                                      onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
-                                      className="font-mitr font-medium text-[#1C2B4F] hover:text-[#F26B1D] transition-colors text-left inline-flex items-center gap-1.5 cursor-pointer"
-                                    >
-                                      <span>{p.name}</span>
-                                      <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
-                                    </button>
-                                  </div>
+                          <tr key={p.projectId} className="hover:bg-[#FAF8F2] transition-colors">
+                            <td className="py-3 px-3">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap text-xs text-[#515D7D]">
+                                  <span>{p.projectCode}</span>
+                                  <span>· ปี {p.fiscalYear}</span>
+                                  <span>· กิจกรรมในโครงการ {row.totalActivityCount} รายการ</span>
                                 </div>
-                              </td>
-                              <td className="py-3 px-3 text-xs">
-                                <p className="font-medium text-[#1C2B4F]">{p.departmentName}</p>
-                                <p className="text-[#515D7D] mt-0.5">{p.responsibleName}</p>
-                              </td>
-                              <td className="py-3 px-3 text-xs text-[#515D7D]">
-                                {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
-                                {formatCurrency(p.budget)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
-                                {formatCurrency(row.quarterSpent)}
-                              </td>
-                              <td className="py-3 px-3 text-right text-[#1C2B4F]">
-                                {formatCurrency(p.spentAmount)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1C2B4F]">
-                                {p.progressPercent}%
-                              </td>
-                              <td className="py-3 px-3">
-                                <StatusIndicator status={p.isDelayed ? 'ล่าช้า' : p.status} />
-                              </td>
-                              <td className="py-3 px-3 text-right no-print">
                                 <button
                                   type="button"
-                                  onClick={() => excludeProjectFromReport(p)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
-                                  title="ลบแถบโครงการนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
+                                  onClick={() => onOpenProject(p.projectId, 'activities')}
+                                  onMouseEnter={() => preloadApiGet(`/api/projects/${p.projectId}`)}
+                                  className="font-mitr font-medium text-[#1C2B4F] hover:text-[#F26B1D] transition-colors text-left inline-flex items-center gap-1.5 cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  ลบแถบ
+                                  <span>{p.name}</span>
+                                  <ExternalLink className="w-3.5 h-3.5 opacity-60 shrink-0" />
                                 </button>
-                              </td>
-                            </tr>
-
-                            {!isCollapsed &&
-                              (row.activities.length === 0 ? (
-                                <tr>
-                                  <td colSpan={9} className="py-2.5 pl-10 pr-3 text-xs text-[#515D7D]">
-                                    ไม่มีกิจกรรมย่อยในไตรมาสที่เลือก (โครงการมีกิจกรรมย่อยทั้งหมด {row.totalActivityCount} รายการ)
-                                  </td>
-                                </tr>
-                              ) : (
-                                row.activities.map((act) => (
-                                  <tr key={act.activityId} className="hover:bg-[#FAF8F2]/50 transition-colors">
-                                    <td className="py-2.5 pl-10 pr-3 text-xs">
-                                      <p className="font-medium text-[#1C2B4F]">
-                                        {act.activityCode ? `${act.activityCode} · ` : ''}
-                                        {act.name}
-                                      </p>
-                                      {act.latestNote && (
-                                        <p className="text-[11px] text-[#515D7D] mt-0.5 line-clamp-1">
-                                          บันทึกความคืบหน้า: {act.latestNote}
-                                        </p>
-                                      )}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-xs text-[#515D7D]">
-                                      {act.responsibleName || p.responsibleName}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-xs text-[#515D7D]">
-                                      {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right text-xs text-[#515D7D]">
-                                      {formatCurrency(act.budget)}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right text-xs text-[#F26B1D]">
-                                      {formatCurrency(act.quarterSpent)}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right text-xs text-[#515D7D]">
-                                      {formatCurrency(act.cumulativeSpent)}
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right text-xs font-medium text-[#1E7E62]">
-                                      {act.progressPercent}%
-                                    </td>
-                                    <td className="py-2.5 px-3 text-xs">
-                                      <StatusIndicator status={act.isDelayed ? 'ล่าช้า' : act.status} />
-                                    </td>
-                                    <td className="py-2.5 px-3 text-right no-print">
-                                      <button
-                                        type="button"
-                                        onClick={() => excludeActivityFromReport(act)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
-                                        title="ลบแถบกิจกรรมย่อยนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        ลบแถบ
-                                      </button>
-                                    </td>
-                                  </tr>
-                                ))
-                              ))}
-                          </React.Fragment>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-xs">
+                              <p className="font-medium text-[#1C2B4F]">{p.departmentName}</p>
+                              <p className="text-[#515D7D] mt-0.5">{p.responsibleName}</p>
+                            </td>
+                            <td className="py-3 px-3 text-xs text-[#515D7D]">
+                              {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
+                              {formatCurrency(p.budget)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
+                              {formatCurrency(row.quarterSpent)}
+                            </td>
+                            <td className="py-3 px-3 text-right text-[#1C2B4F]">
+                              {formatCurrency(p.spentAmount)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1C2B4F]">
+                              {p.progressPercent}%
+                            </td>
+                            <td className="py-3 px-3">
+                              <StatusIndicator status={p.isDelayed ? 'ล่าช้า' : p.status} />
+                            </td>
+                            <td className="py-3 px-3 text-right no-print">
+                              <button
+                                type="button"
+                                onClick={() => removeProjectFromReport(p, candidateProjectIds)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
+                                title="ลบแถบโครงการนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                ลบแถบ
+                              </button>
+                            </td>
+                          </tr>
                         );
                       })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Section 2: Independent Sub-Activities Selection & Table */}
+            <div className="pastel-card p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ListChecks className="w-4 h-4 text-[#1E7E62]" />
+                    <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
+                      ส่วนที่ 2: รายการกิจกรรมย่อยสำหรับรายงานผู้บริหาร ({activeData.metrics.totalActivities}/{activeData.candidateActivityRows.length} กิจกรรม)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#515D7D] mt-0.5">
+                    เลือกเฉพาะรายกิจกรรมย่อยได้อิสระ แยกคนละส่วนกับตารางโครงการ · การเลือกหรือกดปุ่ม “ลบแถบ” มีผลเฉพาะหน้ารายงานนี้เท่านั้น
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 no-print">
+                  {reportSelection.selectedActivityIds !== null && (
+                    <button
+                      type="button"
+                      onClick={selectAllActivities}
+                      className="btn-pastel btn-warning px-3 py-1.5 text-xs"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      แสดงกิจกรรมย่อยทั้งหมด
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowActivityPicker((v) => !v)}
+                    className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 btn-icon" />
+                    {showActivityPicker ? 'ซ่อนตัวเลือกกิจกรรมย่อย' : 'เลือกกิจกรรมย่อยเฉพาะราย'}
+                    {showActivityPicker ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {showActivityPicker && (
+                <div className="no-print rounded-2xl border border-[#DFD9C8] bg-[#FAF8F2] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+                      <div className="relative flex-1 min-w-[170px] max-w-xs">
+                        <Search className="w-3.5 h-3.5 text-[#515D7D] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={activityPickerSearch}
+                          onChange={(e) => setActivityPickerSearch(e.target.value)}
+                          placeholder="ค้นหาชื่อกิจกรรมย่อย หรือรหัส..."
+                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] focus:outline-none"
+                        />
+                      </div>
+
+                      <select
+                        value={activityPickerProjectId}
+                        onChange={(e) => setActivityPickerProjectId(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] focus:outline-none max-w-[230px]"
+                      >
+                        <option value="">กรองตามโครงการ: ทุกโครงการ</option>
+                        {pickerActivityParentProjects.map((p) => (
+                          <option key={p.projectId} value={p.projectId}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value=""
+                        onChange={(e) => addSingleActivityToReport(e.target.value, candidateActivityIds)}
+                        className="px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] focus:outline-none max-w-[250px]"
+                      >
+                        <option value="">+ เพิ่มกิจกรรมย่อยเฉพาะราย...</option>
+                        {activeData.candidateActivityRows
+                          .filter((a) => !selectedActivityIdSet.has(a.activityId))
+                          .map((a) => (
+                            <option key={a.activityId} value={a.activityId}>
+                              {a.activityCode ? `${a.activityCode} · ` : ''}
+                              {a.name} ({a.projectCode})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-[#515D7D] tabular-nums">
+                        เลือกแล้ว {activeData.activityRows.length} / {activeData.candidateActivityRows.length} กิจกรรม
+                      </span>
+                      <button
+                        type="button"
+                        onClick={selectAllActivities}
+                        className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#F3F0E6] text-xs font-medium text-[#1C2B4F] cursor-pointer whitespace-nowrap"
+                      >
+                        เลือกทั้งหมด
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllActivities}
+                        className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#FDECE9] text-xs font-medium text-[#C83E2B] cursor-pointer whitespace-nowrap"
+                      >
+                        ล้างที่เลือก
+                      </button>
+                    </div>
+                  </div>
+
+                  {pickerActivityCandidates.length === 0 ? (
+                    <p className="text-xs text-[#515D7D] py-2">
+                      ไม่พบกิจกรรมย่อยตามเงื่อนไขที่ค้นหาในไตรมาสนี้
+                    </p>
+                  ) : (
+                    <div className="max-h-60 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 pr-1">
+                      {pickerActivityCandidates.map((act) => {
+                        const checked = selectedActivityIdSet.has(act.activityId);
+                        return (
+                          <label
+                            key={act.activityId}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-white border-[#1E7E62]/45'
+                                : 'bg-[#F6F3EA] border-[#DFD9C8]/80 opacity-80 hover:opacity-100'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleActivitySelection(act.activityId, candidateActivityIds)}
+                              className="mt-0.5 rounded accent-[#1E7E62] cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium text-[#1C2B4F] truncate">
+                                {act.activityCode ? `${act.activityCode} · ` : ''}
+                                {act.name}
+                              </p>
+                              <p className="text-[11px] text-[#515D7D] tabular-nums truncate mt-0.5">
+                                โครงการ: {act.projectCode} {act.projectName} · ก้าวหน้า {act.progressPercent}%
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeData.activityRows.length === 0 ? (
+                <div className="py-10 text-center space-y-3 border-t border-[#DFD9C8]">
+                  <p className="font-mitr text-sm text-[#1C2B4F]">
+                    {activeData.candidateActivityRows.length > 0
+                      ? 'ยังไม่ได้เลือกกิจกรรมย่อยสำหรับแสดงในรายงานส่วนนี้'
+                      : `ไม่มีรายการกิจกรรมย่อยในช่วง ${activeQuarterMeta ? activeQuarterMeta.label : 'ที่เลือก'}`}
+                  </p>
+                  <p className="text-xs text-[#515D7D]">
+                    {activeData.candidateActivityRows.length > 0
+                      ? 'ติ๊กเลือกกิจกรรมย่อยเฉพาะรายจากตัวเลือกด้านบน หรือกดปุ่มแสดงกิจกรรมย่อยทั้งหมด'
+                      : 'ลองเปลี่ยนตัวกรองไตรมาส ปีงบประมาณ หรือเลือก “ทั้งหมด (4 ไตรมาส)”'}
+                  </p>
+                  {reportSelection.selectedActivityIds !== null && activeData.candidateActivityRows.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={selectAllActivities}
+                      className="btn-pastel btn-secondary px-4 py-2 text-xs mx-auto"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      แสดงกิจกรรมย่อยทั้งหมด ({activeData.candidateActivityRows.length})
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[960px] text-sm tabular-nums">
+                    <thead>
+                      <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
+                        <th className="py-2.5 px-3 font-medium">รหัส / กิจกรรมย่อย</th>
+                        <th className="py-2.5 px-3 font-medium">กลุ่มงาน · ผู้รับผิดชอบ</th>
+                        <th className="py-2.5 px-3 font-medium">ระยะเวลา</th>
+                        <th className="py-2.5 px-3 font-medium text-right">งบกิจกรรม</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายไตรมาส</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
+                        <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้า</th>
+                        <th className="py-2.5 px-3 font-medium">สถานะ</th>
+                        <th className="py-2.5 px-3 font-medium text-right no-print">จัดการแถบ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#DFD9C8]/70">
+                      {activeData.activityRows.map((act) => (
+                        <tr key={act.activityId} className="hover:bg-[#FAF8F2] transition-colors">
+                          <td className="py-3 px-3">
+                            <div className="min-w-0">
+                              <p className="font-mitr font-medium text-[#1C2B4F]">
+                                {act.activityCode ? `${act.activityCode} · ` : ''}
+                                {act.name}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => onOpenProject(act.projectId, 'activities')}
+                                onMouseEnter={() => preloadApiGet(`/api/projects/${act.projectId}`)}
+                                className="text-xs text-[#515D7D] hover:text-[#F26B1D] transition-colors text-left inline-flex items-center gap-1 cursor-pointer mt-0.5"
+                              >
+                                <span>
+                                  โครงการ: {act.projectCode} {act.projectName}
+                                </span>
+                                <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
+                              </button>
+                              {act.latestNote && (
+                                <p className="text-[11px] text-[#515D7D] mt-0.5 line-clamp-1">
+                                  บันทึกความคืบหน้า: {act.latestNote}
+                                </p>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-xs">
+                            <p className="font-medium text-[#1C2B4F]">{act.departmentName}</p>
+                            <p className="text-[#515D7D] mt-0.5">{act.responsibleName || '-'}</p>
+                          </td>
+                          <td className="py-3 px-3 text-xs text-[#515D7D]">
+                            {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
+                            {formatCurrency(act.budget)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
+                            {formatCurrency(act.quarterSpent)}
+                          </td>
+                          <td className="py-3 px-3 text-right text-[#1C2B4F]">
+                            {formatCurrency(act.cumulativeSpent)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1E7E62]">
+                            {act.progressPercent}%
+                          </td>
+                          <td className="py-3 px-3 text-xs">
+                            <StatusIndicator status={act.isDelayed ? 'ล่าช้า' : act.status} />
+                          </td>
+                          <td className="py-3 px-3 text-right no-print">
+                            <button
+                              type="button"
+                              onClick={() => removeActivityFromReport(act, candidateActivityIds)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#C83E2B] hover:bg-[#C83E2B]/10 transition-colors cursor-pointer whitespace-nowrap"
+                              title="ลบแถบกิจกรรมย่อยนี้เฉพาะหน้ารายงานผู้บริหาร (ไม่ลบข้อมูลจริง)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              ลบแถบ
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -1667,21 +2186,21 @@ export function QuarterlyReportView({
             <tbody>
               <tr>
                 <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                  โครงการในไตรมาส
+                  โครงการที่คัดเลือก
                 </td>
                 <td className="border border-[#777] px-2.5 py-1.5 w-1/4">
                   {formatNumber(activeData.metrics.totalProjects)} โครงการ
                 </td>
                 <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                  งบประมาณโครงการรวม
+                  งบประมาณรวมตามรายการที่เลือก
                 </td>
                 <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">
-                  {formatCurrency(activeData.metrics.totalProjectBudget)} บาท
+                  {formatCurrency(activeData.metrics.effectiveBudget)} บาท
                 </td>
               </tr>
               <tr>
                 <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
-                  กิจกรรมย่อยเชื่อมโยง
+                  กิจกรรมย่อยที่คัดเลือก
                 </td>
                 <td className="border border-[#777] px-2.5 py-1.5">
                   {formatNumber(activeData.metrics.totalActivities)} กิจกรรม (เสร็จ{' '}
@@ -1750,7 +2269,7 @@ export function QuarterlyReportView({
               <tr className="bg-[#EFEFEA]">
                 <th className="border border-[#777] px-2 py-1 text-left">ไตรมาส</th>
                 <th className="border border-[#777] px-2 py-1 text-center">โครงการ / กิจกรรมย่อย</th>
-                <th className="border border-[#777] px-2 py-1 text-right">งบโครงการ (บาท)</th>
+                <th className="border border-[#777] px-2 py-1 text-right">งบประมาณ (บาท)</th>
                 <th className="border border-[#777] px-2 py-1 text-right">เบิกจ่ายในไตรมาส (บาท)</th>
                 <th className="border border-[#777] px-2 py-1 text-center">ก้าวหน้าเฉลี่ยกิจกรรม</th>
                 <th className="border border-[#777] px-2 py-1 text-center">ล่าช้า</th>
@@ -1764,7 +2283,7 @@ export function QuarterlyReportView({
                     {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
                   </td>
                   <td className="border border-[#777] px-2 py-1 text-right">
-                    {formatCurrency(metrics.totalProjectBudget)}
+                    {formatCurrency(metrics.effectiveBudget)}
                   </td>
                   <td className="border border-[#777] px-2 py-1 text-right">
                     {formatCurrency(metrics.quarterSpent)}
@@ -1781,19 +2300,19 @@ export function QuarterlyReportView({
           </table>
         </div>
 
-        {/* Section 4: Connected Projects & Sub-Activities */}
-        <div className="mb-5">
+        {/* Section 4.1: Selected Projects (Independent Section) */}
+        <div className="mb-4">
           <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            4. รายละเอียดโครงการและกิจกรรมย่อยที่เชื่อมโยง ({activeData.rows.length} โครงการ)
+            4.1 รายการโครงการที่คัดเลือก ({activeData.projectRows.length} โครงการ)
           </h4>
-          {activeData.rows.length === 0 ? (
-            <p className="text-[11px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
+          {activeData.projectRows.length === 0 ? (
+            <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
           ) : (
             <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
               <thead>
                 <tr className="bg-[#EFEFEA]">
-                  <th className="border border-[#777] px-2 py-1 text-left">โครงการ / กิจกรรมย่อย</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-32">กลุ่มงาน/ผู้รับผิดชอบ</th>
+                  <th className="border border-[#777] px-2 py-1 text-left">รหัส / ชื่อโครงการ</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-36">กลุ่มงาน / ผู้รับผิดชอบ</th>
                   <th className="border border-[#777] px-2 py-1 text-right w-22">งบประมาณ</th>
                   <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาส</th>
                   <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
@@ -1801,56 +2320,84 @@ export function QuarterlyReportView({
                 </tr>
               </thead>
               <tbody>
-                {activeData.rows.map((row, idx) => {
+                {activeData.projectRows.map((row, idx) => {
                   const p = row.project;
                   return (
-                    <React.Fragment key={p.projectId}>
-                      <tr className="bg-[#F8F8F6]">
-                        <td className="border border-[#777] px-2 py-1 font-semibold">
-                          {idx + 1}. {p.projectCode} {p.name}
-                        </td>
-                        <td className="border border-[#777] px-2 py-1">
-                          {p.departmentName}
-                        </td>
-                        <td className="border border-[#777] px-2 py-1 text-right font-semibold">
-                          {formatCurrency(p.budget)}
-                        </td>
-                        <td className="border border-[#777] px-2 py-1 text-right font-semibold">
-                          {formatCurrency(row.quarterSpent)}
-                        </td>
-                        <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
-                          {p.progressPercent}%
-                        </td>
-                        <td className="border border-[#777] px-2 py-1 text-center">
-                          {p.isDelayed ? 'ล่าช้า' : p.status}
-                        </td>
-                      </tr>
-                      {row.activities.map((act) => (
-                        <tr key={act.activityId}>
-                          <td className="border border-[#777] pl-5 pr-2 py-1 text-[#222]">
-                            - {act.activityCode ? `${act.activityCode} ` : ''}
-                            {act.name}
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-[#333]">
-                            {act.responsibleName || p.responsibleName}
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-right">
-                            {formatCurrency(act.budget)}
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-right">
-                            {formatCurrency(act.quarterSpent)}
-                          </td>
-                          <td className="border border-[#777] px-1.5 py-1 text-center">
-                            {act.progressPercent}%
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-center">
-                            {act.isDelayed ? 'ล่าช้า' : act.status}
-                          </td>
-                        </tr>
-                      ))}
-                    </React.Fragment>
+                    <tr key={p.projectId}>
+                      <td className="border border-[#777] px-2 py-1 font-semibold">
+                        {idx + 1}. {p.projectCode} {p.name}
+                      </td>
+                      <td className="border border-[#777] px-2 py-1">
+                        {p.departmentName} ({p.responsibleName})
+                      </td>
+                      <td className="border border-[#777] px-2 py-1 text-right">
+                        {formatCurrency(p.budget)}
+                      </td>
+                      <td className="border border-[#777] px-2 py-1 text-right">
+                        {formatCurrency(row.quarterSpent)}
+                      </td>
+                      <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                        {p.progressPercent}%
+                      </td>
+                      <td className="border border-[#777] px-2 py-1 text-center">
+                        {p.isDelayed ? 'ล่าช้า' : p.status}
+                      </td>
+                    </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* Section 4.2: Selected Sub-Activities (Independent Section) */}
+        <div className="mb-5">
+          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+            4.2 รายการกิจกรรมย่อยที่คัดเลือก ({activeData.activityRows.length} กิจกรรม)
+          </h4>
+          {activeData.activityRows.length === 0 ? (
+            <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
+          ) : (
+            <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
+              <thead>
+                <tr className="bg-[#EFEFEA]">
+                  <th className="border border-[#777] px-2 py-1 text-left">กิจกรรมย่อย (โครงการ)</th>
+                  <th className="border border-[#777] px-2 py-1 text-left w-36">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-22">งบกิจกรรม</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาส</th>
+                  <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
+                  <th className="border border-[#777] px-2 py-1 text-center w-20">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeData.activityRows.map((act, idx) => (
+                  <tr key={act.activityId}>
+                    <td className="border border-[#777] px-2 py-1">
+                      <span className="font-semibold">
+                        {idx + 1}. {act.activityCode ? `${act.activityCode} ` : ''}
+                        {act.name}
+                      </span>
+                      <span className="block text-[9.5px] text-[#444]">
+                        โครงการ: {act.projectCode} {act.projectName}
+                      </span>
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-[#222]">
+                      {act.departmentName} ({act.responsibleName || '-'})
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-right">
+                      {formatCurrency(act.budget)}
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-right">
+                      {formatCurrency(act.quarterSpent)}
+                    </td>
+                    <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                      {act.progressPercent}%
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-center">
+                      {act.isDelayed ? 'ล่าช้า' : act.status}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}
