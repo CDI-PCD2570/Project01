@@ -2315,10 +2315,68 @@ export function QuarterlyReportView({
           </table>
         </div>
 
-        {/* Section 4.1: Selected Projects (Independent Section) */}
+        {/* Section 4: Group Quarterly Performance */}
+        <div className="mb-4 print-keep-together">
+          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+            4. สรุปผลดำเนินงานรายกลุ่มงาน ({activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'})
+          </h4>
+          {groupBreakdown.length === 0 ? (
+            <p className="text-[11px] text-[#444]">- ไม่มีข้อมูลรายกลุ่มงานตามรายการที่เลือก -</p>
+          ) : (
+            <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
+              <thead>
+                <tr className="bg-[#EFEFEA]">
+                  <th className="border border-[#777] px-2 py-1 text-left">กลุ่มงาน</th>
+                  <th className="border border-[#777] px-1.5 py-1 text-right w-14">โครงการ</th>
+                  <th className="border border-[#777] px-1.5 py-1 text-right w-20">กิจกรรมย่อย (เสร็จ/รวม)</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-22">งบประมาณรวม</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาสนี้</th>
+                  <th className="border border-[#777] px-2 py-1 text-right w-24">เบิกจ่ายสะสม</th>
+                  <th className="border border-[#777] px-1.5 py-1 text-center w-16">ก้าวหน้าโครงการ</th>
+                  <th className="border border-[#777] px-1.5 py-1 text-center w-16">ก้าวหน้ากิจกรรมย่อย</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groupBreakdown.map((g) => (
+                  <tr key={g.departmentId}>
+                    <td className="border border-[#777] px-2 py-1 font-semibold">
+                      {g.name}
+                      {g.delayedCount > 0 && (
+                        <span className="font-normal text-[#444]"> (ล่าช้า {g.delayedCount})</span>
+                      )}
+                    </td>
+                    <td className="border border-[#777] px-1.5 py-1 text-right">
+                      {formatNumber(g.projects)}
+                    </td>
+                    <td className="border border-[#777] px-1.5 py-1 text-right">
+                      {formatNumber(g.completedActivities)}/{formatNumber(g.activities)}
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-right">
+                      {formatCurrency(g.budget)}
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-right font-semibold">
+                      {formatCurrency(g.quarterSpent)}
+                    </td>
+                    <td className="border border-[#777] px-2 py-1 text-right">
+                      {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
+                    </td>
+                    <td className="border border-[#777] px-1.5 py-1 text-center">
+                      {g.avgProjectProg}%
+                    </td>
+                    <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                      {g.avgActivityProg}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* Section 5.1: Selected Projects (Independent Section) */}
         <div className="mb-4">
           <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            4.1 รายการโครงการที่คัดเลือก ({activeData.projectRows.length} โครงการ)
+            5.1 รายการโครงการที่คัดเลือก ({activeData.projectRows.length} โครงการ)
           </h4>
           {activeData.projectRows.length === 0 ? (
             <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
@@ -2369,10 +2427,10 @@ export function QuarterlyReportView({
           )}
         </div>
 
-        {/* Section 4.2: Selected Sub-Activities (Independent Section) */}
+        {/* Section 5.2: Selected Sub-Activities (Independent Section) */}
         <div className="mb-5">
           <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            4.2 รายการกิจกรรมย่อยที่คัดเลือก ({activeData.activityRows.length} กิจกรรม)
+            5.2 รายการกิจกรรมย่อยที่คัดเลือก ({activeData.activityRows.length} กิจกรรม)
           </h4>
           {activeData.activityRows.length === 0 ? (
             <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
