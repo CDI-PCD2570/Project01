@@ -14,25 +14,28 @@ import {
   FolderKanban,
   FolderOpen,
   History,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   Lock,
-  LockOpen,
   Menu,
   Receipt,
   RefreshCw,
   Settings as SettingsIcon,
   TrendingUp,
+  Unlock,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import {
   apiFetch,
+  clearApiCache,
   formatThaiDate,
   getAuthToken,
-  patchStartupSnapshot,
   preloadApiGet,
   readStartupSnapshot,
+  readStoredAuthToken,
   setAuthToken,
   setCachedApiData,
   writeStartupSnapshot,
@@ -49,10 +52,6 @@ import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
-if (typeof window !== 'undefined') {
-  preloadApiGet('/api/startup');
-}
-
 const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
 const ProjectDetailView = lazy(() =>
   import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
@@ -68,6 +67,7 @@ const QuarterlyReportView = lazy(() =>
 );
 const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
 const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const UsersView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.UsersView })));
 const DepartmentsView = lazy(() =>
   import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
 );
@@ -86,6 +86,7 @@ type ActiveView =
   | 'reports'
   | 'files'
   | 'departments'
+  | 'users'
   | 'settings'
   | 'logs';
 
@@ -102,7 +103,7 @@ const PUBLIC_USER: UserRecord = {
   updatedAt: '',
 };
 
-function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void {
+function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
   switch (viewId) {
     case 'dashboard':
       preloadApiGet('/api/dashboard?');
@@ -153,14 +154,18 @@ function preloadViewAssets(viewId: ActiveView, protectedUnlocked: boolean): void
       break;
     case 'departments':
       void import('./components/AdminViews');
-      if (protectedUnlocked) preloadApiGet('/api/departments');
+      if (isAdmin) preloadApiGet('/api/departments');
+      break;
+    case 'users':
+      void import('./components/AdminViews');
+      if (isAdmin) preloadApiGet('/api/users');
       break;
     case 'settings':
       void import('./components/AdminViews');
       break;
     case 'logs':
       void import('./components/AdminViews');
-      if (protectedUnlocked) preloadApiGet('/api/logs');
+      if (isAdmin) preloadApiGet('/api/logs');
       break;
   }
 }
@@ -172,7 +177,7 @@ interface MenuItem {
   activeGrad: string;
   pastelBg: string;
   accentText: string;
-  protectedByCode?: boolean;
+  adminOnly?: boolean;
 }
 
 const MENU_ITEMS: MenuItem[] = [
@@ -255,7 +260,16 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    protectedByCode: true,
+    adminOnly: true,
+  },
+  {
+    id: 'users',
+    label: 'จัดการสิทธิ์ผู้ใช้',
+    icon: Users,
+    activeGrad: 'grad-blue text-white shadow-[0_8px_18px_-4px_rgba(55,123,234,0.4)]',
+    pastelBg: 'hover:bg-[#377BEA]/10',
+    accentText: 'text-[#377BEA]',
+    adminOnly: true,
   },
   {
     id: 'settings',
@@ -264,7 +278,7 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    protectedByCode: true,
+    adminOnly: true,
   },
   {
     id: 'logs',
@@ -273,7 +287,7 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.35)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    protectedByCode: true,
+    adminOnly: true,
   },
 ];
 
@@ -374,29 +388,23 @@ interface StartupPayload {
   revision?: string;
 }
 
-function hydrateInitialSnapshot(snap: StartupPayload | null): StartupPayload | null {
-  if (!snap) return null;
-  setCachedApiData('/api/dashboard?', snap.dashboard);
-  setCachedApiData('/api/departments', snap.departments);
-  setCachedApiData('/api/users', snap.users);
-  if (snap.projects) {
-    setCachedApiData('/api/projects', snap.projects);
-  }
-  if (snap.activities) {
-    setCachedApiData('/api/activities', snap.activities);
-  }
-  return snap;
-}
-
 export default function App() {
-  const [initialSnapshot] = useState<StartupPayload | null>(() =>
-    hydrateInitialSnapshot(readStartupSnapshot<StartupPayload>())
-  );
-  const [settings, setSettings] = useState<PublicSettings | null>(() => initialSnapshot?.settings ?? null);
-  const [departments, setDepartments] = useState<DepartmentRecord[]>(() => initialSnapshot?.departments ?? []);
-  const [users, setUsers] = useState<UserRecord[]>(() => initialSnapshot?.users ?? []);
+  const initialSnapRef = useRef<StartupPayload | null>(readStartupSnapshot<StartupPayload>());
+
   const [unlockedActor, setUnlockedActor] = useState<UserRecord | null>(null);
-  const [bootLoading, setBootLoading] = useState<boolean>(() => !initialSnapshot);
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+  const pendingUnlockActionRef = useRef<(() => void) | null>(null);
+
+  const [settings, setSettings] = useState<PublicSettings | null>(
+    () => initialSnapRef.current?.settings ?? null
+  );
+  const [departments, setDepartments] = useState<DepartmentRecord[]>(
+    () => initialSnapRef.current?.departments ?? []
+  );
+  const [users, setUsers] = useState<UserRecord[]>(
+    () => initialSnapRef.current?.users ?? []
+  );
+  const [bootLoading, setBootLoading] = useState<boolean>(() => !initialSnapRef.current);
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
@@ -412,13 +420,11 @@ export default function App() {
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const notifPanelRef = useRef<HTMLDivElement | null>(null);
   const [notifications, setNotifications] = useState<DashboardData['notifications']>(
-    () => initialSnapshot?.notifications ?? []
+    () => initialSnapRef.current?.notifications ?? []
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
   const [googleSyncing, setGoogleSyncing] = useState(false);
-  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
-  const pendingUnlockActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -445,20 +451,8 @@ export default function App() {
   }, [notifOpen]);
 
   const protectedUnlocked = Boolean(unlockedActor);
+  const isAdmin = unlockedActor?.role === 'admin';
   const activeActor = unlockedActor || PUBLIC_USER;
-
-  const requestUnlock = useCallback(
-    (onUnlocked?: () => void): boolean => {
-      if (protectedUnlocked) {
-        onUnlocked?.();
-        return true;
-      }
-      pendingUnlockActionRef.current = onUnlocked ?? null;
-      setUnlockModalOpen(true);
-      return false;
-    },
-    [protectedUnlocked]
-  );
 
   const notify = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -469,6 +463,19 @@ export default function App() {
       }, 4200);
     },
     []
+  );
+
+  const requestUnlock = useCallback(
+    (onUnlocked?: () => void): boolean => {
+      if (unlockedActor) {
+        onUnlocked?.();
+        return true;
+      }
+      pendingUnlockActionRef.current = onUnlocked || null;
+      setUnlockModalOpen(true);
+      return false;
+    },
+    [unlockedActor]
   );
 
   const applyStartupPayload = useCallback((data: StartupPayload) => {
@@ -485,13 +492,13 @@ export default function App() {
     if (data.activities) {
       setCachedApiData('/api/activities', data.activities);
     }
-    writeStartupSnapshot(data);
-    if (data.isAdmin && data.authUser) {
-      setUnlockedActor(data.authUser);
-    }
     if (data.revision) {
       setLastKnownRevision(data.revision);
     }
+    if (data.authUser) {
+      setUnlockedActor(data.authUser);
+    }
+    writeStartupSnapshot(data);
   }, []);
 
   const loadStartup = useCallback(
@@ -501,9 +508,9 @@ export default function App() {
         setBootLoading(true);
         setBootError(null);
       }
-      let lastError = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้';
+      let lastError = 'ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์และ Google Sheet ได้';
 
-      for (let attempt = 0; attempt < (silent ? 1 : 3); attempt++) {
+      for (let attempt = 0; attempt < (silent ? 1 : 2); attempt++) {
         try {
           const res = await apiFetch<StartupPayload>('/api/startup');
           if (res.success && res.data) {
@@ -512,11 +519,11 @@ export default function App() {
             return;
           }
           lastError = res.message || lastError;
-        } catch {
-          lastError = 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์';
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : lastError;
         }
-        if (!silent && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 700));
+        if (!silent && attempt < 1) {
+          await new Promise((r) => setTimeout(r, 500));
         }
       }
 
@@ -528,15 +535,33 @@ export default function App() {
     [applyStartupPayload]
   );
 
-  const hasInitialSnapshotRef = useRef(Boolean(initialSnapshot));
-
+  // Restore session token (if unlocked earlier in this browser tab) & boot startup immediately
   useEffect(() => {
-    void loadStartup({ silent: hasInitialSnapshotRef.current });
-  }, [loadStartup]);
+    const storedToken = readStoredAuthToken();
+    if (storedToken) {
+      setAuthToken(storedToken);
+      void apiFetch<{ user: UserRecord; isAdmin: boolean; settings: PublicSettings }>('/api/auth/me').then((res) => {
+        if (res.success && res.data?.user) {
+          setUnlockedActor(res.data.user);
+        } else {
+          setAuthToken(null);
+          setUnlockedActor(null);
+        }
+      });
+    }
 
-  // Preload lazy JS chunks unobtrusively during browser idle time without saturating startup network
+    if (initialSnapRef.current) {
+      applyStartupPayload(initialSnapRef.current);
+      setBootLoading(false);
+      void loadStartup({ silent: true });
+    } else {
+      void loadStartup();
+    }
+  }, [applyStartupPayload, loadStartup]);
+
+  // Preload lazy JS chunks unobtrusively during browser idle time
   useEffect(() => {
-    if (bootLoading || bootError) return;
+    if (bootLoading || bootError || !settings) return;
 
     const prefetchSecondary = () => {
       void import('./components/ProjectsView');
@@ -556,7 +581,7 @@ export default function App() {
     }
     const timer = window.setTimeout(prefetchSecondary, 900);
     return () => window.clearTimeout(timer);
-  }, [bootLoading, bootError]);
+  }, [bootLoading, bootError, settings]);
 
   const loadAppContext = useCallback(async () => {
     const res = await apiFetch<{
@@ -573,13 +598,6 @@ export default function App() {
       setNotifications(res.data.notifications);
       setCachedApiData('/api/departments', res.data.departments);
       setCachedApiData('/api/users', res.data.users);
-      patchStartupSnapshot({
-        settings: res.data.settings,
-        departments: res.data.departments,
-        users: res.data.users,
-        notifications: res.data.notifications,
-        revision: res.data.revision,
-      });
       if (res.data.revision) {
         setLastKnownRevision(res.data.revision);
       }
@@ -587,13 +605,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (bootLoading || bootError) return;
+    if (bootLoading || bootError || !settings) return;
     const onMutation = () => {
       void loadAppContext();
     };
     window.addEventListener('app:mutation', onMutation);
-    const token = protectedUnlocked ? getAuthToken() : null;
-    startRealtimeSync(token, async () => {
+    startRealtimeSync(getAuthToken(), async () => {
       await loadStartup({ silent: true });
       emitRealtimeRefresh();
     });
@@ -601,33 +618,32 @@ export default function App() {
       window.removeEventListener('app:mutation', onMutation);
       stopRealtimeSync();
     };
-  }, [bootLoading, bootError, protectedUnlocked, loadStartup, loadAppContext]);
+  }, [bootLoading, bootError, settings, unlockedActor, loadStartup, loadAppContext]);
 
-  const handlePasscodeUnlocked = (user: UserRecord, latestSettings: PublicSettings) => {
+  const handleUnlockSuccess = (user: UserRecord, nextSettings: PublicSettings) => {
     setUnlockedActor(user);
-    setSettings(latestSettings);
+    setSettings(nextSettings);
     setUnlockModalOpen(false);
-    void loadAppContext();
-    preloadApiGet('/api/departments');
-    preloadApiGet('/api/logs');
-    emitRealtimeRefresh();
     const pending = pendingUnlockActionRef.current;
     pendingUnlockActionRef.current = null;
-    if (pending) {
-      pending();
-    }
+    pending?.();
+    void loadAppContext();
   };
 
-  const handleLockSession = async () => {
+  const handleLockAccess = async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore logout error
     }
     setAuthToken(null);
+    clearApiCache();
     setUnlockedActor(null);
-    pendingUnlockActionRef.current = null;
-    notify('info', 'ล็อกสิทธิ์การแก้ไขแล้ว', 'เข้าสู่โหมดดูข้อมูลอย่างเดียว');
+    const currentMenu = MENU_ITEMS.find((m) => m.id === activeView);
+    if (currentMenu?.adminOnly) {
+      setActiveView('dashboard');
+    }
+    notify('info', 'ล็อกสิทธิ์ผู้ดูแลระบบเรียบร้อยแล้ว');
   };
 
   const executeHeaderGoogleAction = async () => {
@@ -727,9 +743,9 @@ export default function App() {
           <div className="w-14 h-14 rounded-2xl grad-pink text-white flex items-center justify-center mx-auto">
             <Building2 className="w-7 h-7" />
           </div>
-          <h2 className="font-mitr font-semibold text-lg text-[#1C2B4F]">ไม่สามารถเชื่อมต่อระบบได้ชั่วคราว</h2>
+          <h2 className="font-mitr font-semibold text-lg text-[#1C2B4F]">ไม่สามารถเชื่อมต่อฐานข้อมูลได้ชั่วคราว</h2>
           <p className="text-sm text-[#515D7D] leading-relaxed">
-            {bootError || 'เซิร์ฟเวอร์กำลังเริ่มต้นหรือยังไม่พร้อมให้บริการในขณะนี้'}
+            {bootError || 'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง'}
           </p>
           <button
             type="button"
@@ -801,15 +817,14 @@ export default function App() {
             const Icon = item.icon;
             const isActive =
               activeView === item.id || (activeView === 'project-detail' && item.id === 'projects');
-            const showLock = item.protectedByCode && !protectedUnlocked;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
-                onMouseEnter={() => preloadViewAssets(item.id, protectedUnlocked)}
-                onFocus={() => preloadViewAssets(item.id, protectedUnlocked)}
-                onTouchStart={() => preloadViewAssets(item.id, protectedUnlocked)}
+                onMouseEnter={() => preloadViewAssets(item.id, isAdmin)}
+                onFocus={() => preloadViewAssets(item.id, isAdmin)}
+                onTouchStart={() => preloadViewAssets(item.id, isAdmin)}
                 title={isCollapsed ? item.label : undefined}
                 className={`sidebar-item w-full flex items-center rounded-[14px] text-sm font-mitr font-medium cursor-pointer ${
                   isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between gap-2 px-3.5 py-2.5'
@@ -829,12 +844,8 @@ export default function App() {
                     <span className="sidebar-label truncate text-left">{item.label}</span>
                   )}
                 </span>
-                {showLock && !isCollapsed && (
-                  <Lock
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isActive ? 'text-white/90' : 'text-[#F3F0E6]/60'
-                    }`}
-                  />
+                {!isCollapsed && item.adminOnly && !isAdmin && (
+                  <Lock className="w-3.5 h-3.5 text-[#F3F0E6]/50 shrink-0" />
                 )}
               </button>
             );
@@ -908,31 +919,31 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
-              {/* Edit / Delete Passcode Lock Status Toggle */}
+              {/* Unlock / Lock Admin Mode */}
               {protectedUnlocked ? (
                 <button
                   type="button"
-                  onClick={() => void handleLockSession()}
+                  onClick={() => void handleLockAccess()}
                   className="btn-pastel btn-secondary px-3 py-2 text-xs"
-                  title="ล็อกสิทธิ์การแก้ไข เปลี่ยนแปลง และลบข้อมูล"
+                  title="ล็อกสิทธิ์แก้ไขและจัดการระบบ"
                 >
-                  <LockOpen className="w-3.5 h-3.5 text-[#1E7E62]" />
-                  <span className="hidden sm:inline">ปลดล็อกแก้ไขแล้ว · ล็อก</span>
+                  <Unlock className="w-3.5 h-3.5 text-[#1E7E62]" />
+                  <span className="hidden sm:inline">ปลดล็อกแล้ว · ล็อกสิทธิ์</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => requestUnlock()}
                   className="btn-pastel btn-primary px-3 py-2 text-xs"
-                  title="กรอกรหัสผ่านเพื่อแก้ไข เปลี่ยนแปลง และลบข้อมูล"
+                  title="ปลดล็อกรหัสผ่านเพื่อแก้ไขและจัดการระบบ"
                 >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">ปลดล็อกแก้ไข</span>
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">ปลดล็อกจัดการระบบ</span>
                 </button>
               )}
 
-              {/* Server-Side Google Sheets & Drive Quick Sync (when protected section unlocked) */}
-              {protectedUnlocked && settings.googleConfigured && (
+              {/* Server-Side Google Sheets & Drive Quick Sync (Admin unlocked) */}
+              {isAdmin && settings.googleConfigured && (
                 <div className="hidden md:flex items-center">
                   {!settings.googleSheetId || !settings.googleDriveFolderId ? (
                     <button
@@ -1172,7 +1183,7 @@ export default function App() {
         </header>
 
         {/* Main Content Viewport */}
-        <main className="flex-1 p-3 sm:p-6">
+        <main className="flex-1 p-3 sm:p-6 space-y-5">
           <Suspense
             fallback={
               <div className="space-y-5">
@@ -1286,23 +1297,39 @@ export default function App() {
               />
             )}
             {activeView === 'departments' &&
-              (protectedUnlocked ? (
+              (isAdmin ? (
                 <DepartmentsView
                   onDepartmentsChanged={loadAppContext}
                   notify={notify}
                 />
               ) : (
                 <LoginView
-                  sectionLabel="ฝ่ายงาน / กลุ่มงาน"
-                  onLoginSuccess={handlePasscodeUnlocked}
+                  sectionLabel="จัดการฝ่ายงาน / กลุ่มงาน"
+                  onLoginSuccess={handleUnlockSuccess}
+                  onCancel={() => navigateTo('dashboard')}
+                  notify={notify}
+                />
+              ))}
+            {activeView === 'users' &&
+              (isAdmin ? (
+                <UsersView
+                  currentUserId={activeActor.userId}
+                  departments={departments}
+                  onUsersChanged={loadAppContext}
+                  notify={notify}
+                />
+              ) : (
+                <LoginView
+                  sectionLabel="จัดการสิทธิ์ผู้ใช้"
+                  onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
                 />
               ))}
             {activeView === 'settings' &&
-              (protectedUnlocked && unlockedActor ? (
+              (isAdmin ? (
                 <SettingsView
-                  user={unlockedActor}
+                  user={activeActor}
                   settings={settings}
                   onSettingsSaved={(updated) => setSettings(updated)}
                   onDataRestored={loadAppContext}
@@ -1310,19 +1337,19 @@ export default function App() {
                 />
               ) : (
                 <LoginView
-                  sectionLabel="ตั้งค่า & สำรองข้อมูล"
-                  onLoginSuccess={handlePasscodeUnlocked}
+                  sectionLabel="ตั้งค่าระบบและเชื่อมต่อ Google Sheets & Drive"
+                  onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
                 />
               ))}
             {activeView === 'logs' &&
-              (protectedUnlocked ? (
+              (isAdmin ? (
                 <LogsView />
               ) : (
                 <LoginView
                   sectionLabel="Audit Log ระบบ"
-                  onLoginSuccess={handlePasscodeUnlocked}
+                  onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
                 />
@@ -1330,19 +1357,17 @@ export default function App() {
           </Suspense>
         </main>
 
+        {/* Passcode Unlock Modal */}
         <Modal
           open={unlockModalOpen}
           onClose={() => {
             setUnlockModalOpen(false);
             pendingUnlockActionRef.current = null;
           }}
-          title="ยืนยันรหัสผ่านเข้าใช้งาน"
-          subtitle="จำเป็นต้องกรอกรหัสผ่านเฉพาะการแก้ไข เปลี่ยนแปลง และลบข้อมูล"
-          maxWidth="max-w-lg"
+          title="ปลดล็อกสิทธิ์แก้ไขและจัดการระบบ"
         >
           <PasscodeUnlockPanel
-            cancelLabel="ยกเลิก"
-            onLoginSuccess={handlePasscodeUnlocked}
+            onLoginSuccess={handleUnlockSuccess}
             onCancel={() => {
               setUnlockModalOpen(false);
               pendingUnlockActionRef.current = null;

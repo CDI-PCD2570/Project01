@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Settings as SettingsIcon,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -37,10 +38,12 @@ import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator
 // 1. USERS MANAGEMENT VIEW (Admin only — Blue Accent)
 // ============================================================================
 export function UsersView({
+  currentUserId,
   departments,
   onUsersChanged,
   notify,
 }: {
+  currentUserId: string;
   departments: DepartmentRecord[];
   onUsersChanged: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
@@ -52,6 +55,9 @@ export function UsersView({
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<UserRecord | null>(null);
+  const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     username: '',
     password: '',
@@ -62,14 +68,11 @@ export function UsersView({
     status: 'active' as 'active' | 'inactive',
   });
 
-  const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);
-  const [newPassword, setNewPassword] = useState('');
-
   const loadUsers = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const res = await apiFetch<UserRecord[]>('/api/users');
-      if (res.success && res.data) setUsers(res.data);
+      const usersRes = await apiFetch<UserRecord[]>('/api/users');
+      if (usersRes.success && usersRes.data) setUsers(usersRes.data);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -77,6 +80,7 @@ export function UsersView({
 
   useEffect(() => {
     void loadUsers(Boolean(getCachedApiData('/api/users')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useRealtimeRefresh(() => {
@@ -90,6 +94,7 @@ export function UsersView({
     return users.filter(
       (u) =>
         !q ||
+        u.userId.toLowerCase().includes(q) ||
         u.username.toLowerCase().includes(q) ||
         u.fullName.toLowerCase().includes(q) ||
         (u.departmentName || '').toLowerCase().includes(q)
@@ -98,51 +103,69 @@ export function UsersView({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = editing
-      ? await apiFetch<UserRecord>(`/api/users/${editing.userId}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            fullName: form.fullName,
-            position: form.position,
-            departmentId: form.departmentId,
-            role: form.role,
-            status: form.status,
-          }),
-        })
-      : await apiFetch<UserRecord>('/api/users', {
-          method: 'POST',
-          body: JSON.stringify(form),
-        });
-    if (!res.success) {
-      notify('error', 'บันทึกผู้ใช้งานไม่สำเร็จ', res.message);
-      return;
+    setSaving(true);
+    try {
+      const res = editing
+        ? await apiFetch<UserRecord>(`/api/users/${editing.userId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              fullName: form.fullName,
+              position: form.position,
+              departmentId: form.departmentId,
+              role: form.role,
+              status: form.status,
+            }),
+          })
+        : await apiFetch<UserRecord>('/api/users', {
+            method: 'POST',
+            body: JSON.stringify({
+              username: form.username,
+              password: form.password,
+              fullName: form.fullName,
+              position: form.position,
+              departmentId: form.departmentId,
+              role: form.role,
+              status: form.status,
+            }),
+          });
+      if (!res.success) {
+        notify('error', editing ? 'แก้ไขผู้ใช้งานไม่สำเร็จ' : 'เพิ่มผู้ใช้งานไม่สำเร็จ', res.message);
+        return;
+      }
+      const saved = res.data;
+      if (saved) {
+        setUsers((prev) =>
+          editing ? prev.map((u) => (u.userId === saved.userId ? saved : u)) : [...prev, saved]
+        );
+      }
+      setModalOpen(false);
+      notify('success', editing ? 'แก้ไขข้อมูลผู้ใช้งานสำเร็จ' : 'เพิ่มผู้ใช้งานสำเร็จ');
+      void loadUsers(true);
+      void onUsersChanged();
+    } finally {
+      setSaving(false);
     }
-    const saved = res.data;
-    if (saved) {
-      setUsers((prev) =>
-        editing ? prev.map((u) => (u.userId === saved.userId ? saved : u)) : [saved, ...prev]
-      );
-    }
-    setModalOpen(false);
-    notify('success', editing ? 'อัปเดตผู้ใช้งานสำเร็จ' : 'เพิ่มผู้ใช้งานสำเร็จ');
-    void loadUsers(true);
-    void onUsersChanged();
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
-    const res = await apiFetch(`/api/users/${resetTarget.userId}/reset-password`, {
-      method: 'POST',
-      body: JSON.stringify({ newPassword }),
-    });
-    if (!res.success) {
-      notify('error', 'รีเซ็ตรหัสผ่านไม่สำเร็จ', res.message);
-      return;
+    setSaving(true);
+    try {
+      const res = await apiFetch(`/api/users/${resetTarget.userId}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ newPassword }),
+      });
+      if (!res.success) {
+        notify('error', 'รีเซ็ตรหัสผ่านไม่สำเร็จ', res.message);
+        return;
+      }
+      setResetTarget(null);
+      setNewPassword('');
+      notify('success', 'รีเซ็ตรหัสผ่านเรียบร้อยแล้ว');
+    } finally {
+      setSaving(false);
     }
-    notify('success', 'รีเซ็ตรหัสผ่านสำเร็จ', `ตั้งรหัสผ่านใหม่ให้ ${resetTarget.username} แล้ว`);
-    setResetTarget(null);
-    setNewPassword('');
   };
 
   const roleLabel = (r: UserRole) =>
@@ -156,8 +179,10 @@ export function UsersView({
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการผู้ใช้งานและสิทธิ์</h2>
-            <p className="text-xs text-[#515D7D]">เพิ่ม แก้ไข ปิดใช้งาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ</p>
+            <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการผู้ใช้งานและสิทธิ์เข้าถึง</h2>
+            <p className="text-xs text-[#515D7D]">
+              เพิ่ม แก้ไข กำหนดกลุ่มงาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ (บันทึกลง Google Sheet อัตโนมัติ)
+            </p>
           </div>
         </div>
         <button
@@ -189,7 +214,7 @@ export function UsersView({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหา Username ชื่อ-นามสกุล หรือฝ่ายงาน..."
+            placeholder="ค้นหาชื่อ-นามสกุล Username หรือกลุ่มงาน..."
             className="w-full pl-10 pr-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm focus:bg-white focus:outline-none"
           />
         </div>
@@ -199,11 +224,17 @@ export function UsersView({
         <SkeletonTable rows={5} />
       ) : (
         <div className="pastel-card p-5 sm:p-6 overflow-x-auto">
+          <div className="flex items-center gap-2 mb-3">
+            <ShieldCheck className="w-4 h-4 text-[#1E7E62]" />
+            <h3 className="font-mitr font-semibold text-sm text-[#1C2B4F]">
+              รายชื่อผู้ใช้งานในระบบ ({filtered.length})
+            </h3>
+          </div>
           <table className="w-full text-left border-collapse min-w-[780px]">
             <thead>
               <tr className="border-b border-[#DFD9C8] text-xs text-[#515D7D]">
-                <th className="py-3 px-2 font-medium">Username</th>
                 <th className="py-3 px-2 font-medium">ชื่อ-นามสกุล / ตำแหน่ง</th>
+                <th className="py-3 px-2 font-medium">Username / รหัสผู้ใช้</th>
                 <th className="py-3 px-2 font-medium">ฝ่ายงาน</th>
                 <th className="py-3 px-2 font-medium">สิทธิ์การใช้งาน</th>
                 <th className="py-3 px-2 font-medium">สถานะ</th>
@@ -213,12 +244,18 @@ export function UsersView({
             <tbody className="divide-y divide-[#DFD9C8] text-sm">
               {filtered.map((u) => (
                 <tr key={u.userId} className="hover:bg-[#FAF8F2]/70">
-                  <td className="py-3 px-2 font-medium text-[#1C2B4F]">{u.username}</td>
                   <td className="py-3 px-2">
-                    <p className="font-medium text-[#1C2B4F]">{u.fullName}</p>
+                    <p className="font-medium text-[#1C2B4F]">
+                      {u.fullName}
+                      {u.userId === currentUserId ? ' (กำลังใช้งาน)' : ''}
+                    </p>
                     <p className="text-xs text-[#515D7D]">{u.position || '-'}</p>
                   </td>
-                  <td className="py-3 px-2 text-xs text-[#1C2B4F]">{u.departmentName}</td>
+                  <td className="py-3 px-2 text-xs text-[#515D7D]">
+                    <p className="text-[#1C2B4F] font-medium">@{u.username}</p>
+                    <p className="text-[11px] tabular-nums">{u.userId}</p>
+                  </td>
+                  <td className="py-3 px-2 text-xs text-[#1C2B4F]">{u.departmentName || '-'}</td>
                   <td className="py-3 px-2 text-xs font-medium text-[#1C2B4F]">{roleLabel(u.role)}</td>
                   <td className="py-3 px-2">
                     <StatusIndicator status={u.status} />
@@ -254,7 +291,7 @@ export function UsersView({
                         className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
-                        Reset Password
+                        รีเซ็ตรหัส
                       </button>
                     </div>
                   </td>
@@ -265,33 +302,37 @@ export function UsersView({
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'แก้ไขข้อมูลผู้ใช้งาน' : 'เพิ่มผู้ใช้งานใหม่'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'แก้ไขข้อมูลและสิทธิ์ผู้ใช้งาน' : 'เพิ่มผู้ใช้งานใหม่'}
+      >
         <form onSubmit={handleSave} className="space-y-4 w-full min-w-0">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-medium text-[#1C2B4F] mb-1">Username *</label>
-              <input
-                type="text"
-                disabled={Boolean(editing)}
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm disabled:opacity-65"
-                required
-              />
-            </div>
-            {!editing && (
+          {!editing && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสผ่าน *</label>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">Username *</label>
+                <input
+                  type="text"
+                  value={form.username}
+                  onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#1C2B4F] mb-1">รหัสผ่านเริ่มต้น (อย่างน้อย 4 ตัว) *</label>
                 <input
                   type="password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+                  minLength={4}
                   required
                 />
               </div>
-            )}
-          </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-medium text-[#1C2B4F] mb-1">ชื่อ-นามสกุล *</label>
@@ -320,6 +361,7 @@ export function UsersView({
                 value={form.departmentId}
                 onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+                required
               >
                 {!departments.some((d) => d.departmentId === form.departmentId) && form.departmentId && (
                   <option value={form.departmentId}>{editing?.departmentName || form.departmentId}</option>
@@ -359,8 +401,9 @@ export function UsersView({
             <button type="button" onClick={() => setModalOpen(false)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
-              บันทึกข้อมูล
+            <button type="submit" disabled={saving} className="btn-pastel btn-success min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              บันทึกผู้ใช้งาน
             </button>
           </div>
         </form>
@@ -369,26 +412,29 @@ export function UsersView({
       <Modal
         open={Boolean(resetTarget)}
         onClose={() => setResetTarget(null)}
-        title={`รีเซ็ตรหัสผ่าน: ${resetTarget?.username || ''}`}
+        title={`รีเซ็ตรหัสผ่าน: ${resetTarget?.fullName || ''}`}
       >
-        <form onSubmit={handleResetPassword} className="space-y-4 w-full min-w-0">
+        <form onSubmit={handleResetPassword} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">กำหนดรหัสผ่านใหม่ *</label>
+            <label className="block text-xs font-medium text-[#1C2B4F] mb-1">
+              รหัสผ่านใหม่ (อย่างน้อย 4 ตัวอักษร) *
+            </label>
             <input
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="อย่างน้อย 4 ตัวอักษร"
-              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-base sm:text-sm"
+              minLength={4}
+              className="w-full px-3.5 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-[#FAF8F2] text-sm"
               required
             />
           </div>
-          <div className="flex flex-wrap-reverse sm:flex-nowrap justify-end gap-2.5 sm:gap-3">
-            <button type="button" onClick={() => setResetTarget(null)} className="btn-pastel btn-secondary min-h-[44px] px-5 py-2.5 text-sm w-full sm:w-auto">
+          <div className="pt-3 border-t border-[#DFD9C8] flex justify-end gap-2">
+            <button type="button" onClick={() => setResetTarget(null)} className="btn-pastel btn-secondary px-4 py-2 text-xs">
               ยกเลิก
             </button>
-            <button type="submit" className="btn-pastel btn-primary min-h-[44px] px-6 py-2.5 text-sm w-full sm:w-auto">
-              บันทึกรหัสผ่านใหม่
+            <button type="submit" disabled={saving} className="btn-pastel btn-primary px-5 py-2 text-xs">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              ยืนยันเปลี่ยนรหัสผ่าน
             </button>
           </div>
         </form>

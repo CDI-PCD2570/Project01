@@ -1,6 +1,5 @@
 import type { ApiResponse } from '../types';
 
-// Strictly in-memory token store (never localStorage or sessionStorage)
 let authToken: string | null = null;
 
 // In-memory SWR GET cache + in-flight deduplication for zero-latency tab navigation
@@ -8,22 +7,14 @@ const getCache = new Map<string, { data: unknown; ts: number; stale?: boolean }>
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
 const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v1';
-
-interface BootWindow extends Window {
-  __PMS_BOOT_PROMISE__?: Promise<ApiResponse<unknown> | null>;
-}
-
-export interface PublicStartupSnapshot<T = Record<string, unknown>> {
-  data: T;
-  savedAt: number;
-}
+const AUTH_TOKEN_STORAGE_KEY = 'pms:auth_token:v1';
 
 export function clearStartupSnapshot(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STARTUP_SNAPSHOT_KEY);
   } catch {
-    // ignore storage quota/privacy errors
+    // ignore storage errors
   }
 }
 
@@ -32,56 +23,41 @@ export function readStartupSnapshot<T extends object>(): T | null {
   try {
     const raw = window.localStorage.getItem(STARTUP_SNAPSHOT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as PublicStartupSnapshot<Record<string, unknown>>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
-      clearStartupSnapshot();
+    const parsed = JSON.parse(raw) as T & {
+      settings?: { schoolName?: string };
+      projects?: unknown[];
+    };
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (
+      Array.isArray(parsed.projects) &&
+      parsed.projects.length === 0 &&
+      parsed.settings?.schoolName === 'โรงเรียนตัวอย่างราชการไทย'
+    ) {
       return null;
     }
-    const d = parsed.data;
-    if (!d.settings || !d.dashboard || !Array.isArray(d.departments) || !Array.isArray(d.users)) {
-      clearStartupSnapshot();
-      return null;
-    }
-    // Enforce public-only boundary: never hydrate admin session state from localStorage
-    return {
-      ...d,
-      authUser: null,
-      isAdmin: false,
-    } as T;
+    return parsed as T;
   } catch {
-    clearStartupSnapshot();
     return null;
   }
 }
 
-export function writeStartupSnapshot(payload: {
-  settings: unknown;
-  departments: unknown[];
-  users: unknown[];
-  notifications: unknown[];
-  dashboard: unknown;
-  projects?: unknown[];
-  activities?: unknown[];
-  revision?: string;
-}): void {
-  if (typeof window === 'undefined') return;
+export function writeStartupSnapshot(payload: unknown): void {
+  if (typeof window === 'undefined' || !payload || typeof payload !== 'object') return;
   try {
-    const publicOnly = {
-      settings: payload.settings,
-      departments: payload.departments,
-      users: payload.users,
-      notifications: payload.notifications,
-      dashboard: payload.dashboard,
-      projects: payload.projects,
-      activities: payload.activities,
-      revision: payload.revision,
+    const typed = payload as {
+      settings?: { schoolName?: string };
+      projects?: unknown[];
     };
-    window.localStorage.setItem(
-      STARTUP_SNAPSHOT_KEY,
-      JSON.stringify({ data: publicOnly, savedAt: Date.now() })
-    );
+    if (
+      Array.isArray(typed.projects) &&
+      typed.projects.length === 0 &&
+      typed.settings?.schoolName === 'โรงเรียนตัวอย่างราชการไทย'
+    ) {
+      return;
+    }
+    window.localStorage.setItem(STARTUP_SNAPSHOT_KEY, JSON.stringify(payload));
   } catch {
-    // ignore storage quota/privacy errors
+    // ignore quota errors
   }
 }
 
@@ -90,20 +66,18 @@ export function patchStartupSnapshot(partial: Record<string, unknown>): void {
   try {
     const existing = readStartupSnapshot<Record<string, unknown>>();
     if (!existing) return;
-    const next = {
-      ...existing,
-      ...partial,
-      authUser: undefined,
-      isAdmin: undefined,
-    };
-    delete next.authUser;
-    delete next.isAdmin;
-    window.localStorage.setItem(
-      STARTUP_SNAPSHOT_KEY,
-      JSON.stringify({ data: next, savedAt: Date.now() })
-    );
+    window.localStorage.setItem(STARTUP_SNAPSHOT_KEY, JSON.stringify({ ...existing, ...partial }));
   } catch {
-    // ignore storage quota/privacy errors
+    // ignore storage errors
+  }
+}
+
+export function readStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
   }
 }
 
@@ -146,6 +120,17 @@ export function setAuthToken(token: string | null): void {
     clearApiCache();
   }
   authToken = token;
+  if (typeof window !== 'undefined') {
+    try {
+      if (token) {
+        window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
 }
 
 export function getAuthToken(): string | null {
@@ -169,24 +154,6 @@ async function executeApiFetch<T = unknown>(
   }
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
-  }
-
-  // Consume early parallel <head> boot fetch once for unauthenticated initial startup
-  if (!authToken && method === 'GET' && url === '/api/startup' && typeof window !== 'undefined') {
-    const bw = window as BootWindow;
-    const bootPromise = bw.__PMS_BOOT_PROMISE__;
-    if (bootPromise) {
-      delete bw.__PMS_BOOT_PROMISE__;
-      try {
-        const bootJson = (await bootPromise) as ApiResponse<T> | null;
-        if (bootJson && bootJson.success && bootJson.data !== undefined) {
-          getCache.set(url, { data: bootJson.data, ts: Date.now(), stale: false });
-          return bootJson;
-        }
-      } catch {
-        // fall through to standard fetch
-      }
-    }
   }
 
   const controller = new AbortController();
@@ -218,12 +185,11 @@ async function executeApiFetch<T = unknown>(
       };
     }
 
-    if (json.success && !url.startsWith('/api/realtime/')) {
+    if (json.success) {
       if (method === 'GET' && json.data !== undefined) {
         getCache.set(url, { data: json.data, ts: Date.now(), stale: false });
       } else if (method !== 'GET') {
         invalidateApiCache();
-        clearStartupSnapshot();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('app:mutation'));
         }
@@ -284,27 +250,15 @@ export async function apiUpload<T = unknown>(
       signal: controller.signal,
     });
     const text = await res.text();
-    let json: ApiResponse<T>;
-    try {
-      json = JSON.parse(text) as ApiResponse<T>;
-    } catch {
-      return {
-        success: false,
-        message: res.ok
-          ? 'รูปแบบข้อมูลจากเซิร์ฟเวอร์ไม่ถูกต้อง'
-          : `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})`,
-      };
-    }
-
+    const json = JSON.parse(text) as ApiResponse<T>;
     if (!res.ok && json.success !== false) {
-      return {
-        success: false,
-        message: json.message || `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})`,
-      };
+      return { success: false, message: json.message || `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})` };
     }
     if (json.success) {
       invalidateApiCache();
-      clearStartupSnapshot();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app:mutation'));
+      }
     }
     return json;
   } catch (err) {

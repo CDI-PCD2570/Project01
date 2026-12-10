@@ -36,6 +36,7 @@ export interface PublicSettings {
   googleLastSyncedAt?: string;
   googleSyncMode?: 'apps-script' | 'service-account' | 'unconfigured';
   googleConfigured?: boolean;
+  googleDisconnected?: boolean;
   updatedAt: string;
 }
 
