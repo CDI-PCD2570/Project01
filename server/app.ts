@@ -973,7 +973,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
   const mode = getServerGoogleSyncMode();
   const currentDb = loadDb();
   if (mode === 'unconfigured' || currentDb.settings.googleDisconnected) return false;
-  if (activeGoogleSyncCount > 0) return false;
+  if (activeGoogleSyncCount > 0 || googleSyncPending) return false;
 
   const maxAgeMs = options?.maxAgeMs ?? 3500;
   if (!options?.force && Date.now() - lastRemoteCheckAt < maxAgeMs) {
@@ -987,9 +987,13 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
     try {
       lastRemoteCheckAt = Date.now();
       const db = loadDb();
-      if (db.settings.googleDisconnected || activeGoogleSyncCount > 0) return false;
+      if (db.settings.googleDisconnected || activeGoogleSyncCount > 0 || googleSyncPending) return false;
 
-      const localLooksFresh = db.projects.length === 0 && db.activities.length === 0 && db.expenses.length === 0;
+      const localLooksFresh =
+        db.projects.length === 0 &&
+        db.activities.length === 0 &&
+        db.expenses.length === 0 &&
+        db.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย';
       const localUpdatedMs = Date.parse(db.settings.updatedAt || '');
 
       if (mode === 'apps-script') {
@@ -3999,7 +4003,7 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
       createdAt: nowIso(),
     };
     db.files.unshift(record);
-    await saveDb(db, { skipAutoGoogleSync: true, broadcast: false });
+    await saveDb(db);
 
     const publicUrl =
       category === 'branding'
@@ -4167,7 +4171,7 @@ app.delete('/api/files/:id', requireAdmin, async (req: AuthenticatedRequest, res
   }
   db.files.splice(idx, 1);
   addAuditLog(db, user, 'ลบไฟล์', `ลบไฟล์ "${file.originalName}"`, file.fileId);
-  await saveDb(db, { skipAutoGoogleSync: true });
+  await saveDb(db);
   res.json({ success: true, message: 'ลบไฟล์สำเร็จ' });
 });
 
