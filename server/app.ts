@@ -442,10 +442,15 @@ let kvWritePendingSerialized: string | null = null;
 
 // Per-dbVersion memoized computed data & pre-serialized/pre-gzipped HTTP response cache
 let enrichedCacheVersion = -1;
+let enrichedCacheTodayMs = -1;
 let enrichedProjectsCache: ProjectRecord[] = [];
 let enrichedProjectsMapCache = new Map<string, ProjectRecord>();
 let responseCacheVersion = -1;
 const responsePayloadCache = new Map<string, { raw: string; gz?: Buffer; etag: string }>();
+
+function getTimeBucket(): number {
+  return Math.floor(Date.now() / 60000);
+}
 
 function bumpDbVersion(): void {
   dbVersion += 1;
@@ -459,7 +464,8 @@ function getMemoizedEnrichedProjects(db: DatabaseSchema): {
   list: ProjectRecord[];
   byId: Map<string, ProjectRecord>;
 } {
-  if (enrichedCacheVersion !== dbVersion) {
+  const todayMs = getLocalTodayMs();
+  if (enrichedCacheVersion !== dbVersion || enrichedCacheTodayMs !== todayMs) {
     const list = computeAllProjectMetrics(db.projects, db);
     const byId = new Map<string, ProjectRecord>();
     for (const p of list) {
@@ -468,13 +474,15 @@ function getMemoizedEnrichedProjects(db: DatabaseSchema): {
     enrichedProjectsCache = list;
     enrichedProjectsMapCache = byId;
     enrichedCacheVersion = dbVersion;
+    enrichedCacheTodayMs = todayMs;
   }
   return { list: enrichedProjectsCache, byId: enrichedProjectsMapCache };
 }
 
-function computeStableEtag(db: DatabaseSchema | null, rawLength: number): string {
+function computeStableEtag(db: DatabaseSchema | null, rawLength: number, timeBucket?: number): string {
   const rev = db ? getDbRevision(db) : `v${dbVersion}`;
-  const hash = crypto.createHash('sha1').update(rev).digest('base64url').slice(0, 12);
+  const seed = timeBucket !== undefined ? `${rev}:${timeBucket}` : rev;
+  const hash = crypto.createHash('sha1').update(seed).digest('base64url').slice(0, 12);
   return `W/"${hash}-${rawLength}"`;
 }
 
@@ -482,22 +490,25 @@ function sendCachedJson(
   req: Request,
   res: Response,
   cacheKey: string,
-  computeBody: () => unknown
+  computeBody: () => unknown,
+  options?: { timeSensitive?: boolean }
 ): void {
   if (responseCacheVersion !== dbVersion) {
     responsePayloadCache.clear();
     responseCacheVersion = dbVersion;
   }
-  let entry = responsePayloadCache.get(cacheKey);
+  const timeBucket = options?.timeSensitive ? getTimeBucket() : undefined;
+  const effectiveKey = timeBucket !== undefined ? `${cacheKey}:tb=${timeBucket}` : cacheKey;
+  let entry = responsePayloadCache.get(effectiveKey);
   if (!entry) {
     const raw = JSON.stringify(computeBody());
-    const etag = computeStableEtag(cachedDb, raw.length);
+    const etag = computeStableEtag(cachedDb, raw.length, timeBucket);
     entry = { raw, etag };
     if (responsePayloadCache.size > 200) {
       const firstKey = responsePayloadCache.keys().next().value;
       if (firstKey) responsePayloadCache.delete(firstKey);
     }
-    responsePayloadCache.set(cacheKey, entry);
+    responsePayloadCache.set(effectiveKey, entry);
   }
 
   const ifNoneMatch = req.headers['if-none-match'];
@@ -1285,14 +1296,15 @@ export async function initStorage(): Promise<void> {
   await storageInitPromise;
 }
 
-function cachePrebuiltJson(key: string, db: DatabaseSchema, payload: unknown): void {
-  if (responsePayloadCache.has(key)) return;
+function cachePrebuiltJson(key: string, db: DatabaseSchema, payload: unknown, timeBucket?: number): void {
+  const effectiveKey = timeBucket !== undefined ? `${key}:tb=${timeBucket}` : key;
+  if (responsePayloadCache.has(effectiveKey)) return;
   const raw = JSON.stringify(payload);
   const gz = raw.length >= 2048 ? zlib.gzipSync(raw, { level: 1 }) : undefined;
-  responsePayloadCache.set(key, {
+  responsePayloadCache.set(effectiveKey, {
     raw,
     gz,
-    etag: computeStableEtag(db, raw.length),
+    etag: computeStableEtag(db, raw.length, timeBucket),
   });
 }
 
@@ -1304,27 +1316,38 @@ export function warmStartupCache(): void {
       responseCacheVersion = dbVersion;
     }
 
+    const timeBucket = getTimeBucket();
     const startupPayload = buildStartupPayload(db, false, PUBLIC_GUEST_ACTOR, '', '', '');
-    cachePrebuiltJson('startup:0:::', db, startupPayload);
+    cachePrebuiltJson('startup:0:::', db, startupPayload, timeBucket);
 
-    cachePrebuiltJson('app-context:0', db, {
-      success: true,
-      message: 'สำเร็จ',
-      data: {
-        settings: startupPayload.data.settings,
-        departments: startupPayload.data.departments,
-        users: startupPayload.data.users,
-        notifications: startupPayload.data.notifications,
-        isAdmin: false,
-        revision: startupPayload.data.revision,
+    cachePrebuiltJson(
+      'app-context:0',
+      db,
+      {
+        success: true,
+        message: 'สำเร็จ',
+        data: {
+          settings: startupPayload.data.settings,
+          departments: startupPayload.data.departments,
+          users: startupPayload.data.users,
+          notifications: startupPayload.data.notifications,
+          isAdmin: false,
+          revision: startupPayload.data.revision,
+        },
       },
-    });
+      timeBucket
+    );
 
-    cachePrebuiltJson('dashboard:::', db, {
-      success: true,
-      message: 'สำเร็จ',
-      data: startupPayload.data.dashboard,
-    });
+    cachePrebuiltJson(
+      'dashboard:::',
+      db,
+      {
+        success: true,
+        message: 'สำเร็จ',
+        data: startupPayload.data.dashboard,
+      },
+      timeBucket
+    );
   } catch {
     // non-fatal cache warmup
   }
@@ -1476,9 +1499,7 @@ function buildProjectMetricIndexes(db: DatabaseSchema) {
     }
   }
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayMs = today.getTime();
+  const todayMs = getLocalTodayMs();
 
   return { deptMap, actStats, expStats, fileCounts, todayMs };
 }
@@ -1488,11 +1509,18 @@ const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 function parseLocalDateMs(dateStr: string | undefined): number | null {
   const s = String(dateStr || '').trim();
   if (!s) return null;
-  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
-  if (isoMatch) {
-    let year = Number(isoMatch[1]);
+  const dateOnlyIso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (dateOnlyIso) {
+    let year = Number(dateOnlyIso[1]);
     if (year >= 2400) year -= 543;
-    const ms = Date.UTC(year, Number(isoMatch[2]) - 1, Number(isoMatch[3])) - BANGKOK_OFFSET_MS;
+    const ms = Date.UTC(year, Number(dateOnlyIso[2]) - 1, Number(dateOnlyIso[3])) - BANGKOK_OFFSET_MS;
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const naiveIso = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.exec(s);
+  if (naiveIso) {
+    let year = Number(naiveIso[1]);
+    if (year >= 2400) year -= 543;
+    const ms = Date.UTC(year, Number(naiveIso[2]) - 1, Number(naiveIso[3])) - BANGKOK_OFFSET_MS;
     return Number.isNaN(ms) ? null : ms;
   }
   const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
@@ -1663,21 +1691,26 @@ function buildScheduleCountdown(
     startDiff !== null &&
     startDiff >= 0 &&
     startDiff <= 14 &&
-    (status === 'ยังไม่เริ่ม' || Number(progressPercent || 0) === 0 || startDiff > 0)
+    (startDiff > 0 || Number(progressPercent || 0) < 100)
   ) {
-    const isUnder24Hours = msToStart !== null && msToStart > 0 && msToStart < msPerDay;
+    const isWithin24Hours = msToStart !== null && msToStart > 0 && msToStart <= msPerDay;
     let startPart: string;
     let headlineTag: string;
     let sortKey = startDiff;
 
-    if (isUnder24Hours && msToStart !== null) {
-      const hoursLeft = Math.floor(msToStart / msPerHour);
-      const minsLeft = Math.max(1, Math.floor((msToStart % msPerHour) / (1000 * 60)));
-      startPart =
-        hoursLeft >= 1
-          ? `ไม่ถึง 24 ชม. จะถึงวันเริ่มงาน (อีก ${hoursLeft} ชม.)`
-          : `ไม่ถึง 1 ชม. จะถึงวันเริ่มงาน (อีก ${minsLeft} นาที)`;
-      headlineTag = 'ไม่ถึง 24 ชั่วโมง จะถึงวันเริ่มงาน';
+    if (isWithin24Hours && msToStart !== null) {
+      if (msToStart < msPerDay) {
+        const hoursLeft = Math.floor(msToStart / msPerHour);
+        const minsLeft = Math.max(1, Math.floor((msToStart % msPerHour) / (1000 * 60)));
+        startPart =
+          hoursLeft >= 1
+            ? `ไม่ถึง 24 ชม. จะถึงวันเริ่มงาน (อีก ${hoursLeft} ชม.)`
+            : `ไม่ถึง 1 ชม. จะถึงวันเริ่มงาน (อีก ${minsLeft} นาที)`;
+        headlineTag = 'ไม่ถึง 24 ชั่วโมง จะถึงวันเริ่มงาน';
+      } else {
+        startPart = 'อีก 1 วันถึงวันเริ่มงาน (24 ชม.)';
+        headlineTag = 'อีก 1 วันถึงวันเริ่มงาน';
+      }
       sortKey = 0.5;
     } else if (startDiff === 0) {
       startPart = 'เริ่มดำเนินงานวันนี้';
@@ -1701,7 +1734,24 @@ function buildScheduleCountdown(
     };
   }
 
+  const msToEnd = endMs !== null ? endMs - nowMs : null;
   if (endDiff !== null && endDiff > 0 && endDiff <= 14) {
+    if (msToEnd !== null && msToEnd > 0 && msToEnd < msPerDay) {
+      const hoursLeft = Math.floor(msToEnd / msPerHour);
+      const minsLeft = Math.max(1, Math.floor((msToEnd % msPerHour) / (1000 * 60)));
+      const label =
+        hoursLeft >= 1
+          ? `ไม่ถึง 24 ชม. จะครบกำหนด (อีก ${hoursLeft} ชม.)`
+          : `ไม่ถึง 1 ชม. จะครบกำหนด (อีก ${minsLeft} นาที)`;
+      return {
+        type: 'warning',
+        daysRemaining: endDiff,
+        sortKey: 0.5,
+        daysLabel: label,
+        headlineTag: 'ไม่ถึง 24 ชั่วโมง จะครบกำหนด',
+        targetDate: String(endDate || ''),
+      };
+    }
     return {
       type: 'warning',
       daysRemaining: endDiff,
@@ -2535,37 +2585,49 @@ app.get('/api/startup', optionalAuth, (req: AuthenticatedRequest, res: Response)
   const st = String(req.query.status || '').trim();
   const isAdmin = Boolean(req.isAdmin);
   const cacheKey = `startup:${isAdmin ? '1' : '0'}:${fy}:${dept}:${st}`;
-  sendCachedJson(req, res, cacheKey, () => {
-    const db = loadDb();
-    return buildStartupPayload(db, isAdmin, req.authUser || PUBLIC_GUEST_ACTOR, fy, dept, st);
-  });
+  sendCachedJson(
+    req,
+    res,
+    cacheKey,
+    () => {
+      const db = loadDb();
+      return buildStartupPayload(db, isAdmin, req.authUser || PUBLIC_GUEST_ACTOR, fy, dept, st);
+    },
+    { timeSensitive: true }
+  );
 });
 
 app.get('/api/app-context', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
   const isAdmin = Boolean(req.isAdmin);
   const cacheKey = `app-context:${isAdmin ? '1' : '0'}`;
-  sendCachedJson(req, res, cacheKey, () => {
-    const db = loadDb();
-    const user = req.authUser || PUBLIC_GUEST_ACTOR;
-    const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
-    const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
+  sendCachedJson(
+    req,
+    res,
+    cacheKey,
+    () => {
+      const db = loadDb();
+      const user = req.authUser || PUBLIC_GUEST_ACTOR;
+      const usersList = db.users.map((u) => sanitizeUser(u, db.departments));
+      const visibleUsers = isAdmin ? usersList : usersList.filter((u) => u.status === 'active');
 
-    const enrichedProjects = getMemoizedEnrichedProjects(db).list;
-    const notifications = buildNotificationsForProjects(enrichedProjects, db.activities, user.role);
+      const enrichedProjects = getMemoizedEnrichedProjects(db).list;
+      const notifications = buildNotificationsForProjects(enrichedProjects, db.activities, user.role);
 
-    return {
-      success: true,
-      message: 'สำเร็จ',
-      data: {
-        settings: toPublicSettings(db),
-        departments: db.departments,
-        users: visibleUsers,
-        notifications,
-        isAdmin,
-        revision: getDbRevision(db),
-      },
-    };
-  });
+      return {
+        success: true,
+        message: 'สำเร็จ',
+        data: {
+          settings: toPublicSettings(db),
+          departments: db.departments,
+          users: visibleUsers,
+          notifications,
+          isAdmin,
+          revision: getDbRevision(db),
+        },
+      };
+    },
+    { timeSensitive: true }
+  );
 });
 
 // ============================================================================
@@ -2576,16 +2638,22 @@ app.get('/api/dashboard', optionalAuth, (req: AuthenticatedRequest, res: Respons
   const dept = String(req.query.departmentId || '').trim();
   const st = String(req.query.status || '').trim();
   const cacheKey = `dashboard:${fy}:${dept}:${st}`;
-  sendCachedJson(req, res, cacheKey, () => {
-    const db = loadDb();
-    const payload = buildDashboardPayload(db, {
-      fiscalYear: fy,
-      departmentId: dept,
-      status: st,
-      user: req.authUser || PUBLIC_GUEST_ACTOR,
-    });
-    return { success: true, message: 'สำเร็จ', data: payload };
-  });
+  sendCachedJson(
+    req,
+    res,
+    cacheKey,
+    () => {
+      const db = loadDb();
+      const payload = buildDashboardPayload(db, {
+        fiscalYear: fy,
+        departmentId: dept,
+        status: st,
+        user: req.authUser || PUBLIC_GUEST_ACTOR,
+      });
+      return { success: true, message: 'สำเร็จ', data: payload };
+    },
+    { timeSensitive: true }
+  );
 });
 
 // ============================================================================

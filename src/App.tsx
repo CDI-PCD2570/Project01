@@ -32,6 +32,7 @@ import {
   clearApiCache,
   formatThaiDate,
   getAuthToken,
+  patchStartupSnapshot,
   preloadApiGet,
   readStartupSnapshot,
   readStoredAuthToken,
@@ -589,6 +590,12 @@ export default function App() {
       setNotifications(res.data.notifications);
       setCachedApiData('/api/departments', res.data.departments);
       setCachedApiData('/api/users', res.data.users);
+      patchStartupSnapshot({
+        settings: res.data.settings,
+        departments: res.data.departments,
+        users: res.data.users,
+        notifications: res.data.notifications,
+      });
       if (res.data.revision) {
         setLastKnownRevision(res.data.revision);
       }
@@ -600,13 +607,26 @@ export default function App() {
     const onMutation = () => {
       void loadAppContext();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadAppContext();
+      }
+    };
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadAppContext();
+      }
+    }, 60000);
     window.addEventListener('app:mutation', onMutation);
+    document.addEventListener('visibilitychange', onVisibility);
     startRealtimeSync(getAuthToken(), async () => {
       await loadStartup({ silent: true });
       emitRealtimeRefresh();
     });
     return () => {
+      window.clearInterval(refreshTimer);
       window.removeEventListener('app:mutation', onMutation);
+      document.removeEventListener('visibilitychange', onVisibility);
       stopRealtimeSync();
     };
   }, [bootLoading, bootError, settings, unlockedActor, loadStartup, loadAppContext]);
