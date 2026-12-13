@@ -157,7 +157,7 @@ async function executeApiFetch<T = unknown>(
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
   try {
     const res = await fetch(url, {

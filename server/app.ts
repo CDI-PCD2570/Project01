@@ -821,11 +821,11 @@ async function ensureServiceAccountTargets(
   return { folderId, folderUrl, sheetId, sheetUrl, createdFolder, createdSheet };
 }
 
-async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, targetDb?: DatabaseSchema): Promise<void> {
+async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, targetDb?: DatabaseSchema): Promise<boolean> {
   const checkDb = targetDb || loadDb();
-  if (checkDb.settings.googleDisconnected) return;
+  if (checkDb.settings.googleDisconnected) return true;
   const mode = getServerGoogleSyncMode();
-  if (mode === 'unconfigured') return;
+  if (mode === 'unconfigured') return true;
   // Never overwrite a populated remote Google Sheet with an unseeded default template
   const isUnseededDefault =
     snapshotView.projects.length === 0 &&
@@ -833,7 +833,7 @@ async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, target
     snapshotView.expenses.length === 0 &&
     snapshotView.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย' &&
     !snapshotView.settings.googleSheetId;
-  if (isUnseededDefault) return;
+  if (isUnseededDefault) return true;
 
   try {
     let sheetId = '';
@@ -874,18 +874,21 @@ async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, target
       if (folderUrl) liveDb.settings.googleDriveFolderUrl = folderUrl;
       liveDb.settings.googleLastSyncedAt = syncedAt;
       cachedDb = liveDb;
+      bumpDbVersion();
       writeDbLocal(liveDb);
       if (HAS_KV) {
         await kvSetString(KV_DB_KEY, JSON.stringify(liveDb));
       }
     }
+    return true;
   } catch {
     // Do not fail primary save if Google sync encounters a temporary error
+    return false;
   }
 }
 
-async function syncDbToGoogleServer(db: DatabaseSchema): Promise<void> {
-  await syncDbSnapshotToGoogleServer(buildSyncableDbView(db), db);
+async function syncDbToGoogleServer(db: DatabaseSchema): Promise<boolean> {
+  return syncDbSnapshotToGoogleServer(buildSyncableDbView(db), db);
 }
 
 const realtimeSubscribers = new Set<Response>();
@@ -896,6 +899,7 @@ let activeGoogleSyncCount = 0;
 let googleSyncPending = false;
 let googleSyncWorker: Promise<void> | null = null;
 let googleSyncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let immediateGoogleSyncQueue: Promise<void> = Promise.resolve();
 
 async function drainPendingBackgroundGoogleSync(): Promise<void> {
   googleSyncPending = false;
@@ -946,6 +950,28 @@ function scheduleBackgroundGoogleSync(delayMs = 40): void {
     googleSyncDebounceTimer = null;
     void flushBackgroundGoogleSync();
   }, delayMs);
+}
+
+function syncLatestDbToGoogleImmediate(): Promise<void> {
+  const run = immediateGoogleSyncQueue.then(async () => {
+    await drainPendingBackgroundGoogleSync();
+    const latestDb = loadDb();
+    if (latestDb.settings.googleDisconnected || getServerGoogleSyncMode() === 'unconfigured') {
+      return;
+    }
+    activeGoogleSyncCount += 1;
+    try {
+      const ok = await syncDbToGoogleServer(latestDb);
+      lastRemoteCheckAt = Date.now();
+      if (!ok) {
+        scheduleBackgroundGoogleSync(2000);
+      }
+    } finally {
+      activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
+    }
+  });
+  immediateGoogleSyncQueue = run.catch(() => {});
+  return run;
 }
 
 function getDbRevision(db: DatabaseSchema): string {
@@ -1126,34 +1152,17 @@ async function saveDb(
   cachedDb = db;
   bumpDbVersion();
 
-  if (IS_VERCEL) {
-    writeDbLocal(db);
-    if (HAS_KV) {
-      await kvSetString(KV_DB_KEY, JSON.stringify(db));
-    }
-  } else {
-    scheduleAsyncDiskWrite(db);
-    if (HAS_KV) {
-      scheduleAsyncKvWrite(JSON.stringify(db));
-    }
-  }
-
-  if (options?.broadcast !== false) {
-    broadcastRealtimeUpdate(db, 'local');
+  writeDbLocal(db);
+  if (HAS_KV) {
+    await kvSetString(KV_DB_KEY, JSON.stringify(db));
   }
 
   if (!options?.skipAutoGoogleSync && !db.settings.googleDisconnected && getServerGoogleSyncMode() !== 'unconfigured') {
-    if (IS_VERCEL) {
-      activeGoogleSyncCount += 1;
-      try {
-        await syncDbToGoogleServer(db);
-        lastRemoteCheckAt = Date.now();
-      } finally {
-        activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
-      }
-    } else {
-      scheduleBackgroundGoogleSync(40);
-    }
+    await syncLatestDbToGoogleImmediate();
+  }
+
+  if (options?.broadcast !== false) {
+    broadcastRealtimeUpdate(loadDb(), 'local');
   }
 }
 
