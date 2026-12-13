@@ -1483,6 +1483,8 @@ function buildProjectMetricIndexes(db: DatabaseSchema) {
   return { deptMap, actStats, expStats, fileCounts, todayMs };
 }
 
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
 function parseLocalDateMs(dateStr: string | undefined): number | null {
   const s = String(dateStr || '').trim();
   if (!s) return null;
@@ -1490,31 +1492,27 @@ function parseLocalDateMs(dateStr: string | undefined): number | null {
   if (isoMatch) {
     let year = Number(isoMatch[1]);
     if (year >= 2400) year -= 543;
-    const dt = new Date(year, Number(isoMatch[2]) - 1, Number(isoMatch[3]));
-    dt.setHours(0, 0, 0, 0);
-    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+    const ms = Date.UTC(year, Number(isoMatch[2]) - 1, Number(isoMatch[3])) - BANGKOK_OFFSET_MS;
+    return Number.isNaN(ms) ? null : ms;
   }
   const slashMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
   if (slashMatch) {
     let year = Number(slashMatch[3]);
     if (year >= 2400) year -= 543;
-    const dt = new Date(year, Number(slashMatch[2]) - 1, Number(slashMatch[1]));
-    dt.setHours(0, 0, 0, 0);
-    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+    const ms = Date.UTC(year, Number(slashMatch[2]) - 1, Number(slashMatch[1])) - BANGKOK_OFFSET_MS;
+    return Number.isNaN(ms) ? null : ms;
   }
   const parsed = new Date(s);
   if (Number.isNaN(parsed.getTime())) return null;
-  if (parsed.getFullYear() >= 2400) {
-    parsed.setFullYear(parsed.getFullYear() - 543);
-  }
-  parsed.setHours(0, 0, 0, 0);
-  return parsed.getTime();
+  const bkk = new Date(parsed.getTime() + BANGKOK_OFFSET_MS);
+  let year = bkk.getUTCFullYear();
+  if (year >= 2400) year -= 543;
+  return Date.UTC(year, bkk.getUTCMonth(), bkk.getUTCDate()) - BANGKOK_OFFSET_MS;
 }
 
 function getLocalTodayMs(): number {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return today.getTime();
+  const bkk = new Date(Date.now() + BANGKOK_OFFSET_MS);
+  return Date.UTC(bkk.getUTCFullYear(), bkk.getUTCMonth(), bkk.getUTCDate()) - BANGKOK_OFFSET_MS;
 }
 
 function computeProjectMetricsWithIndex(
@@ -1618,10 +1616,12 @@ function buildScheduleCountdown(
   endDate: string | undefined,
   status: string,
   progressPercent: number,
-  todayMs: number
+  todayMs: number,
+  nowMs: number
 ): {
   type: 'warning' | 'danger';
   daysRemaining: number;
+  sortKey: number;
   daysLabel: string;
   headlineTag: string;
   targetDate: string;
@@ -1629,6 +1629,7 @@ function buildScheduleCountdown(
   if (status === 'เสร็จสิ้น' || status === 'ระงับ/ชะลอ') return null;
 
   const msPerDay = 1000 * 60 * 60 * 24;
+  const msPerHour = 1000 * 60 * 60;
   const startMs = parseLocalDateMs(startDate);
   const endMs = parseLocalDateMs(endDate);
   const startDiff = startMs !== null ? Math.round((startMs - todayMs) / msPerDay) : null;
@@ -1639,6 +1640,7 @@ function buildScheduleCountdown(
     return {
       type: 'danger',
       daysRemaining: endDiff,
+      sortKey: endDiff,
       daysLabel: `เลยกำหนด ${overdue} วัน`,
       headlineTag: 'เลยกำหนดสิ้นสุด',
       targetDate: String(endDate || ''),
@@ -1649,14 +1651,42 @@ function buildScheduleCountdown(
     return {
       type: 'warning',
       daysRemaining: 0,
+      sortKey: 0,
       daysLabel: 'ครบกำหนดวันนี้',
       headlineTag: 'ครบกำหนดวันนี้',
       targetDate: String(endDate || ''),
     };
   }
 
-  if (startDiff !== null && startDiff >= 0 && startDiff <= 14 && (status === 'ยังไม่เริ่ม' || Number(progressPercent || 0) === 0 || startDiff > 0)) {
-    const startPart = startDiff === 0 ? 'เริ่มดำเนินงานวันนี้' : `อีก ${startDiff} วันถึงวันเริ่มงาน`;
+  const msToStart = startMs !== null ? startMs - nowMs : null;
+  if (
+    startDiff !== null &&
+    startDiff >= 0 &&
+    startDiff <= 14 &&
+    (status === 'ยังไม่เริ่ม' || Number(progressPercent || 0) === 0 || startDiff > 0)
+  ) {
+    const isUnder24Hours = msToStart !== null && msToStart > 0 && msToStart < msPerDay;
+    let startPart: string;
+    let headlineTag: string;
+    let sortKey = startDiff;
+
+    if (isUnder24Hours && msToStart !== null) {
+      const hoursLeft = Math.floor(msToStart / msPerHour);
+      const minsLeft = Math.max(1, Math.floor((msToStart % msPerHour) / (1000 * 60)));
+      startPart =
+        hoursLeft >= 1
+          ? `ไม่ถึง 24 ชม. จะถึงวันเริ่มงาน (อีก ${hoursLeft} ชม.)`
+          : `ไม่ถึง 1 ชม. จะถึงวันเริ่มงาน (อีก ${minsLeft} นาที)`;
+      headlineTag = 'ไม่ถึง 24 ชั่วโมง จะถึงวันเริ่มงาน';
+      sortKey = 0.5;
+    } else if (startDiff === 0) {
+      startPart = 'เริ่มดำเนินงานวันนี้';
+      headlineTag = 'เริ่มดำเนินงานวันนี้';
+    } else {
+      startPart = `อีก ${startDiff} วันถึงวันเริ่มงาน`;
+      headlineTag = `ใกล้เริ่มดำเนินงาน (อีก ${startDiff} วัน)`;
+    }
+
     const endPart =
       endDiff !== null && endDiff > 0
         ? ` · อีก ${endDiff} วันครบกำหนด`
@@ -1664,8 +1694,9 @@ function buildScheduleCountdown(
     return {
       type: 'warning',
       daysRemaining: startDiff,
+      sortKey,
       daysLabel: `${startPart}${endPart}`,
-      headlineTag: startDiff === 0 ? 'เริ่มดำเนินงานวันนี้' : `ใกล้เริ่มดำเนินงาน (อีก ${startDiff} วัน)`,
+      headlineTag,
       targetDate: String(startDate || endDate || ''),
     };
   }
@@ -1674,6 +1705,7 @@ function buildScheduleCountdown(
     return {
       type: 'warning',
       daysRemaining: endDiff,
+      sortKey: endDiff,
       daysLabel: `อีก ${endDiff} วันครบกำหนด`,
       headlineTag: `ใกล้ครบกำหนด (อีก ${endDiff} วัน)`,
       targetDate: String(endDate || ''),
@@ -1688,6 +1720,7 @@ function buildNotificationsForProjects(
   activities: ActivityRecord[],
   _userRole: UserRole
 ): DashboardData['notifications'] {
+  const nowMs = Date.now();
   const todayMs = getLocalTodayMs();
   const projectMap = new Map(enriched.map((p) => [p.projectId, p]));
   const scheduleItems: (DashboardData['notifications'][number] & { sortKey: number })[] = [];
@@ -1700,7 +1733,8 @@ function buildNotificationsForProjects(
       act.endDate,
       act.status,
       Number(act.progressPercent || 0),
-      todayMs
+      todayMs,
+      nowMs
     );
     if (!countdown) continue;
     scheduleItems.push({
@@ -1721,7 +1755,7 @@ function buildNotificationsForProjects(
       responsibleName: act.responsibleName || proj.responsibleName,
       departmentName: proj.departmentName,
       progressPercent: Number(act.progressPercent || 0),
-      sortKey: countdown.daysRemaining,
+      sortKey: countdown.sortKey,
     });
   }
 
@@ -1731,7 +1765,8 @@ function buildNotificationsForProjects(
       p.endDate,
       p.status,
       Number(p.progressPercent || 0),
-      todayMs
+      todayMs,
+      nowMs
     );
     if (!countdown) continue;
     scheduleItems.push({
@@ -1750,7 +1785,7 @@ function buildNotificationsForProjects(
       responsibleName: p.responsibleName,
       departmentName: p.departmentName,
       progressPercent: Number(p.progressPercent || 0),
-      sortKey: countdown.daysRemaining,
+      sortKey: countdown.sortKey,
     });
   }
 

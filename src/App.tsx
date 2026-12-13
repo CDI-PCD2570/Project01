@@ -24,7 +24,6 @@ import {
   Settings as SettingsIcon,
   TrendingUp,
   Unlock,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -46,7 +45,14 @@ import {
   startRealtimeSync,
   stopRealtimeSync,
 } from './lib/realtime';
-import type { ActivityRecord, DashboardData, DepartmentRecord, ProjectRecord, PublicSettings, UserRecord } from './types';
+import type {
+  ActivityRecord,
+  DashboardData,
+  DepartmentRecord,
+  ProjectRecord,
+  PublicSettings,
+  UserRecord,
+} from './types';
 import { DashboardView } from './components/DashboardView';
 import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
@@ -67,7 +73,6 @@ const QuarterlyReportView = lazy(() =>
 );
 const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
 const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
-const UsersView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.UsersView })));
 const DepartmentsView = lazy(() =>
   import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
 );
@@ -86,7 +91,6 @@ type ActiveView =
   | 'reports'
   | 'files'
   | 'departments'
-  | 'users'
   | 'settings'
   | 'logs';
 
@@ -155,10 +159,6 @@ function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
     case 'departments':
       void import('./components/AdminViews');
       if (isAdmin) preloadApiGet('/api/departments');
-      break;
-    case 'users':
-      void import('./components/AdminViews');
-      if (isAdmin) preloadApiGet('/api/users');
       break;
     case 'settings':
       void import('./components/AdminViews');
@@ -260,15 +260,6 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
-    adminOnly: true,
-  },
-  {
-    id: 'users',
-    label: 'จัดการสิทธิ์ผู้ใช้',
-    icon: Users,
-    activeGrad: 'grad-blue text-white shadow-[0_8px_18px_-4px_rgba(55,123,234,0.4)]',
-    pastelBg: 'hover:bg-[#377BEA]/10',
-    accentText: 'text-[#377BEA]',
     adminOnly: true,
   },
   {
@@ -1024,7 +1015,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setNotifOpen(false)}
-                            className="min-w-[40px] min-h-[40px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
+                            className="min-w-[38px] min-h-[38px] rounded-lg bg-white border border-[#DFD9C8] flex items-center justify-center text-[#515D7D] hover:text-[#1C2B4F] cursor-pointer"
                             aria-label="ปิดการแจ้งเตือน"
                           >
                             <X className="w-4 h-4" />
@@ -1095,15 +1086,17 @@ export default function App() {
                                         key={n.id}
                                         type="button"
                                         onMouseEnter={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
-                                        onFocus={() => n.projectId && preloadApiGet(`/api/projects/${n.projectId}`)}
                                         onClick={() => {
                                           if (n.projectId) {
-                                            openProjectDetail(n.projectId, n.kind === 'activity' ? 'activities' : 'info');
+                                            openProjectDetail(
+                                              n.projectId,
+                                              n.kind === 'activity' ? 'activities' : 'info'
+                                            );
                                           } else {
                                             setNotifOpen(false);
                                           }
                                         }}
-                                        className="w-full text-left px-4 py-3.5 hover:bg-[#FAF8F2] active:bg-[#F3F0E6] transition-colors cursor-pointer flex items-start gap-3 min-h-[60px]"
+                                        className="w-full text-left px-4 py-3.5 hover:bg-[#FAF8F2] transition-colors flex items-start gap-3 cursor-pointer min-h-[60px]"
                                       >
                                         <div
                                           className={`mt-0.5 shrink-0 ${
@@ -1149,16 +1142,13 @@ export default function App() {
                                               : n.departmentName || n.detail}
                                             {n.responsibleName ? ` · ${n.responsibleName}` : ''}
                                           </p>
-                                          {(n.startDate || n.endDate || n.targetDate) && (
+                                          {(n.startDate || n.endDate) && (
                                             <p className="text-[11px] text-[#515D7D] tabular-nums">
-                                              กำหนดการ:{' '}
-                                              {n.startDate && n.endDate
-                                                ? `${formatThaiDate(n.startDate)} – ${formatThaiDate(n.endDate)}`
-                                                : formatThaiDate(n.targetDate)}
+                                              กำหนดการ: {formatThaiDate(n.startDate)} – {formatThaiDate(n.endDate)}
                                             </p>
                                           )}
                                         </div>
-                                        <div className="shrink-0 flex items-center gap-1 text-[11px] font-mitr font-medium text-[#F26B1D] mt-1">
+                                        <div className="shrink-0 flex items-center gap-0.5 text-[11px] font-mitr font-medium text-[#F26B1D] mt-1">
                                           <span className="hidden sm:inline">เข้าดู</span>
                                           <ChevronRight className="w-4 h-4" />
                                         </div>
@@ -1305,22 +1295,6 @@ export default function App() {
               ) : (
                 <LoginView
                   sectionLabel="จัดการฝ่ายงาน / กลุ่มงาน"
-                  onLoginSuccess={handleUnlockSuccess}
-                  onCancel={() => navigateTo('dashboard')}
-                  notify={notify}
-                />
-              ))}
-            {activeView === 'users' &&
-              (isAdmin ? (
-                <UsersView
-                  currentUserId={activeActor.userId}
-                  departments={departments}
-                  onUsersChanged={loadAppContext}
-                  notify={notify}
-                />
-              ) : (
-                <LoginView
-                  sectionLabel="จัดการสิทธิ์ผู้ใช้"
                   onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
