@@ -279,22 +279,42 @@ export async function fetchProtectedBlob(url: string): Promise<{ blob: Blob; fil
   if (authToken) {
     headers.set('Authorization', `Bearer ${authToken}`);
   }
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: 'ไม่สามารถดาวน์โหลดไฟล์ได้' }));
-    throw new Error(err.message || 'ไม่สามารถดาวน์โหลดไฟล์ได้');
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 120000);
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (!res.ok) {
+      const rawErr = await res.text().catch(() => '');
+      let message = '';
+      if (rawErr) {
+        try {
+          const parsed = JSON.parse(rawErr) as { message?: string };
+          message = parsed.message || '';
+        } catch {
+          message = '';
+        }
+      }
+      throw new Error(message || `ไม่สามารถดาวน์โหลดไฟล์ได้ (HTTP ${res.status})`);
+    }
+    const disp = res.headers.get('Content-Disposition') || '';
+    let filename: string | undefined;
+    const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match?.[1]) {
+      filename = decodeURIComponent(utf8Match[1]);
+    } else {
+      const plainMatch = disp.match(/filename="?([^";]+)"?/i);
+      if (plainMatch?.[1]) filename = plainMatch[1];
+    }
+    const blob = await res.blob();
+    return { blob, filename };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('การดาวน์โหลดไฟล์ใช้เวลานานเกินไป');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
-  const disp = res.headers.get('Content-Disposition') || '';
-  let filename: string | undefined;
-  const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
-  if (utf8Match?.[1]) {
-    filename = decodeURIComponent(utf8Match[1]);
-  } else {
-    const plainMatch = disp.match(/filename="?([^";]+)"?/i);
-    if (plainMatch?.[1]) filename = plainMatch[1];
-  }
-  const blob = await res.blob();
-  return { blob, filename };
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -305,7 +325,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
 }
 
 const currencyFormatter = new Intl.NumberFormat('th-TH', {

@@ -693,6 +693,7 @@ export function SettingsView({
   const isDirtyRef = React.useRef(false);
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [backupProgress, setBackupProgress] = useState('');
 
   const updateFormField = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     isDirtyRef.current = true;
@@ -775,14 +776,67 @@ export function SettingsView({
 
   const handleBackupDownload = async () => {
     setBackingUp(true);
+    setBackupProgress('กำลังเตรียมข้อมูลสำรอง...');
     try {
-      const { blob, filename } = await fetchProtectedBlob('/api/backup/download');
-      triggerBlobDownload(blob, filename || 'project_system_backup.zip');
-      notify('success', 'สำรองข้อมูลสำเร็จ', 'ดาวน์โหลดไฟล์ ZIP ฐานข้อมูลและเอกสารทั้งหมดเรียบร้อย');
+      const startRes = await apiFetch<{
+        jobId: string;
+        status: 'building' | 'ready' | 'error';
+        totalFiles: number;
+        resolvedFiles: number;
+        missingFiles?: string[];
+        filename?: string;
+        error?: string;
+      }>('/api/backup/jobs', { method: 'POST' });
+
+      if (!startRes.success || !startRes.data?.jobId) {
+        throw new Error(startRes.message || 'ไม่สามารถเริ่มสร้างไฟล์สำรองข้อมูลได้');
+      }
+
+      const jobId = startRes.data.jobId;
+      let job = startRes.data;
+      const deadline = Date.now() + 5 * 60 * 1000;
+
+      while (job.status === 'building') {
+        if (Date.now() > deadline) {
+          throw new Error('การสร้างไฟล์สำรองข้อมูลใช้เวลานานเกินไป');
+        }
+        if (job.totalFiles > 0) {
+          setBackupProgress(
+            job.resolvedFiles >= job.totalFiles
+              ? 'กำลังบีบอัดไฟล์ ZIP...'
+              : `กำลังรวบรวมไฟล์ (${job.resolvedFiles}/${job.totalFiles})...`
+          );
+        } else {
+          setBackupProgress('กำลังสร้างไฟล์ ZIP...');
+        }
+        await new Promise((r) => window.setTimeout(r, 900));
+        const pollRes = await apiFetch<typeof job>(`/api/backup/jobs/${encodeURIComponent(jobId)}`);
+        if (!pollRes.success || !pollRes.data) {
+          throw new Error(pollRes.message || 'ไม่สามารถตรวจสอบสถานะการสำรองข้อมูลได้');
+        }
+        job = pollRes.data;
+      }
+
+      if (job.status === 'error') {
+        throw new Error(job.error || 'สร้างไฟล์สำรองข้อมูลไม่สำเร็จ');
+      }
+
+      setBackupProgress('กำลังดาวน์โหลดไฟล์ ZIP...');
+      const { blob, filename } = await fetchProtectedBlob(`/api/backup/jobs/${encodeURIComponent(jobId)}/download`);
+      triggerBlobDownload(blob, filename || job.filename || 'project_system_backup.zip');
+      const missingCount = job.missingFiles?.length || 0;
+      notify(
+        missingCount > 0 ? 'warning' : 'success',
+        'สำรองข้อมูลสำเร็จ',
+        missingCount > 0
+          ? `ดาวน์โหลดไฟล์ ZIP เรียบร้อย (ไม่สามารถดึงไฟล์แนบ ${missingCount} รายการ ดูรายละเอียดใน Backup_Manifest.json)`
+          : 'ดาวน์โหลดไฟล์ ZIP ฐานข้อมูลและเอกสารทั้งหมดเรียบร้อย'
+      );
     } catch (err) {
       notify('error', 'สำรองข้อมูลไม่สำเร็จ', err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');
     } finally {
       setBackingUp(false);
+      setBackupProgress('');
     }
   };
 
@@ -806,7 +860,7 @@ export function SettingsView({
           className="btn-pastel btn-primary px-5 py-2.5 text-sm"
         >
           {backingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          {backingUp ? 'กำลังสร้างไฟล์ ZIP สำรองข้อมูล...' : 'สำรองข้อมูลทั้งระบบ (.ZIP)'}
+          {backingUp ? backupProgress || 'กำลังสร้างไฟล์ ZIP สำรองข้อมูล...' : 'สำรองข้อมูลทั้งระบบ (.ZIP)'}
         </button>
       </div>
 

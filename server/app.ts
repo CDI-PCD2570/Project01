@@ -79,6 +79,7 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const DRIVE_ROOT = path.resolve(DATA_DIR, 'drive_storage');
 const TEMP_UPLOAD_DIR = path.resolve(DATA_DIR, 'tmp_uploads');
+const TEMP_BACKUP_DIR = path.resolve(DATA_DIR, 'tmp_backups');
 
 // ============================================================================
 // INTERNAL TYPES & DATABASE SCHEMA
@@ -171,7 +172,7 @@ const revokedTokens = new Map<string, number>();
 // UTILITY FUNCTIONS & CRYPTO HELPERS
 // ============================================================================
 export function ensureDirectories(): void {
-  for (const dir of [DATA_DIR, DRIVE_ROOT, TEMP_UPLOAD_DIR]) {
+  for (const dir of [DATA_DIR, DRIVE_ROOT, TEMP_UPLOAD_DIR, TEMP_BACKUP_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
@@ -1279,8 +1280,6 @@ export async function initStorage(): Promise<void> {
         db = loadDb();
       }
 
-      storageReady = true;
-
       // Sync with Google Sheets: await initial pull if local DB is empty/unseeded or on serverless
       const mode = getServerGoogleSyncMode();
       if (mode !== 'unconfigured' && !db.settings.googleDisconnected) {
@@ -1300,6 +1299,8 @@ export async function initStorage(): Promise<void> {
           });
         }
       }
+
+      storageReady = true;
     })();
   }
   await storageInitPromise;
@@ -1366,30 +1367,43 @@ async function resolveFileBuffer(file: FileRecord): Promise<Buffer | null> {
   try {
     const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) {
-      return fs.readFileSync(absPath);
+      const localBuf = fs.readFileSync(absPath);
+      if (localBuf.length > 0) {
+        return localBuf;
+      }
     }
     if (HAS_KV) {
       const b64 = await kvGetString(`${KV_FILE_PREFIX}${file.fileId}`);
       if (b64) {
         const buf = Buffer.from(b64, 'base64');
-        fs.mkdirSync(path.dirname(absPath), { recursive: true });
-        fs.writeFileSync(absPath, buf);
-        return buf;
+        if (buf.length > 0) {
+          fs.mkdirSync(path.dirname(absPath), { recursive: true });
+          fs.writeFileSync(absPath, buf);
+          return buf;
+        }
       }
     }
     if (file.driveFileId) {
       const mode = getServerGoogleSyncMode();
-      let buf: Buffer | null = null;
-      if (mode === 'apps-script') {
-        buf = await gasDownloadFile(file.driveFileId);
-      } else if (mode === 'service-account') {
-        const saToken = await getServiceAccountAccessToken();
-        buf = await downloadFileFromDrive(saToken, file.driveFileId);
-      }
-      if (buf && buf.length > 0) {
-        fs.mkdirSync(path.dirname(absPath), { recursive: true });
-        fs.writeFileSync(absPath, buf);
-        return buf;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          let buf: Buffer | null = null;
+          if (mode === 'apps-script') {
+            buf = await gasDownloadFile(file.driveFileId);
+          } else if (mode === 'service-account') {
+            const saToken = await getServiceAccountAccessToken();
+            buf = await downloadFileFromDrive(saToken, file.driveFileId);
+          }
+          if (buf && buf.length > 0) {
+            fs.mkdirSync(path.dirname(absPath), { recursive: true });
+            fs.writeFileSync(absPath, buf);
+            return buf;
+          }
+        } catch {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
       }
     }
     return null;
@@ -4381,24 +4395,102 @@ app.get('/api/logs', requireAdmin, (req: AuthenticatedRequest, res: Response) =>
   });
 });
 
-app.get('/api/backup/download', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+interface BackupJobState {
+  jobId: string;
+  status: 'building' | 'ready' | 'error';
+  totalFiles: number;
+  resolvedFiles: number;
+  missingFiles: string[];
+  filePath: string;
+  filename: string;
+  zipSize: number;
+  createdAt: number;
+  error?: string;
+}
+
+const backupJobs = new Map<string, BackupJobState>();
+const BACKUP_JOB_TTL_MS = 15 * 60 * 1000;
+const ALREADY_COMPRESSED_EXTS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.gz',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.mp4',
+  '.mp3',
+  '.avi',
+  '.mov',
+]);
+
+function cleanupExpiredBackupJobs(): void {
+  const cutoff = Date.now() - BACKUP_JOB_TTL_MS;
+  for (const [id, job] of backupJobs.entries()) {
+    if (job.createdAt < cutoff) {
+      backupJobs.delete(id);
+      if (job.filePath && fs.existsSync(job.filePath)) {
+        fs.promises.unlink(job.filePath).catch(() => {});
+      }
+    }
+  }
+  try {
+    ensureDirectories();
+    for (const entry of fs.readdirSync(TEMP_BACKUP_DIR)) {
+      const fullPath = path.join(TEMP_BACKUP_DIR, entry);
+      try {
+        const st = fs.statSync(fullPath);
+        if (st.mtimeMs < cutoff) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function sanitizeZipEntryPath(folderPath: string, fileName: string): string {
+  const folderParts = String(folderPath || 'ทั่วไป')
+    .split(/[/\\]+/)
+    .map((p) => sanitizeSegment(p, 'folder'))
+    .filter(Boolean);
+  const cleanFile = sanitizeSegment(fileName, 'file');
+  return ['drive_files', ...folderParts, cleanFile].join('/');
+}
+
+async function buildBackupZipToFile(
+  user: UserRecord,
+  onProgress?: (update: { totalFiles: number; resolvedFiles: number; missingFiles: string[] }) => void
+): Promise<{ filePath: string; filename: string; zipSize: number; missingFiles: string[] }> {
+  ensureDirectories();
+  cleanupExpiredBackupJobs();
+
   const db = loadDb();
-  const user = req.authUser!;
   const zip = new JSZip();
 
   const safeUsers = db.users.map((u) => sanitizeUser(u, db.departments));
   const safeSettings = toPublicSettings(db);
 
-  zip.file('sheets/Settings.json', JSON.stringify(safeSettings, null, 2));
-  zip.file('sheets/Users.json', JSON.stringify(safeUsers, null, 2));
-  zip.file('sheets/Departments.json', JSON.stringify(db.departments, null, 2));
-  zip.file('sheets/Projects.json', JSON.stringify(db.projects, null, 2));
-  zip.file('sheets/Activities.json', JSON.stringify(db.activities, null, 2));
-  zip.file('sheets/Expenses.json', JSON.stringify(db.expenses, null, 2));
-  zip.file('sheets/Progress.json', JSON.stringify(db.progress, null, 2));
-  zip.file('sheets/Reports.json', JSON.stringify(db.reports, null, 2));
-  zip.file('sheets/Files.json', JSON.stringify(db.files, null, 2));
-  zip.file('sheets/Logs.json', JSON.stringify(db.logs, null, 2));
+  const jsonZipOpts = { compression: 'DEFLATE' as const, compressionOptions: { level: 6 } };
+  zip.file('sheets/Settings.json', JSON.stringify(safeSettings, null, 2), jsonZipOpts);
+  zip.file('sheets/Users.json', JSON.stringify(safeUsers, null, 2), jsonZipOpts);
+  zip.file('sheets/Departments.json', JSON.stringify(db.departments, null, 2), jsonZipOpts);
+  zip.file('sheets/Projects.json', JSON.stringify(db.projects, null, 2), jsonZipOpts);
+  zip.file('sheets/Activities.json', JSON.stringify(db.activities, null, 2), jsonZipOpts);
+  zip.file('sheets/Expenses.json', JSON.stringify(db.expenses, null, 2), jsonZipOpts);
+  zip.file('sheets/Progress.json', JSON.stringify(db.progress, null, 2), jsonZipOpts);
+  zip.file('sheets/Reports.json', JSON.stringify(db.reports, null, 2), jsonZipOpts);
+  zip.file('sheets/Files.json', JSON.stringify(db.files, null, 2), jsonZipOpts);
+  zip.file('sheets/Logs.json', JSON.stringify(db.logs, null, 2), jsonZipOpts);
 
   zip.file(
     'sheets_csv/Projects.csv',
@@ -4412,7 +4504,8 @@ app.get('/api/backup/download', requireAdmin, async (req: AuthenticatedRequest, 
       { key: 'budget', label: 'งบประมาณที่ได้รับ' },
       { key: 'status', label: 'สถานะ' },
       { key: 'progressPercent', label: 'ความก้าวหน้า' },
-    ])
+    ]),
+    jsonZipOpts
   );
   zip.file(
     'sheets_csv/Expenses.csv',
@@ -4424,24 +4517,200 @@ app.get('/api/backup/download', requireAdmin, async (req: AuthenticatedRequest, 
       { key: 'category', label: 'ประเภทค่าใช้จ่าย' },
       { key: 'amount', label: 'จำนวนเงิน' },
       { key: 'status', label: 'สถานะ' },
-    ])
+    ]),
+    jsonZipOpts
   );
 
-  for (const f of db.files) {
-    const buf = await resolveFileBuffer(f);
-    if (buf) {
-      zip.file(`drive_files/${f.folderPath}/${f.fileId}_${f.originalName}`, buf);
-    }
+  const filesSnapshot = [...db.files];
+  const totalFiles = filesSnapshot.length;
+  let resolvedFiles = 0;
+  const missingFiles: string[] = [];
+  const includedFiles: Array<{ fileId: string; originalName: string; size: number }> = [];
+
+  onProgress?.({ totalFiles, resolvedFiles: 0, missingFiles: [] });
+
+  const queue = [...filesSnapshot];
+  const concurrency = Math.min(5, Math.max(1, queue.length));
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (queue.length > 0) {
+        const f = queue.shift();
+        if (!f) break;
+        const buf = await resolveFileBuffer(f);
+        resolvedFiles += 1;
+        if (buf && buf.length > 0) {
+          const ext = path.extname(f.originalName || '').toLowerCase();
+          const useStore = ALREADY_COMPRESSED_EXTS.has(ext);
+          const entryPath = sanitizeZipEntryPath(f.folderPath, `${f.fileId}_${f.originalName}`);
+          zip.file(entryPath, buf, {
+            compression: useStore ? 'STORE' : 'DEFLATE',
+            ...(useStore ? {} : { compressionOptions: { level: 1 } }),
+          });
+          includedFiles.push({ fileId: f.fileId, originalName: f.originalName, size: buf.length });
+        } else {
+          missingFiles.push(`${f.fileId}: ${f.originalName}`);
+        }
+        onProgress?.({ totalFiles, resolvedFiles, missingFiles: [...missingFiles] });
+      }
+    })
+  );
+
+  zip.file(
+    'sheets/Backup_Manifest.json',
+    JSON.stringify(
+      {
+        createdAt: nowIso(),
+        totalFiles,
+        includedCount: includedFiles.length,
+        missingFiles,
+        includedFiles,
+      },
+      null,
+      2
+    ),
+    jsonZipOpts
+  );
+
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T-]/g, '');
+  const filename = `project_backup_${stamp}.zip`;
+  const filePath = path.join(TEMP_BACKUP_DIR, `backup_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.zip`);
+
+  await new Promise<void>((resolve, reject) => {
+    const outStream = fs.createWriteStream(filePath);
+    outStream.on('finish', () => resolve());
+    outStream.on('error', reject);
+    zip
+      .generateNodeStream({ type: 'nodebuffer', streamFiles: true })
+      .on('error', reject)
+      .pipe(outStream);
+  });
+
+  const stat = fs.statSync(filePath);
+
+  try {
+    const latestDb = loadDb();
+    addAuditLog(latestDb, user, 'สำรองข้อมูล', 'ดาวน์โหลดไฟล์สำรองข้อมูลทั้งระบบ (.zip)', 'BACKUP');
+    await saveDb(latestDb);
+  } catch {
+    // Non-fatal: never abort completed backup ZIP if audit log persistence/sync warns
   }
 
-  addAuditLog(db, user, 'สำรองข้อมูล', 'ดาวน์โหลดไฟล์สำรองข้อมูลทั้งระบบ (.zip)', 'BACKUP');
-  await saveDb(db);
+  return { filePath, filename, zipSize: stat.size, missingFiles };
+}
 
-  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T-]/g, '');
+function streamZipFileResponse(res: Response, filePath: string, filename: string, zipSize: number, unlinkAfter = false): void {
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="project_backup_${stamp}.zip"`);
-  res.send(buffer);
+  res.setHeader('Content-Length', String(zipSize));
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  const readStream = fs.createReadStream(filePath);
+  if (unlinkAfter) {
+    res.on('close', () => {
+      fs.promises.unlink(filePath).catch(() => {});
+    });
+  }
+  readStream.on('error', () => {
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: 'ไม่สามารถอ่านไฟล์สำรองข้อมูลได้' });
+    } else {
+      res.end();
+    }
+  });
+  readStream.pipe(res);
+}
+
+app.post('/api/backup/jobs', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  cleanupExpiredBackupJobs();
+  const db = loadDb();
+  const user = req.authUser!;
+  const jobId = generateId('BKP');
+  const job: BackupJobState = {
+    jobId,
+    status: 'building',
+    totalFiles: db.files.length,
+    resolvedFiles: 0,
+    missingFiles: [],
+    filePath: '',
+    filename: '',
+    zipSize: 0,
+    createdAt: Date.now(),
+  };
+  backupJobs.set(jobId, job);
+
+  void buildBackupZipToFile(user, ({ totalFiles, resolvedFiles, missingFiles }) => {
+    job.totalFiles = totalFiles;
+    job.resolvedFiles = resolvedFiles;
+    job.missingFiles = missingFiles;
+  })
+    .then((result) => {
+      job.filePath = result.filePath;
+      job.filename = result.filename;
+      job.zipSize = result.zipSize;
+      job.missingFiles = result.missingFiles;
+      job.status = 'ready';
+    })
+    .catch((err) => {
+      job.status = 'error';
+      job.error = err instanceof Error ? err.message : 'สร้างไฟล์สำรองข้อมูลไม่สำเร็จ';
+    });
+
+  res.json({
+    success: true,
+    message: 'เริ่มสร้างไฟล์สำรองข้อมูลแล้ว',
+    data: {
+      jobId: job.jobId,
+      status: job.status,
+      totalFiles: job.totalFiles,
+      resolvedFiles: job.resolvedFiles,
+      missingFiles: job.missingFiles,
+    },
+  });
+});
+
+app.get('/api/backup/jobs/:jobId', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  const job = backupJobs.get(String(req.params.jobId || ''));
+  if (!job) {
+    res.status(404).json({ success: false, message: 'ไม่พบงานสำรองข้อมูลหรือไฟล์หมดอายุแล้ว' });
+    return;
+  }
+  res.json({
+    success: true,
+    message: 'สำเร็จ',
+    data: {
+      jobId: job.jobId,
+      status: job.status,
+      totalFiles: job.totalFiles,
+      resolvedFiles: job.resolvedFiles,
+      missingFiles: job.missingFiles,
+      filename: job.filename,
+      zipSize: job.zipSize,
+      error: job.error,
+    },
+  });
+});
+
+app.get('/api/backup/jobs/:jobId/download', requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+  const job = backupJobs.get(String(req.params.jobId || ''));
+  if (!job || job.status !== 'ready' || !job.filePath || !fs.existsSync(job.filePath)) {
+    res.status(404).json({ success: false, message: 'ไม่พบไฟล์สำรองข้อมูล กรุณากดสำรองข้อมูลใหม่อีกครั้ง' });
+    return;
+  }
+  streamZipFileResponse(res, job.filePath, job.filename, job.zipSize, false);
+});
+
+app.get('/api/backup/download', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const user = req.authUser!;
+    const result = await buildBackupZipToFile(user);
+    streamZipFileResponse(res, result.filePath, result.filename, result.zipSize, true);
+  } catch (err) {
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'ไม่สามารถสร้างไฟล์สำรองข้อมูลได้',
+      });
+    }
+  }
 });
 
 // ============================================================================

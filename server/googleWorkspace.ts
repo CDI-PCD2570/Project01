@@ -1327,12 +1327,18 @@ async function callAppsScript<T extends Record<string, unknown>>(
     throw new Error('ยังไม่ได้ตั้งค่า GOOGLE_APPS_SCRIPT_URL ในระบบ');
   }
   const secret = getAppsScriptSecret();
+  const timeoutMs =
+    action === 'downloadFile' || action === 'uploadFile'
+      ? 60000
+      : action === 'sync' || action === 'import'
+        ? 45000
+        : 30000;
   const res = await fetch(gasUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...(secret ? { secret } : {}), ...payload }),
     redirect: 'follow',
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   let json: (T & { success?: boolean; message?: string }) | null = null;
