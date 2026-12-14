@@ -7,7 +7,6 @@ import {
   ChevronUp,
   Download,
   ExternalLink,
-  Eye,
   FolderKanban,
   ListChecks,
   Printer,
@@ -38,7 +37,6 @@ import type {
   PublicSettings,
   UserRecord,
 } from '../types';
-import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonCards, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 type QuarterKey = 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
@@ -311,13 +309,17 @@ export function QuarterlyReportView({
   const [projectPickerSearch, setProjectPickerSearch] = useState<string>('');
   const [activityPickerSearch, setActivityPickerSearch] = useState<string>('');
   const [activityPickerProjectId, setActivityPickerProjectId] = useState<string>('');
-  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
 
   const handlePrintQuarterly = () => {
-    triggerA4Print(() => {
-      setPrintPreviewOpen(true);
-      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
-    });
+    try {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+        return;
+      }
+    } catch {
+      // Fallback notification when print dialog cannot open directly
+    }
+    notify('info', 'ไม่สามารถเปิดหน้าต่างพิมพ์อัตโนมัติ', 'กรุณาใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
   };
 
   const [reportSelectionByQuarter, setReportSelectionByQuarter] = useState<QuarterSelectionMap>(() => {
@@ -1267,14 +1269,6 @@ export function QuarterlyReportView({
             >
               <Download className="w-4 h-4 btn-icon" />
               ส่งออก CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => setPrintPreviewOpen(true)}
-              className="btn-pastel btn-secondary min-h-[44px] px-4 py-2 text-sm flex-1 sm:flex-none"
-            >
-              <Eye className="w-4 h-4 btn-icon" />
-              ดูตัวอย่าง A4
             </button>
             <button
               type="button"
@@ -2596,20 +2590,7 @@ export function QuarterlyReportView({
           </div>
         );
 
-        return (
-          <>
-            {!printPreviewOpen && <div className="hidden print:block">{sheetContent}</div>}
-            <A4PreviewModal
-              open={printPreviewOpen}
-              onClose={() => setPrintPreviewOpen(false)}
-              title="ตัวอย่างรายงานสรุปผู้บริหารรายไตรมาส (A4)"
-              subtitle={`${activeQuarterMeta ? activeQuarterMeta.label : 'สรุปรวม 4 ไตรมาส'} · ปีงบประมาณ ${fiscalYear || 'ทุกปี'} · ${selectedDeptName}`}
-              onPrint={handlePrintQuarterly}
-            >
-              {sheetContent}
-            </A4PreviewModal>
-          </>
-        );
+        return <div className="hidden print:block">{sheetContent}</div>;
       })()}
     </div>
   );

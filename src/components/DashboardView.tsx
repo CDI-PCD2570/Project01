@@ -6,7 +6,6 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  Eye,
   FolderKanban,
   ListChecks,
   Percent,
@@ -20,7 +19,6 @@ import {
 import { apiFetch, formatCurrency, formatNumber, formatThaiDate, formatThaiDateTime, getCachedApiData, isApiCacheFresh, preloadApiGet } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
-import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonCards, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 function buildDashboardUrl(fy: string, dept: string, st: string): string {
@@ -56,13 +54,17 @@ export function DashboardView({
   );
   const [loading, setLoading] = useState(() => !getCachedApiData<DashboardData>(initialDashUrl));
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
-  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
 
   const handlePrintDashboard = () => {
-    triggerA4Print(() => {
-      setPrintPreviewOpen(true);
-      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
-    });
+    try {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+        return;
+      }
+    } catch {
+      // Fallback notification when print dialog cannot open directly
+    }
+    notify('info', 'ไม่สามารถเปิดหน้าต่างพิมพ์อัตโนมัติ', 'กรุณาใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
   };
 
   const loadDashboard = async (fy = fiscalYear, dept = departmentId, st = status, silent = false) => {
@@ -268,15 +270,6 @@ export function DashboardView({
           >
             <RotateCcw className="w-4 h-4 btn-icon" />
             ล้างตัวกรอง
-          </button>
-          <button
-            type="button"
-            disabled={loading || !data}
-            onClick={() => setPrintPreviewOpen(true)}
-            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
-          >
-            <Eye className="w-4 h-4 btn-icon" />
-            ดูตัวอย่าง A4
           </button>
           <button
             type="button"
@@ -1074,20 +1067,7 @@ export function DashboardView({
           </div>
         );
 
-        return (
-          <>
-            {!printPreviewOpen && <div className="hidden print:block">{sheetContent}</div>}
-            <A4PreviewModal
-              open={printPreviewOpen}
-              onClose={() => setPrintPreviewOpen(false)}
-              title="ตัวอย่างรายงานสรุปภาพรวมโครงการ (A4)"
-              subtitle={`${settings.schoolName} · ปีงบประมาณ ${fiscalYear || 'ทุกปี'} · ${selectedDepartmentName}`}
-              onPrint={handlePrintDashboard}
-            >
-              {sheetContent}
-            </A4PreviewModal>
-          </>
-        );
+        return <div className="hidden print:block">{sheetContent}</div>;
       })()}
     </div>
   );

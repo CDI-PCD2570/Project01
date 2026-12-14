@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, FileText, Printer } from 'lucide-react';
+import { CheckCircle2, FileText, Printer } from 'lucide-react';
 import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate, getCachedApiData } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type {
@@ -11,7 +11,6 @@ import type {
   ReportRecord,
   UserRecord,
 } from '../types';
-import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonTable, TransparentLogo } from './UiKit';
 
 interface ReportProjectDetail {
@@ -48,13 +47,17 @@ export function ReportsView({
   const [loading, setLoading] = useState(() => !cachedProjects);
   const [saving, setSaving] = useState(false);
   const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
-  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
 
   const handlePrintReport = () => {
-    triggerA4Print(() => {
-      setPrintPreviewOpen(true);
-      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
-    });
+    try {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+        return;
+      }
+    } catch {
+      // Fallback notification when print dialog cannot open directly
+    }
+    notify('info', 'ไม่สามารถเปิดหน้าต่างพิมพ์อัตโนมัติ', 'กรุณาใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
   };
 
   const isDirtyRef = React.useRef(false);
@@ -269,15 +272,6 @@ export function ReportsView({
           <button
             type="button"
             disabled={!detail}
-            onClick={() => setPrintPreviewOpen(true)}
-            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
-          >
-            <Eye className="w-4 h-4" />
-            ดูตัวอย่างเต็มหน้า A4
-          </button>
-          <button
-            type="button"
-            disabled={!detail}
             onClick={handlePrintReport}
             className="btn-pastel btn-danger min-h-[44px] px-5 py-2.5 text-sm flex-1 sm:flex-none"
           >
@@ -389,9 +383,7 @@ export function ReportsView({
           </form>
 
           {/* Right Official A4 Thai Government Document Preview */}
-          {(() => {
-            const renderDocumentBody = (forceDesktopCols: boolean) => (
-              <>
+          <div className="xl:col-span-7 print-only-sheet bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-4 sm:p-8 lg:p-10 text-[#1a1a1a] font-sarabun text-[13px] sm:text-[14px] leading-relaxed">
                 <div className="print-keep-together flex items-start gap-3 sm:gap-4 border-b-2 border-[#1C2B4F] pb-4 mb-5">
                   {settings.logoUrl && (
                     <TransparentLogo
@@ -421,7 +413,7 @@ export function ReportsView({
                 <div className="space-y-4">
                   <div className="print-keep-together">
                     <p className="font-semibold">1. ข้อมูลทั่วไปของโครงการ</p>
-                    <div className={`grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-x-4 gap-y-1 pl-3 sm:pl-4 mt-1 text-[13px]`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-x-4 gap-y-1 pl-3 sm:pl-4 mt-1 text-[13px]">
                       <p>แผนงาน: {detail.project.planName || '-'}</p>
                       <p>ผู้รับผิดชอบ: {detail.project.responsibleName}</p>
                       <p>ระยะเวลา: {formatThaiDate(detail.project.startDate)} – {formatThaiDate(detail.project.endDate)}</p>
@@ -467,7 +459,7 @@ export function ReportsView({
 
                   <div className="print-keep-together">
                     <p className="font-semibold">4. สรุปงบประมาณและการเบิกจ่าย</p>
-                    <div className={`grid ${forceDesktopCols ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'} print-grid-3 gap-2 pl-3 sm:pl-4 mt-1 text-[13px] tabular-nums`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 print-grid-3 gap-2 pl-3 sm:pl-4 mt-1 text-[13px] tabular-nums">
                       <p>งบได้รับ: <strong>{formatCurrency(detail.project.budget)}</strong> บ.</p>
                       <p>ใช้จริง: <strong>{formatCurrency(detail.project.spentAmount)}</strong> บ.</p>
                       <p>คงเหลือ: <strong>{formatCurrency(detail.project.remainingBudget)}</strong> บ. ({detail.project.spentPercent}%)</p>
@@ -480,7 +472,7 @@ export function ReportsView({
                     <p className="pl-3 sm:pl-4 mt-1 text-[13px]">ผลตัวชี้วัด: {form.kpiResult || detail.project.kpi || '-'}</p>
                   </div>
 
-                  <div className={`print-keep-together grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-4`}>
+                  <div className="print-keep-together grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-4">
                     <div>
                       <p className="font-semibold">6. ปัญหาและอุปสรรค</p>
                       <p className="pl-3 sm:pl-4 whitespace-pre-line">{form.problems || 'ไม่มี'}</p>
@@ -494,7 +486,7 @@ export function ReportsView({
                   {imageUrls.length > 0 && (
                     <div>
                       <p className="print-section-title font-semibold mb-2">8. ภาพประกอบกิจกรรม</p>
-                      <div className={`grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-3`}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 print-grid-2 gap-3">
                         {imageUrls.map((img) => (
                           <div key={img.fileId} className="print-keep-together border border-[#DDD] rounded-lg overflow-hidden">
                             <img src={img.url} alt={img.name} className="w-full h-32 object-cover" />
@@ -528,31 +520,7 @@ export function ReportsView({
                     </div>
                   </div>
                 </div>
-              </>
-            );
-
-            return (
-              <>
-                <div
-                  className={`xl:col-span-7 ${printPreviewOpen ? 'no-print' : 'print-only-sheet'} bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-4 sm:p-8 lg:p-10 text-[#1a1a1a] font-sarabun text-[13px] sm:text-[14px] leading-relaxed`}
-                >
-                  {renderDocumentBody(false)}
-                </div>
-
-                <A4PreviewModal
-                  open={printPreviewOpen}
-                  onClose={() => setPrintPreviewOpen(false)}
-                  title="ตัวอย่างรายงานผลการดำเนินงานโครงการ (A4)"
-                  subtitle={`${detail.project.projectCode} · ${detail.project.name}`}
-                  onPrint={handlePrintReport}
-                >
-                  <div className="print-only-sheet font-sarabun text-[13.5px] leading-relaxed text-[#111]">
-                    {renderDocumentBody(true)}
-                  </div>
-                </A4PreviewModal>
-              </>
-            );
-          })()}
+          </div>
         </div>
       )}
     </div>

@@ -318,10 +318,6 @@
     print-color-adjust: exact;
   }
 
-  body.a4-preview-open .print-layout-root {
-    display: none !important;
-  }
-
   .print-layout-root,
   .print-layout-root > div,
   main,
@@ -336,36 +332,6 @@
     margin: 0 !important;
     overflow: visible !important;
     position: static !important;
-    background: #FFFFFF !important;
-  }
-
-  #a4-print-portal {
-    position: static !important;
-    inset: auto !important;
-    display: block !important;
-    width: 100% !important;
-    height: auto !important;
-    overflow: visible !important;
-    background: #FFFFFF !important;
-    padding: 0 !important;
-    margin: 0 !important;
-  }
-
-  #a4-print-portal .a4-preview-scroll,
-  #a4-print-portal .a4-preview-scale-box,
-  #a4-print-portal .a4-preview-paper {
-    position: static !important;
-    display: block !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    height: auto !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-    transform: none !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-    padding: 0 !important;
-    margin: 0 !important;
     background: #FFFFFF !important;
   }
 
