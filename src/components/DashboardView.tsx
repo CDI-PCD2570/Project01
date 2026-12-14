@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Eye,
   FolderKanban,
   ListChecks,
   Percent,
@@ -19,6 +20,7 @@ import {
 import { apiFetch, formatCurrency, formatNumber, formatThaiDate, formatThaiDateTime, getCachedApiData, isApiCacheFresh, preloadApiGet } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type { DashboardData, DepartmentRecord, PublicSettings, UserRecord } from '../types';
+import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonCards, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 function buildDashboardUrl(fy: string, dept: string, st: string): string {
@@ -54,6 +56,14 @@ export function DashboardView({
   );
   const [loading, setLoading] = useState(() => !getCachedApiData<DashboardData>(initialDashUrl));
   const [hoveredBar, setHoveredBar] = useState<string | null>(null);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+
+  const handlePrintDashboard = () => {
+    triggerA4Print(() => {
+      setPrintPreviewOpen(true);
+      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
+    });
+  };
 
   const loadDashboard = async (fy = fiscalYear, dept = departmentId, st = status, silent = false) => {
     if (!silent) setLoading(true);
@@ -262,7 +272,16 @@ export function DashboardView({
           <button
             type="button"
             disabled={loading || !data}
-            onClick={() => window.print()}
+            onClick={() => setPrintPreviewOpen(true)}
+            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
+          >
+            <Eye className="w-4 h-4 btn-icon" />
+            ดูตัวอย่าง A4
+          </button>
+          <button
+            type="button"
+            disabled={loading || !data}
+            onClick={handlePrintDashboard}
             className="btn-pastel btn-danger min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
           >
             <Printer className="w-4 h-4 btn-icon" />
@@ -794,265 +813,282 @@ export function DashboardView({
       </div>
 
       {/* Official Thai Sarabun A4 Print Sheet for Dashboard Report */}
-      {data && summary && (
-        <div className="hidden print:block print-only-sheet font-sarabun text-[12.5px] leading-[1.48] text-[#111]">
-          {/* Letterhead */}
-          <div className="print-keep-together flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-3 mb-4">
-            {settings.logoUrl && (
-              <TransparentLogo
-                src={settings.logoUrl}
-                alt={settings.schoolName}
-                className="w-14 h-14 object-contain shrink-0"
-              />
-            )}
-            <div className="flex-1 min-w-0">
-              <p className="text-[11px] text-[#444]">{settings.affiliation}</p>
-              <h2 className="font-mitr font-semibold text-[16px] text-[#111] leading-snug">
-                {settings.schoolName}
-              </h2>
-              <p className="text-[11px] text-[#444]">{settings.address}</p>
+      {data && summary && (() => {
+        const sheetContent = (
+          <div className="print-only-sheet font-sarabun text-[12.5px] leading-[1.48] text-[#111]">
+            {/* Letterhead */}
+            <div className="print-keep-together flex items-start gap-3 border-b-2 border-[#1C2B4F] pb-3 mb-4">
+              {settings.logoUrl && (
+                <TransparentLogo
+                  src={settings.logoUrl}
+                  alt={settings.schoolName}
+                  className="w-14 h-14 object-contain shrink-0"
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="text-[11px] text-[#444]">{settings.affiliation}</p>
+                <h2 className="font-mitr font-semibold text-[16px] text-[#111] leading-snug">
+                  {settings.schoolName}
+                </h2>
+                <p className="text-[11px] text-[#444]">{settings.address}</p>
+              </div>
+              <div className="text-right text-[11px] tabular-nums shrink-0">
+                <p className="font-semibold text-[#111]">รายงานสรุปภาพรวมโครงการ</p>
+                <p>ปีงบประมาณ: {fiscalYear || 'ทุกปีงบประมาณ'}</p>
+                <p>พิมพ์เมื่อ: {formatThaiDateTime(new Date().toISOString())}</p>
+              </div>
             </div>
-            <div className="text-right text-[11px] tabular-nums shrink-0">
-              <p className="font-semibold text-[#111]">รายงานสรุปภาพรวมโครงการ</p>
-              <p>ปีงบประมาณ: {fiscalYear || 'ทุกปีงบประมาณ'}</p>
-              <p>พิมพ์เมื่อ: {formatThaiDateTime(new Date().toISOString())}</p>
+
+            <div className="print-keep-together text-center mb-4">
+              <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
+                รายงานผลการดำเนินงานและงบประมาณโครงการ (Dashboard)
+              </h3>
+              <p className="text-[11.5px] text-[#333] mt-0.5">
+                กลุ่มงาน: {selectedDepartmentName} · สถานะ: {status || 'ทุกสถานะ'}
+              </p>
             </div>
-          </div>
 
-          <div className="print-keep-together text-center mb-4">
-            <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
-              รายงานผลการดำเนินงานและงบประมาณโครงการ (Dashboard)
-            </h3>
-            <p className="text-[11.5px] text-[#333] mt-0.5">
-              กลุ่มงาน: {selectedDepartmentName} · สถานะ: {status || 'ทุกสถานะ'}
-            </p>
-          </div>
-
-          {/* Section 1: Overview Metrics */}
-          <div className="mb-4 print-keep-together">
-            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-              1. สรุปภาพรวมโครงการและงบประมาณ
-            </h4>
-            <table className="w-full border-collapse border border-[#777] text-[12px] tabular-nums">
-              <tbody>
-                <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">โครงการทั้งหมด</td>
-                  <td className="border border-[#777] px-2.5 py-1.5 w-1/4">{formatNumber(summary.totalProjects)} โครงการ</td>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">งบประมาณได้รับรวม</td>
-                  <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">{formatCurrency(summary.totalBudget)} บาท</td>
-                </tr>
-                <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">กำลังดำเนินงาน</td>
-                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.inProgressProjects)} โครงการ</td>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">เบิกจ่ายแล้วสะสม</td>
-                  <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.totalSpent)} บาท ({summary.spentPercent.toFixed(1)}%)</td>
-                </tr>
-                <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ดำเนินงานเสร็จสิ้น</td>
-                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.completedProjects)} โครงการ</td>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">งบประมาณคงเหลือ</td>
-                  <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.remainingBudget)} บาท</td>
-                </tr>
-                <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">โครงการล่าช้า/เลยกำหนด</td>
-                  <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.delayedProjects)} โครงการ</td>
-                  <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ความก้าวหน้าเฉลี่ย</td>
-                  <td className="border border-[#777] px-2.5 py-1.5 text-right">
-                    {data.charts.budgetVsActual.length > 0
-                      ? `${Math.round(data.charts.budgetVsActual.reduce((s, x) => s + Number(x.progressPercent || 0), 0) / data.charts.budgetVsActual.length)}%`
-                      : '0%'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          {/* Section 2: By Department */}
-          {data.charts.byDepartment.length > 0 && (
-            <div className="mb-4">
+            {/* Section 1: Overview Metrics */}
+            <div className="mb-4 print-keep-together">
               <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-                2. สรุปโครงการและงบประมาณแยกตามกลุ่มงาน
+                1. สรุปภาพรวมโครงการและงบประมาณ
               </h4>
-              <table className="w-full border-collapse border border-[#777] text-[11.5px] tabular-nums">
-                <thead>
-                  <tr className="bg-[#EFEFEA]">
-                    <th className="border border-[#777] px-2 py-1.5 text-left">กลุ่มงาน / ฝ่ายงาน</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-center w-24">จำนวน (โครงการ)</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-32">งบได้รับ (บาท)</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-32">เบิกจ่ายจริง (บาท)</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">ร้อยละเบิกจ่าย</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.charts.byDepartment.map((d) => {
-                    const pct = d.budget > 0 ? ((d.spent / d.budget) * 100).toFixed(1) : '0.0';
-                    return (
-                      <tr key={d.departmentId}>
-                        <td className="border border-[#777] px-2 py-1">{d.name}</td>
-                        <td className="border border-[#777] px-2 py-1 text-center">{formatNumber(d.count)}</td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.budget)}</td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.spent)}</td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{pct}%</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* Section 3: Budget vs Actual per Project (ALL) */}
-          <div className="mb-4">
-            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-              3. งบประมาณที่ได้รับเทียบกับที่ใช้จริง (รายโครงการทั้งหมด {data.charts.budgetVsActual.length} โครงการ)
-            </h4>
-            {data.charts.budgetVsActual.length === 0 ? (
-              <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
-            ) : (
-              <table className="w-full border-collapse border border-[#777] text-[11px] tabular-nums">
-                <thead>
-                  <tr className="bg-[#EFEFEA]">
-                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-9">ที่</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-left">รหัส / ชื่อโครงการ</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">งบได้รับ</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">ใช้จริง</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">คงเหลือ</th>
-                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">เบิกจ่าย</th>
-                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">ก้าวหน้า</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.charts.budgetVsActual.map((item, idx) => {
-                    const spentPct = item.budget > 0 ? Math.round((item.spent / item.budget) * 100) : 0;
-                    const remain = Math.max(0, Number(item.budget || 0) - Number(item.spent || 0));
-                    return (
-                      <tr key={item.projectId}>
-                        <td className="border border-[#777] px-1.5 py-1 text-center">{idx + 1}</td>
-                        <td className="border border-[#777] px-2 py-1">
-                          {item.projectCode ? `${item.projectCode} · ` : ''}{item.name}
-                          {item.departmentName ? ` (${item.departmentName})` : ''}
-                        </td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.budget)}</td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.spent)}</td>
-                        <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(remain)}</td>
-                        <td className="border border-[#777] px-1.5 py-1 text-center">{spentPct}%</td>
-                        <td className="border border-[#777] px-1.5 py-1 text-center">{item.progressPercent}%</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-
-          {/* Section 4: ALL Projects & Sub-Activities */}
-          <div className="mb-5">
-            <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-              4. รายการโครงการและกิจกรรมย่อยทั้งหมด ({data.lists.recentProjects.length} โครงการ)
-            </h4>
-            {data.lists.recentProjects.length === 0 ? (
-              <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
-            ) : (
-              <table className="w-full border-collapse border border-[#777] text-[11px] tabular-nums">
-                <thead>
-                  <tr className="bg-[#EFEFEA]">
-                    <th className="border border-[#777] px-2 py-1.5 text-left">โครงการ / กิจกรรมย่อย</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-left w-36">ระยะเวลา</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-right w-24">งบประมาณ</th>
-                    <th className="border border-[#777] px-1.5 py-1.5 text-center w-16">ก้าวหน้า</th>
-                    <th className="border border-[#777] px-2 py-1.5 text-center w-24">สถานะ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.lists.recentProjects.map((p, idx) => {
-                    const acts = p.activities || [];
-                    return (
-                      <React.Fragment key={p.projectId}>
-                        <tr className="bg-[#F8F8F6]">
-                          <td className="border border-[#777] px-2 py-1 font-semibold">
-                            {idx + 1}. {p.projectCode} {p.name}
-                            <span className="font-normal text-[#444]"> · {p.departmentName}</span>
-                          </td>
-                          <td className="border border-[#777] px-2 py-1">
-                            {formatThaiDate(p.startDate)}–{formatThaiDate(p.endDate)}
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-right font-semibold">
-                            {formatCurrency(p.budget)}
-                          </td>
-                          <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
-                            {p.progressPercent}%
-                          </td>
-                          <td className="border border-[#777] px-2 py-1 text-center">
-                            {p.isDelayed ? 'ล่าช้า' : p.status}
-                          </td>
-                        </tr>
-                        {acts.map((act) => (
-                          <tr key={act.activityId}>
-                            <td className="border border-[#777] pl-6 pr-2 py-1 text-[#222]">
-                              - {act.activityCode ? `${act.activityCode} ` : ''}{act.name}
-                            </td>
-                            <td className="border border-[#777] px-2 py-1 text-[#333]">
-                              {formatThaiDate(act.startDate)}–{formatThaiDate(act.endDate)}
-                            </td>
-                            <td className="border border-[#777] px-2 py-1 text-right">
-                              {formatCurrency(act.budget)}
-                            </td>
-                            <td className="border border-[#777] px-1.5 py-1 text-center">
-                              {act.progressPercent}%
-                            </td>
-                            <td className="border border-[#777] px-2 py-1 text-center">
-                              {act.status}
-                            </td>
-                          </tr>
-                        ))}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-
-          {/* Section 5: Monthly Disbursement & Signature Block */}
-          <div className="print-keep-together space-y-5">
-            <div>
-              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-                5. สรุปการเบิกจ่ายรายเดือน (ปีงบประมาณ ต.ค.–ก.ย.)
-              </h4>
-              <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
-                <thead>
-                  <tr className="bg-[#EFEFEA]">
-                    {data.charts.monthlyExpenses.map((m) => (
-                      <th key={m.month} className="border border-[#777] px-1 py-1 text-center">
-                        {m.month}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
+              <table className="w-full print-table-fixed border-collapse border border-[#777] text-[12px] tabular-nums">
                 <tbody>
                   <tr>
-                    {data.charts.monthlyExpenses.map((m) => (
-                      <td key={m.month} className="border border-[#777] px-1 py-1 text-center">
-                        {formatNumber(m.amount)}
-                      </td>
-                    ))}
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">โครงการทั้งหมด</td>
+                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4">{formatNumber(summary.totalProjects)} โครงการ</td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">งบประมาณได้รับรวม</td>
+                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">{formatCurrency(summary.totalBudget)} บาท</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">กำลังดำเนินงาน</td>
+                    <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.inProgressProjects)} โครงการ</td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">เบิกจ่ายแล้วสะสม</td>
+                    <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.totalSpent)} บาท ({summary.spentPercent.toFixed(1)}%)</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ดำเนินงานเสร็จสิ้น</td>
+                    <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.completedProjects)} โครงการ</td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">งบประมาณคงเหลือ</td>
+                    <td className="border border-[#777] px-2.5 py-1.5 text-right">{formatCurrency(summary.remainingBudget)} บาท</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">โครงการล่าช้า/เลยกำหนด</td>
+                    <td className="border border-[#777] px-2.5 py-1.5">{formatNumber(summary.delayedProjects)} โครงการ</td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">ความก้าวหน้าเฉลี่ย</td>
+                    <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                      {data.charts.budgetVsActual.length > 0
+                        ? `${Math.round(data.charts.budgetVsActual.reduce((s, x) => s + Number(x.progressPercent || 0), 0) / data.charts.budgetVsActual.length)}%`
+                        : '0%'}
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
-            <div className="flex justify-end pt-6 text-center text-[12px]">
-              <div className="w-72 space-y-6">
-                <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
-                <div>
-                  <p className="whitespace-pre">(                                        )</p>
-                  <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
+            {/* Section 2: By Department */}
+            {data.charts.byDepartment.length > 0 && (
+              <div className="mb-4">
+                <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                  2. สรุปโครงการและงบประมาณแยกตามกลุ่มงาน
+                </h4>
+                <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11.5px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-2 py-1.5 text-left w-[36%]">กลุ่มงาน / ฝ่ายงาน</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-center w-[12%]">โครงการ</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%]">งบได้รับ (บาท)</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%]">เบิกจ่ายจริง (บาท)</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">ร้อยละเบิกจ่าย</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.charts.byDepartment.map((d) => {
+                      const pct = d.budget > 0 ? ((d.spent / d.budget) * 100).toFixed(1) : '0.0';
+                      return (
+                        <tr key={d.departmentId}>
+                          <td className="border border-[#777] px-2 py-1">{d.name}</td>
+                          <td className="border border-[#777] px-2 py-1 text-center">{formatNumber(d.count)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.budget)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.spent)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{pct}%</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Section 3: Budget vs Actual per Project (ALL) */}
+            <div className="mb-4">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                3. งบประมาณที่ได้รับเทียบกับที่ใช้จริง (รายโครงการทั้งหมด {data.charts.budgetVsActual.length} โครงการ)
+              </h4>
+              {data.charts.budgetVsActual.length === 0 ? (
+                <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
+              ) : (
+                <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[5%]">ที่</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-left w-[35%]">รหัส / ชื่อโครงการ</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">งบได้รับ</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">ใช้จริง</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">คงเหลือ</th>
+                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[9%]">เบิกจ่าย</th>
+                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[9%]">ก้าวหน้า</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.charts.budgetVsActual.map((item, idx) => {
+                      const spentPct = item.budget > 0 ? Math.round((item.spent / item.budget) * 100) : 0;
+                      const remain = Math.max(0, Number(item.budget || 0) - Number(item.spent || 0));
+                      return (
+                        <tr key={item.projectId}>
+                          <td className="border border-[#777] px-1.5 py-1 text-center">{idx + 1}</td>
+                          <td className="border border-[#777] px-2 py-1">
+                            {item.projectCode ? `${item.projectCode} · ` : ''}{item.name}
+                            {item.departmentName ? ` (${item.departmentName})` : ''}
+                          </td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.budget)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.spent)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(remain)}</td>
+                          <td className="border border-[#777] px-1.5 py-1 text-center">{spentPct}%</td>
+                          <td className="border border-[#777] px-1.5 py-1 text-center">{item.progressPercent}%</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Section 4: ALL Projects & Sub-Activities */}
+            <div className="mb-5">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                4. รายการโครงการและกิจกรรมย่อยทั้งหมด ({data.lists.recentProjects.length} โครงการ)
+              </h4>
+              {data.lists.recentProjects.length === 0 ? (
+                <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
+              ) : (
+                <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-2 py-1.5 text-left w-[40%]">โครงการ / กิจกรรมย่อย</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-left w-[21%]">ระยะเวลา</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[15%]">งบประมาณ</th>
+                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[10%]">ก้าวหน้า</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-center w-[14%]">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.lists.recentProjects.map((p, idx) => {
+                      const acts = p.activities || [];
+                      return (
+                        <React.Fragment key={p.projectId}>
+                          <tr className="bg-[#F8F8F6]">
+                            <td className="border border-[#777] px-2 py-1 font-semibold">
+                              {idx + 1}. {p.projectCode} {p.name}
+                              <span className="font-normal text-[#444]"> · {p.departmentName}</span>
+                            </td>
+                            <td className="border border-[#777] px-2 py-1">
+                              {formatThaiDate(p.startDate)}–{formatThaiDate(p.endDate)}
+                            </td>
+                            <td className="border border-[#777] px-2 py-1 text-right font-semibold">
+                              {formatCurrency(p.budget)}
+                            </td>
+                            <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                              {p.progressPercent}%
+                            </td>
+                            <td className="border border-[#777] px-2 py-1 text-center">
+                              {p.isDelayed ? 'ล่าช้า' : p.status}
+                            </td>
+                          </tr>
+                          {acts.map((act) => (
+                            <tr key={act.activityId}>
+                              <td className="border border-[#777] pl-5 pr-2 py-1 text-[#222]">
+                                - {act.activityCode ? `${act.activityCode} ` : ''}{act.name}
+                              </td>
+                              <td className="border border-[#777] px-2 py-1 text-[#333]">
+                                {formatThaiDate(act.startDate)}–{formatThaiDate(act.endDate)}
+                              </td>
+                              <td className="border border-[#777] px-2 py-1 text-right">
+                                {formatCurrency(act.budget)}
+                              </td>
+                              <td className="border border-[#777] px-1.5 py-1 text-center">
+                                {act.progressPercent}%
+                              </td>
+                              <td className="border border-[#777] px-2 py-1 text-center">
+                                {act.status}
+                              </td>
+                            </tr>
+                          ))}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Section 5: Monthly Disbursement & Signature Block */}
+            <div className="print-keep-together space-y-5">
+              <div>
+                <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                  5. สรุปการเบิกจ่ายรายเดือน (ปีงบประมาณ ต.ค.–ก.ย.)
+                </h4>
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      {data.charts.monthlyExpenses.map((m) => (
+                        <th key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                          {m.month}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      {data.charts.monthlyExpenses.map((m) => (
+                        <td key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                          {formatNumber(m.amount)}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end pt-6 text-center text-[12px]">
+                <div className="w-64 max-w-full space-y-6">
+                  <p>ลงชื่อ ............................................... ผู้รายงาน</p>
+                  <div>
+                    <p className="whitespace-pre">(                                        )</p>
+                    <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+
+        return (
+          <>
+            {!printPreviewOpen && <div className="hidden print:block">{sheetContent}</div>}
+            <A4PreviewModal
+              open={printPreviewOpen}
+              onClose={() => setPrintPreviewOpen(false)}
+              title="ตัวอย่างรายงานสรุปภาพรวมโครงการ (A4)"
+              subtitle={`${settings.schoolName} · ปีงบประมาณ ${fiscalYear || 'ทุกปี'} · ${selectedDepartmentName}`}
+              onPrint={handlePrintDashboard}
+            >
+              {sheetContent}
+            </A4PreviewModal>
+          </>
+        );
+      })()}
     </div>
   );
 }

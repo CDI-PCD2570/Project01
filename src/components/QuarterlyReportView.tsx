@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Download,
   ExternalLink,
+  Eye,
   FolderKanban,
   ListChecks,
   Printer,
@@ -37,6 +38,7 @@ import type {
   PublicSettings,
   UserRecord,
 } from '../types';
+import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonCards, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 type QuarterKey = 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4';
@@ -309,6 +311,14 @@ export function QuarterlyReportView({
   const [projectPickerSearch, setProjectPickerSearch] = useState<string>('');
   const [activityPickerSearch, setActivityPickerSearch] = useState<string>('');
   const [activityPickerProjectId, setActivityPickerProjectId] = useState<string>('');
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+
+  const handlePrintQuarterly = () => {
+    triggerA4Print(() => {
+      setPrintPreviewOpen(true);
+      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
+    });
+  };
 
   const [reportSelectionByQuarter, setReportSelectionByQuarter] = useState<QuarterSelectionMap>(() => {
     if (typeof window === 'undefined') return EMPTY_QUARTER_SELECTION_MAP;
@@ -1249,19 +1259,27 @@ export function QuarterlyReportView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="btn-pastel btn-secondary min-h-[42px] px-4 py-2 text-sm"
+              className="btn-pastel btn-secondary min-h-[44px] px-4 py-2 text-sm flex-1 sm:flex-none"
             >
               <Download className="w-4 h-4 btn-icon" />
               ส่งออก CSV
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="btn-pastel btn-purple min-h-[42px] px-5 py-2 text-sm"
+              onClick={() => setPrintPreviewOpen(true)}
+              className="btn-pastel btn-secondary min-h-[44px] px-4 py-2 text-sm flex-1 sm:flex-none"
+            >
+              <Eye className="w-4 h-4 btn-icon" />
+              ดูตัวอย่าง A4
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintQuarterly}
+              className="btn-pastel btn-purple min-h-[44px] px-5 py-2 text-sm flex-1 sm:flex-none"
             >
               <Printer className="w-4 h-4 btn-icon" />
               พิมพ์รายงานผู้บริหาร (A4)
@@ -2232,348 +2250,367 @@ export function QuarterlyReportView({
       </div>
 
       {/* Official Government A4 Executive Print Sheet (งานสารบรรณ) */}
-      <div className="hidden print:block print-only-sheet font-sarabun text-[12px] leading-[1.48] text-[#111]">
-        {/* Letterhead */}
-        <div className="print-keep-together flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-3 mb-4">
-          {settings.logoUrl && (
-            <TransparentLogo
-              src={settings.logoUrl}
-              alt={settings.schoolName}
-              className="w-14 h-14 object-contain shrink-0"
-            />
-          )}
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] text-[#444]">{settings.affiliation}</p>
-            <h2 className="font-mitr font-semibold text-[16px] text-[#111] leading-snug">
-              {settings.schoolName}
-            </h2>
-            <p className="text-[11px] text-[#444]">{settings.address}</p>
-          </div>
-          <div className="text-right text-[11px] tabular-nums shrink-0">
-            <p className="font-semibold text-[#111]">รายงานสรุปผู้บริหารรายไตรมาส</p>
-            <p>ปีงบประมาณ: {fiscalYear || 'ทุกปีงบประมาณ'}</p>
-            <p>พิมพ์เมื่อ: {formatThaiDateTime(new Date().toISOString())}</p>
-          </div>
-        </div>
+      {(() => {
+        const sheetContent = (
+          <div className="print-only-sheet font-sarabun text-[12px] leading-[1.48] text-[#111]">
+            {/* Letterhead */}
+            <div className="print-keep-together flex items-start gap-3 border-b-2 border-[#1C2B4F] pb-3 mb-4">
+              {settings.logoUrl && (
+                <TransparentLogo
+                  src={settings.logoUrl}
+                  alt={settings.schoolName}
+                  className="w-14 h-14 object-contain shrink-0"
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="text-[11px] text-[#444]">{settings.affiliation}</p>
+                <h2 className="font-mitr font-semibold text-[16px] text-[#111] leading-snug">
+                  {settings.schoolName}
+                </h2>
+                <p className="text-[11px] text-[#444]">{settings.address}</p>
+              </div>
+              <div className="text-right text-[11px] tabular-nums shrink-0">
+                <p className="font-semibold text-[#111]">รายงานสรุปผู้บริหารรายไตรมาส</p>
+                <p>ปีงบประมาณ: {fiscalYear || 'ทุกปีงบประมาณ'}</p>
+                <p>พิมพ์เมื่อ: {formatThaiDateTime(new Date().toISOString())}</p>
+              </div>
+            </div>
 
-        <div className="print-keep-together text-center mb-4">
-          <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
-            รายงานผลการดำเนินงานโครงการและกิจกรรมย่อย —{' '}
-            {activeQuarterMeta ? activeQuarterMeta.label : 'สรุปรวม 4 ไตรมาส'}
-          </h3>
-          <p className="text-[11px] text-[#333] mt-0.5">
-            ระยะเวลา: {activeQuarterMeta ? activeQuarterMeta.monthsLabel : 'ตุลาคม – กันยายน (ทั้งปีงบประมาณ)'} · กลุ่มงาน: {selectedDeptName} · ผู้รับผิดชอบ: {responsibleFilter || 'ทั้งหมด'}
-          </p>
-        </div>
+            <div className="print-keep-together text-center mb-4">
+              <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
+                รายงานผลการดำเนินงานโครงการและกิจกรรมย่อย —{' '}
+                {activeQuarterMeta ? activeQuarterMeta.label : 'สรุปรวม 4 ไตรมาส'}
+              </h3>
+              <p className="text-[11px] text-[#333] mt-0.5">
+                ระยะเวลา: {activeQuarterMeta ? activeQuarterMeta.monthsLabel : 'ตุลาคม – กันยายน (ทั้งปีงบประมาณ)'} · กลุ่มงาน: {selectedDeptName} · ผู้รับผิดชอบ: {responsibleFilter || 'ทั้งหมด'}
+              </p>
+            </div>
 
-        {/* Section 1: Summary Table */}
-        <div className="mb-4 print-keep-together">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            1. สรุปภาพรวมผลดำเนินงานและการเบิกจ่าย
-          </h4>
-          <table className="w-full border-collapse border border-[#777] text-[11.5px] tabular-nums">
-            <tbody>
-              <tr>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                  โครงการที่คัดเลือก
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5 w-1/4">
-                  {formatNumber(activeData.metrics.totalProjects)} โครงการ
-                </td>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                  งบรวม (โครงการ + กิจกรรมย่อย)
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">
-                  {formatCurrency(activeData.metrics.effectiveBudget)} บาท
-                  <span className="block text-[9.5px] font-normal text-[#444]">
-                    (โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม {formatCurrency(activeData.metrics.totalPlannedActivityBudget)})
-                  </span>
-                </td>
-              </tr>
-              <tr>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
-                  กิจกรรมย่อยที่คัดเลือก
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5">
-                  {formatNumber(activeData.metrics.totalActivities)} กิจกรรม (เสร็จ{' '}
-                  {formatNumber(activeData.metrics.completedActivities)})
-                </td>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
-                  เบิกจ่ายเฉพาะไตรมาสนี้
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5 text-right">
-                  {formatCurrency(activeData.metrics.quarterSpent)} บาท
-                </td>
-              </tr>
-              <tr>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
-                  ความก้าวหน้าเฉลี่ย
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5">
-                  โครงการ {activeData.metrics.avgProjectProgress}% / กิจกรรมย่อย{' '}
-                  {activeData.metrics.avgActivityProgress}%
-                </td>
-                <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
-                  เบิกจ่ายสะสม / คงเหลือ
-                </td>
-                <td className="border border-[#777] px-2.5 py-1.5 text-right">
-                  {formatCurrency(activeData.metrics.cumulativeSpent)} ({activeData.metrics.spentPercent}%) /{' '}
-                  {formatCurrency(activeData.metrics.remainingBudget)} บ.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Section 2: Executive Analytical Summary */}
-        <div className="mb-4 print-keep-together">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            2. สรุปผลการวิเคราะห์สำหรับผู้บริหาร
-          </h4>
-          <div className="border border-[#777] p-3 space-y-1.5 text-[11.5px]">
-            <p>
-              <strong>ความก้าวหน้าโครงการและกิจกรรมย่อย:</strong> {executiveAnalysis.executionNarrative}
-            </p>
-            <p>
-              <strong>การเบิกจ่ายงบประมาณ:</strong> {executiveAnalysis.budgetNarrative}
-            </p>
-            <p>
-              <strong>ผลการดำเนินงานรายกลุ่มงาน:</strong> {executiveAnalysis.groupNarrative}
-            </p>
-            <p>
-              <strong>ความเสี่ยงและข้อเสนอแนะ:</strong> {executiveAnalysis.riskNarrative}
-            </p>
-            <ul className="list-disc pl-5 pt-0.5">
-              {executiveAnalysis.recommendations.map((rec, idx) => (
-                <li key={idx}>{rec}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
-        {/* Section 3: 4-Quarter Comparison */}
-        <div className="mb-4 print-keep-together">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            3. ตารางเปรียบเทียบผลดำเนินงานทั้ง 4 ไตรมาส (ปีงบประมาณ ต.ค.–ก.ย.)
-          </h4>
-          <table className="w-full border-collapse border border-[#777] text-[11px] tabular-nums">
-            <thead>
-              <tr className="bg-[#EFEFEA]">
-                <th className="border border-[#777] px-2 py-1 text-left">ไตรมาส</th>
-                <th className="border border-[#777] px-2 py-1 text-left">ระยะเวลา</th>
-                <th className="border border-[#777] px-2 py-1 text-center">โครงการ / กิจกรรมย่อย</th>
-                <th className="border border-[#777] px-2 py-1 text-right">งบรวมที่เลือก (บาท)</th>
-                <th className="border border-[#777] px-2 py-1 text-right">เบิกจ่ายในไตรมาส (บาท)</th>
-                <th className="border border-[#777] px-2 py-1 text-center">ก้าวหน้าเฉลี่ยกิจกรรม</th>
-                <th className="border border-[#777] px-2 py-1 text-center">ล่าช้า</th>
-              </tr>
-            </thead>
-            <tbody>
-              {quarterlyComparison.map(({ meta, metrics }) => (
-                <tr key={meta.key}>
-                  <td className="border border-[#777] px-2 py-1 font-semibold">{meta.shortLabel}</td>
-                  <td className="border border-[#777] px-2 py-1">{meta.monthsLabel}</td>
-                  <td className="border border-[#777] px-2 py-1 text-center">
-                    {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
-                  </td>
-                  <td className="border border-[#777] px-2 py-1 text-right">
-                    {formatCurrency(metrics.effectiveBudget)}
-                  </td>
-                  <td className="border border-[#777] px-2 py-1 text-right">
-                    {formatCurrency(metrics.quarterSpent)}
-                  </td>
-                  <td className="border border-[#777] px-2 py-1 text-center">
-                    {metrics.avgActivityProgress}%
-                  </td>
-                  <td className="border border-[#777] px-2 py-1 text-center">
-                    {formatNumber(metrics.delayedActivities)} กิจกรรม
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Section 4: Group Quarterly Performance */}
-        <div className="mb-4 print-keep-together">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            4. สรุปผลดำเนินงานรายกลุ่มงาน ({activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'})
-          </h4>
-          {groupBreakdown.length === 0 ? (
-            <p className="text-[11px] text-[#444]">- ไม่มีข้อมูลรายกลุ่มงานตามรายการที่เลือก -</p>
-          ) : (
-            <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
-              <thead>
-                <tr className="bg-[#EFEFEA]">
-                  <th className="border border-[#777] px-2 py-1 text-left">กลุ่มงาน</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-right w-14">โครงการ</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-right w-20">กิจกรรมย่อย (เสร็จ/รวม)</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">งบประมาณรวม</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-22">เบิกจ่ายไตรมาสนี้</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-24">เบิกจ่ายสะสม</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-center w-16">ก้าวหน้าโครงการ</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-center w-16">ก้าวหน้ากิจกรรมย่อย</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groupBreakdown.map((g) => (
-                  <tr key={g.departmentId}>
-                    <td className="border border-[#777] px-2 py-1 font-semibold">
-                      {g.name}
-                      {g.delayedCount > 0 && (
-                        <span className="font-normal text-[#444]"> (ล่าช้า {g.delayedCount})</span>
-                      )}
+            {/* Section 1: Summary Table */}
+            <div className="mb-4 print-keep-together">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                1. สรุปภาพรวมผลดำเนินงานและการเบิกจ่าย
+              </h4>
+              <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11.5px] tabular-nums">
+                <tbody>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
+                      โครงการที่คัดเลือก
                     </td>
-                    <td className="border border-[#777] px-1.5 py-1 text-right">
-                      {formatNumber(g.projects)}
+                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4">
+                      {formatNumber(activeData.metrics.totalProjects)} โครงการ
                     </td>
-                    <td className="border border-[#777] px-1.5 py-1 text-right">
-                      {formatNumber(g.completedActivities)}/{formatNumber(g.activities)}
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
+                      งบรวม (โครงการ + กิจกรรมย่อย)
                     </td>
-                    <td className="border border-[#777] px-2 py-1 text-right">
-                      {formatCurrency(g.budget)}
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-right font-semibold">
-                      {formatCurrency(g.quarterSpent)}
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-right">
-                      {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
-                    </td>
-                    <td className="border border-[#777] px-1.5 py-1 text-center">
-                      {g.avgProjectProg}%
-                    </td>
-                    <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
-                      {g.avgActivityProg}%
+                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">
+                      {formatCurrency(activeData.metrics.effectiveBudget)} บาท
+                      <span className="block text-[9.5px] font-normal text-[#444]">
+                        (โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม {formatCurrency(activeData.metrics.totalPlannedActivityBudget)})
+                      </span>
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                      กิจกรรมย่อยที่คัดเลือก
+                    </td>
+                    <td className="border border-[#777] px-2.5 py-1.5">
+                      {formatNumber(activeData.metrics.totalActivities)} กิจกรรม (เสร็จ{' '}
+                      {formatNumber(activeData.metrics.completedActivities)})
+                    </td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                      เบิกจ่ายเฉพาะไตรมาสนี้
+                    </td>
+                    <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                      {formatCurrency(activeData.metrics.quarterSpent)} บาท
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                      ความก้าวหน้าเฉลี่ย
+                    </td>
+                    <td className="border border-[#777] px-2.5 py-1.5">
+                      โครงการ {activeData.metrics.avgProjectProgress}% / กิจกรรมย่อย{' '}
+                      {activeData.metrics.avgActivityProgress}%
+                    </td>
+                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                      เบิกจ่ายสะสม / คงเหลือ
+                    </td>
+                    <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                      {formatCurrency(activeData.metrics.cumulativeSpent)} ({activeData.metrics.spentPercent}%) /{' '}
+                      {formatCurrency(activeData.metrics.remainingBudget)} บ.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
 
-        {/* Section 5.1: Selected Projects (Independent Section) */}
-        <div className="mb-4">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            5.1 รายการโครงการที่คัดเลือก ({activeData.projectRows.length} โครงการ)
-          </h4>
-          {activeData.projectRows.length === 0 ? (
-            <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
-          ) : (
-            <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
-              <thead>
-                <tr className="bg-[#EFEFEA]">
-                  <th className="border border-[#777] px-2 py-1 text-left">รหัส / ชื่อโครงการ</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-32">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-28">ระยะเวลา</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-20">งบประมาณ</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-20">เบิกจ่ายไตรมาส</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
-                  <th className="border border-[#777] px-2 py-1 text-center w-18">สถานะ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeData.projectRows.map((row, idx) => {
-                  const p = row.project;
-                  return (
-                    <tr key={p.projectId}>
-                      <td className="border border-[#777] px-2 py-1 font-semibold">
-                        {idx + 1}. {p.projectCode} {p.name}
+            {/* Section 2: Executive Analytical Summary */}
+            <div className="mb-4 print-keep-together">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                2. สรุปผลการวิเคราะห์สำหรับผู้บริหาร
+              </h4>
+              <div className="border border-[#777] p-3 space-y-1.5 text-[11.5px]">
+                <p>
+                  <strong>ความก้าวหน้าโครงการและกิจกรรมย่อย:</strong> {executiveAnalysis.executionNarrative}
+                </p>
+                <p>
+                  <strong>การเบิกจ่ายงบประมาณ:</strong> {executiveAnalysis.budgetNarrative}
+                </p>
+                <p>
+                  <strong>ผลการดำเนินงานรายกลุ่มงาน:</strong> {executiveAnalysis.groupNarrative}
+                </p>
+                <p>
+                  <strong>ความเสี่ยงและข้อเสนอแนะ:</strong> {executiveAnalysis.riskNarrative}
+                </p>
+                <ul className="list-disc pl-5 pt-0.5">
+                  {executiveAnalysis.recommendations.map((rec, idx) => (
+                    <li key={idx}>{rec}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* Section 3: 4-Quarter Comparison */}
+            <div className="mb-4 print-keep-together">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                3. ตารางเปรียบเทียบผลดำเนินงานทั้ง 4 ไตรมาส (ปีงบประมาณ ต.ค.–ก.ย.)
+              </h4>
+              <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10.5px] tabular-nums">
+                <thead>
+                  <tr className="bg-[#EFEFEA]">
+                    <th className="border border-[#777] px-1.5 py-1 text-left w-[11%]">ไตรมาส</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-left w-[18%]">ระยะเวลา</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-center w-[15%]">โครงการ / กิจกรรม</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-right w-[16%]">งบรวม (บาท)</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-right w-[16%]">เบิกจ่าย (บาท)</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-center w-[12%]">ก้าวหน้าเฉลี่ย</th>
+                    <th className="border border-[#777] px-1.5 py-1 text-center w-[12%]">ล่าช้า</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {quarterlyComparison.map(({ meta, metrics }) => (
+                    <tr key={meta.key}>
+                      <td className="border border-[#777] px-1.5 py-1 font-semibold">{meta.shortLabel}</td>
+                      <td className="border border-[#777] px-1.5 py-1">{meta.monthsLabel}</td>
+                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                        {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
                       </td>
-                      <td className="border border-[#777] px-2 py-1">
-                        {p.departmentName} ({p.responsibleName})
+                      <td className="border border-[#777] px-1.5 py-1 text-right">
+                        {formatCurrency(metrics.effectiveBudget)}
                       </td>
-                      <td className="border border-[#777] px-2 py-1">
-                        {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
+                      <td className="border border-[#777] px-1.5 py-1 text-right">
+                        {formatCurrency(metrics.quarterSpent)}
                       </td>
-                      <td className="border border-[#777] px-2 py-1 text-right">
-                        {formatCurrency(p.budget)}
+                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                        {metrics.avgActivityProgress}%
                       </td>
-                      <td className="border border-[#777] px-2 py-1 text-right">
-                        {formatCurrency(row.quarterSpent)}
-                      </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
-                        {p.progressPercent}%
-                      </td>
-                      <td className="border border-[#777] px-2 py-1 text-center">
-                        {p.isDelayed ? 'ล่าช้า' : p.status}
+                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                        {formatNumber(metrics.delayedActivities)} กิจกรรม
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-        {/* Section 5.2: Selected Sub-Activities (Independent Section) */}
-        <div className="mb-5">
-          <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-            5.2 รายการกิจกรรมย่อยที่คัดเลือก ({activeData.activityRows.length} กิจกรรม)
-          </h4>
-          {activeData.activityRows.length === 0 ? (
-            <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
-          ) : (
-            <table className="w-full border-collapse border border-[#777] text-[10.5px] tabular-nums">
-              <thead>
-                <tr className="bg-[#EFEFEA]">
-                  <th className="border border-[#777] px-2 py-1 text-left">กิจกรรมย่อย (โครงการ)</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-32">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                  <th className="border border-[#777] px-2 py-1 text-left w-28">ระยะเวลา</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-20">งบกิจกรรม</th>
-                  <th className="border border-[#777] px-2 py-1 text-right w-20">เบิกจ่ายไตรมาส</th>
-                  <th className="border border-[#777] px-1.5 py-1 text-center w-14">ก้าวหน้า</th>
-                  <th className="border border-[#777] px-2 py-1 text-center w-18">สถานะ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeData.activityRows.map((act, idx) => (
-                  <tr key={act.activityId}>
-                    <td className="border border-[#777] px-2 py-1">
-                      <span className="font-semibold">
-                        {idx + 1}. {act.activityCode ? `${act.activityCode} ` : ''}
-                        {act.name}
-                      </span>
-                      <span className="block text-[9.5px] text-[#444]">
-                        โครงการ: {act.projectCode} {act.projectName}
-                      </span>
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-[#222]">
-                      {act.departmentName} ({act.responsibleName || '-'})
-                    </td>
-                    <td className="border border-[#777] px-2 py-1">
-                      {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-right">
-                      {formatCurrency(act.budget)}
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-right">
-                      {formatCurrency(act.quarterSpent)}
-                    </td>
-                    <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
-                      {act.progressPercent}%
-                    </td>
-                    <td className="border border-[#777] px-2 py-1 text-center">
-                      {act.isDelayed ? 'ล่าช้า' : act.status}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+            {/* Section 4: Group Quarterly Performance */}
+            <div className="mb-4 print-keep-together">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                4. สรุปผลดำเนินงานรายกลุ่มงาน ({activeQuarterMeta ? activeQuarterMeta.shortLabel : 'ทั้งปี'})
+              </h4>
+              {groupBreakdown.length === 0 ? (
+                <p className="text-[11px] text-[#444]">- ไม่มีข้อมูลรายกลุ่มงานตามรายการที่เลือก -</p>
+              ) : (
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[22%]">กลุ่มงาน</th>
+                      <th className="border border-[#777] px-1 py-1 text-right w-[8%]">โครงการ</th>
+                      <th className="border border-[#777] px-1 py-1 text-right w-[11%]">กิจกรรม (เสร็จ/รวม)</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[14%]">งบรวม</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[13%]">เบิกจ่ายไตรมาส</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[14%]">เบิกจ่ายสะสม</th>
+                      <th className="border border-[#777] px-1 py-1 text-center w-[9%]">ก้าวหน้าโครงการ</th>
+                      <th className="border border-[#777] px-1 py-1 text-center w-[9%]">ก้าวหน้ากิจกรรม</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupBreakdown.map((g) => (
+                      <tr key={g.departmentId}>
+                        <td className="border border-[#777] px-1.5 py-1 font-semibold">
+                          {g.name}
+                          {g.delayedCount > 0 && (
+                            <span className="font-normal text-[#444]"> (ล่าช้า {g.delayedCount})</span>
+                          )}
+                        </td>
+                        <td className="border border-[#777] px-1 py-1 text-right">
+                          {formatNumber(g.projects)}
+                        </td>
+                        <td className="border border-[#777] px-1 py-1 text-right">
+                          {formatNumber(g.completedActivities)}/{formatNumber(g.activities)}
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-right">
+                          {formatCurrency(g.budget)}
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-right font-semibold">
+                          {formatCurrency(g.quarterSpent)}
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-right">
+                          {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
+                        </td>
+                        <td className="border border-[#777] px-1 py-1 text-center">
+                          {g.avgProjectProg}%
+                        </td>
+                        <td className="border border-[#777] px-1 py-1 text-center font-semibold">
+                          {g.avgActivityProg}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
 
-        {/* Signature Block */}
-        <div className="print-keep-together flex justify-end pt-4 text-center text-[12px]">
-          <div className="w-72 space-y-6">
-            <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
-            <div>
-              <p className="whitespace-pre">(                                        )</p>
-              <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
+            {/* Section 5.1: Selected Projects (Independent Section) */}
+            <div className="mb-4">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                5.1 รายการโครงการที่คัดเลือก ({activeData.projectRows.length} โครงการ)
+              </h4>
+              {activeData.projectRows.length === 0 ? (
+                <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
+              ) : (
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[26%]">รหัส / ชื่อโครงการ</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[18%]">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[15%]">ระยะเวลา</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[12%]">งบประมาณ</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[12%]">เบิกจ่ายไตรมาส</th>
+                      <th className="border border-[#777] px-1 py-1 text-center w-[8%]">ก้าวหน้า</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-center w-[9%]">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeData.projectRows.map((row, idx) => {
+                      const p = row.project;
+                      return (
+                        <tr key={p.projectId}>
+                          <td className="border border-[#777] px-1.5 py-1 font-semibold">
+                            {idx + 1}. {p.projectCode} {p.name}
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1">
+                            {p.departmentName} ({p.responsibleName})
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1">
+                            {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1 text-right">
+                            {formatCurrency(p.budget)}
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1 text-right">
+                            {formatCurrency(row.quarterSpent)}
+                          </td>
+                          <td className="border border-[#777] px-1 py-1 text-center font-semibold">
+                            {p.progressPercent}%
+                          </td>
+                          <td className="border border-[#777] px-1.5 py-1 text-center">
+                            {p.isDelayed ? 'ล่าช้า' : p.status}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Section 5.2: Selected Sub-Activities (Independent Section) */}
+            <div className="mb-5">
+              <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
+                5.2 รายการกิจกรรมย่อยที่คัดเลือก ({activeData.activityRows.length} กิจกรรม)
+              </h4>
+              {activeData.activityRows.length === 0 ? (
+                <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
+              ) : (
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#EFEFEA]">
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[26%]">กิจกรรมย่อย (โครงการ)</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[18%]">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-left w-[15%]">ระยะเวลา</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[12%]">งบกิจกรรม</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-right w-[12%]">เบิกจ่ายไตรมาส</th>
+                      <th className="border border-[#777] px-1 py-1 text-center w-[8%]">ก้าวหน้า</th>
+                      <th className="border border-[#777] px-1.5 py-1 text-center w-[9%]">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeData.activityRows.map((act, idx) => (
+                      <tr key={act.activityId}>
+                        <td className="border border-[#777] px-1.5 py-1">
+                          <span className="font-semibold">
+                            {idx + 1}. {act.activityCode ? `${act.activityCode} ` : ''}
+                            {act.name}
+                          </span>
+                          <span className="block text-[9px] text-[#444]">
+                            โครงการ: {act.projectCode} {act.projectName}
+                          </span>
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-[#222]">
+                          {act.departmentName} ({act.responsibleName || '-'})
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1">
+                          {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-right">
+                          {formatCurrency(act.budget)}
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-right">
+                          {formatCurrency(act.quarterSpent)}
+                        </td>
+                        <td className="border border-[#777] px-1 py-1 text-center font-semibold">
+                          {act.progressPercent}%
+                        </td>
+                        <td className="border border-[#777] px-1.5 py-1 text-center">
+                          {act.isDelayed ? 'ล่าช้า' : act.status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Signature Block */}
+            <div className="print-keep-together flex justify-end pt-4 text-center text-[12px]">
+              <div className="w-64 max-w-full space-y-6">
+                <p>ลงชื่อ ............................................... ผู้รายงาน</p>
+                <div>
+                  <p className="whitespace-pre">(                                        )</p>
+                  <p className="text-[11px] text-[#444]">{settings.schoolName}</p>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        );
+
+        return (
+          <>
+            {!printPreviewOpen && <div className="hidden print:block">{sheetContent}</div>}
+            <A4PreviewModal
+              open={printPreviewOpen}
+              onClose={() => setPrintPreviewOpen(false)}
+              title="ตัวอย่างรายงานสรุปผู้บริหารรายไตรมาส (A4)"
+              subtitle={`${activeQuarterMeta ? activeQuarterMeta.label : 'สรุปรวม 4 ไตรมาส'} · ปีงบประมาณ ${fiscalYear || 'ทุกปี'} · ${selectedDeptName}`}
+              onPrint={handlePrintQuarterly}
+            >
+              {sheetContent}
+            </A4PreviewModal>
+          </>
+        );
+      })()}
     </div>
   );
 }

@@ -284,18 +284,33 @@
   }
 }
 
-/* Official A4 Government Print Layout (งานสารบรรณ) */
+/* Official A4 Government Print Layout (งานสารบรรณ — PC / Tablet / Mobile) */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 15mm 15mm 15mm 20mm;
+    margin: 12mm 12mm 14mm 15mm;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 
   html,
-  body {
+  body,
+  #root {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
     height: auto !important;
-    min-height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
     background: #FFFFFF !important;
     color: #000000 !important;
     font-family: 'Sarabun', sans-serif !important;
@@ -303,24 +318,55 @@
     print-color-adjust: exact;
   }
 
-  .print-layout-root {
-    display: block !important;
-    min-height: auto !important;
-    height: auto !important;
-    overflow: visible !important;
-    background: #FFFFFF !important;
+  body.a4-preview-open .print-layout-root {
+    display: none !important;
   }
 
+  .print-layout-root,
   .print-layout-root > div,
-  main {
+  main,
+  .print-wrapper-block {
     display: block !important;
     width: 100% !important;
     max-width: none !important;
-    min-height: auto !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
     height: auto !important;
     padding: 0 !important;
     margin: 0 !important;
     overflow: visible !important;
+    position: static !important;
+    background: #FFFFFF !important;
+  }
+
+  #a4-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #a4-print-portal .a4-preview-scroll,
+  #a4-print-portal .a4-preview-scale-box,
+  #a4-print-portal .a4-preview-paper {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #FFFFFF !important;
   }
 
   .no-print {
@@ -335,9 +381,25 @@
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
-    max-width: none !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
     background: #FFFFFF !important;
     color: #111111 !important;
+    font-size: 10.5pt !important;
+    line-height: 1.45 !important;
+  }
+
+  .print-grid-2 {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px 14px !important;
+  }
+
+  .print-grid-3 {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
   }
 
   .print-expand {
@@ -345,9 +407,30 @@
     overflow: visible !important;
   }
 
-  table {
+  .print-only-sheet table {
     width: 100% !important;
+    max-width: 100% !important;
     border-collapse: collapse !important;
+  }
+
+  .print-only-sheet table.print-table-fixed {
+    table-layout: fixed !important;
+  }
+
+  .print-only-sheet th,
+  .print-only-sheet td {
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    font-size: 8.8pt !important;
+    line-height: 1.32 !important;
+    padding: 3.5px 5px !important;
+  }
+
+  .print-only-sheet table.print-table-compact th,
+  .print-only-sheet table.print-table-compact td {
+    font-size: 7.8pt !important;
+    line-height: 1.28 !important;
+    padding: 2.5px 3px !important;
   }
 
   thead {
@@ -379,4 +462,5 @@
     widows: 3;
   }
 }
+
 

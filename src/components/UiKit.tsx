@@ -539,6 +539,7 @@ export function TransparentLogo({
     <img
       src={resolvedSrc}
       alt={alt}
+      loading="eager"
       decoding="async"
       referrerPolicy="no-referrer"
       className={`bg-transparent select-none ${className}`}

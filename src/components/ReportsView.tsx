@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileText, Printer } from 'lucide-react';
+import { CheckCircle2, Eye, FileText, Printer } from 'lucide-react';
 import { apiFetch, fetchProtectedBlob, formatCurrency, formatThaiDate, getCachedApiData } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
 import type {
@@ -11,6 +11,7 @@ import type {
   ReportRecord,
   UserRecord,
 } from '../types';
+import { A4PreviewModal, triggerA4Print } from './A4PrintPreview';
 import { SkeletonTable, TransparentLogo } from './UiKit';
 
 interface ReportProjectDetail {
@@ -47,6 +48,14 @@ export function ReportsView({
   const [loading, setLoading] = useState(() => !cachedProjects);
   const [saving, setSaving] = useState(false);
   const [imageUrls, setImageUrls] = useState<{ fileId: string; name: string; url: string }[]>([]);
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+
+  const handlePrintReport = () => {
+    triggerA4Print(() => {
+      setPrintPreviewOpen(true);
+      notify('info', 'เปิดตัวอย่างเอกสาร A4 แล้ว', 'สามารถใช้เมนูแชร์ หรือจุดสามจุดของเบราว์เซอร์ > พิมพ์ เพื่อบันทึกเป็น PDF');
+    });
+  };
 
   const isDirtyRef = React.useRef(false);
   const [form, setFormState] = useState({
@@ -244,11 +253,11 @@ export function ReportsView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
           <select
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="px-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-white text-sm max-w-[320px]"
+            className="w-full sm:w-auto sm:max-w-[320px] px-4 py-2.5 rounded-[12px] border border-[#DFD9C8] bg-white text-sm"
           >
             <option value="">เลือกโครงการ</option>
             {projects.map((p) => (
@@ -260,8 +269,17 @@ export function ReportsView({
           <button
             type="button"
             disabled={!detail}
-            onClick={() => window.print()}
-            className="btn-pastel btn-danger px-5 py-2.5 text-sm"
+            onClick={() => setPrintPreviewOpen(true)}
+            className="btn-pastel btn-secondary min-h-[44px] px-4 py-2.5 text-sm flex-1 sm:flex-none"
+          >
+            <Eye className="w-4 h-4" />
+            ดูตัวอย่างเต็มหน้า A4
+          </button>
+          <button
+            type="button"
+            disabled={!detail}
+            onClick={handlePrintReport}
+            className="btn-pastel btn-danger min-h-[44px] px-5 py-2.5 text-sm flex-1 sm:flex-none"
           >
             <Printer className="w-4 h-4" />
             พิมพ์ / บันทึกเป็น PDF (A4)
@@ -276,7 +294,7 @@ export function ReportsView({
           ยังไม่มีโครงการสำหรับออกรายงาน
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start print-wrapper-block">
           {/* Left Edit Panel (hidden during print) */}
           <form onSubmit={handleSave} className="no-print xl:col-span-5 pastel-card p-6 space-y-4">
             <h3 className="font-mitr font-medium text-base text-[#1C2B4F]">ข้อมูลประกอบรายงานผล</h3>
@@ -371,144 +389,170 @@ export function ReportsView({
           </form>
 
           {/* Right Official A4 Thai Government Document Preview */}
-          <div className="xl:col-span-7 print-only-sheet bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-8 sm:p-10 text-[#1a1a1a] font-sarabun text-[14px] leading-relaxed">
-            <div className="flex items-start gap-4 border-b-2 border-[#1C2B4F] pb-4 mb-5">
-              {settings.logoUrl && (
-                <TransparentLogo
-                  src={settings.logoUrl}
-                  alt={settings.schoolName}
-                  className="w-16 h-16 object-contain shrink-0"
-                />
-              )}
-              <div className="flex-1">
-                <p className="text-xs text-[#555]">{settings.affiliation}</p>
-                <h3 className="font-mitr font-semibold text-lg text-[#111]">{settings.schoolName}</h3>
-                <p className="text-xs text-[#555]">{settings.address}</p>
-              </div>
-              <div className="text-right text-xs tabular-nums">
-                <p className="font-semibold">ที่ {form.docNumber}</p>
-                <p>ปีงบประมาณ {detail.project.fiscalYear}</p>
-              </div>
-            </div>
-
-            <div className="text-center mb-5">
-              <h4 className="font-mitr font-semibold text-base">{form.title}</h4>
-              <p className="text-xs text-[#555]">
-                รหัสโครงการ: {detail.project.projectCode} · ฝ่ายงาน: {detail.project.departmentName}
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <p className="font-semibold">1. ข้อมูลทั่วไปของโครงการ</p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1 pl-4 mt-1 text-[13px]">
-                  <p>แผนงาน: {detail.project.planName || '-'}</p>
-                  <p>ผู้รับผิดชอบ: {detail.project.responsibleName}</p>
-                  <p>ระยะเวลา: {formatThaiDate(detail.project.startDate)} – {formatThaiDate(detail.project.endDate)}</p>
-                  <p>สถานที่: {detail.project.location || settings.schoolName}</p>
-                  <p>กลุ่มเป้าหมาย: {detail.project.targetGroup || '-'}</p>
-                  <p>แหล่งงบประมาณ: {detail.project.budgetSource || '-'}</p>
-                </div>
-              </div>
-
-              <div>
-                <p className="font-semibold">2. วัตถุประสงค์และเป้าหมาย</p>
-                <p className="pl-4 whitespace-pre-line">{detail.project.objectives || '-'}</p>
-                <p className="pl-4 mt-1 text-[13px]">
-                  เป้าหมายเชิงปริมาณ: {detail.project.quantitativeTarget || '-'} | เชิงคุณภาพ: {detail.project.qualitativeTarget || '-'}
-                </p>
-              </div>
-
-              <div>
-                <p className="font-semibold">3. กิจกรรมที่ดำเนินการ ({detail.activities.length} กิจกรรม)</p>
-                {detail.activities.length === 0 ? (
-                  <p className="pl-4 text-[#555]">- ไม่มีกิจกรรมย่อย -</p>
-                ) : (
-                  <table className="w-full border-collapse border border-[#999] mt-1.5 text-[12px]">
-                    <thead>
-                      <tr className="bg-[#F4F4F2]">
-                        <th className="border border-[#999] px-2 py-1 text-left">กิจกรรม</th>
-                        <th className="border border-[#999] px-2 py-1 text-right">งบประมาณ</th>
-                        <th className="border border-[#999] px-2 py-1 text-center">สำเร็จ</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.activities.map((a) => (
-                        <tr key={a.activityId}>
-                          <td className="border border-[#999] px-2 py-1">{a.name}</td>
-                          <td className="border border-[#999] px-2 py-1 text-right tabular-nums">{formatCurrency(a.budget)}</td>
-                          <td className="border border-[#999] px-2 py-1 text-center tabular-nums">{a.progressPercent}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-
-              <div>
-                <p className="font-semibold">4. สรุปงบประมาณและการเบิกจ่าย</p>
-                <div className="grid grid-cols-3 gap-2 pl-4 mt-1 text-[13px] tabular-nums">
-                  <p>งบได้รับ: <strong>{formatCurrency(detail.project.budget)}</strong> บ.</p>
-                  <p>ใช้จริง: <strong>{formatCurrency(detail.project.spentAmount)}</strong> บ.</p>
-                  <p>คงเหลือ: <strong>{formatCurrency(detail.project.remainingBudget)}</strong> บ. ({detail.project.spentPercent}%)</p>
-                </div>
-              </div>
-
-              <div>
-                <p className="font-semibold">5. ผลการดำเนินงานและผลตามตัวชี้วัด</p>
-                <p className="pl-4 whitespace-pre-line">{form.summary || '-'}</p>
-                <p className="pl-4 mt-1 text-[13px]">ผลตัวชี้วัด: {form.kpiResult || detail.project.kpi || '-'}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="font-semibold">6. ปัญหาและอุปสรรค</p>
-                  <p className="pl-4 whitespace-pre-line">{form.problems || 'ไม่มี'}</p>
-                </div>
-                <div>
-                  <p className="font-semibold">7. ข้อเสนอแนะ</p>
-                  <p className="pl-4 whitespace-pre-line">{form.recommendations || '-'}</p>
-                </div>
-              </div>
-
-              {imageUrls.length > 0 && (
-                <div>
-                  <p className="font-semibold mb-2">8. ภาพประกอบกิจกรรม</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    {imageUrls.map((img) => (
-                      <div key={img.fileId} className="border border-[#DDD] rounded-lg overflow-hidden">
-                        <img src={img.url} alt={img.name} className="w-full h-32 object-cover" />
-                        <p className="text-[11px] text-center py-1 px-2 truncate">{img.name}</p>
-                      </div>
-                    ))}
+          {(() => {
+            const renderDocumentBody = (forceDesktopCols: boolean) => (
+              <>
+                <div className="print-keep-together flex items-start gap-3 sm:gap-4 border-b-2 border-[#1C2B4F] pb-4 mb-5">
+                  {settings.logoUrl && (
+                    <TransparentLogo
+                      src={settings.logoUrl}
+                      alt={settings.schoolName}
+                      className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs text-[#555]">{settings.affiliation}</p>
+                    <h3 className="font-mitr font-semibold text-base sm:text-lg text-[#111] leading-snug">{settings.schoolName}</h3>
+                    <p className="text-xs text-[#555]">{settings.address}</p>
+                  </div>
+                  <div className="text-right text-xs tabular-nums shrink-0">
+                    <p className="font-semibold">ที่ {form.docNumber}</p>
+                    <p>ปีงบประมาณ {detail.project.fiscalYear}</p>
                   </div>
                 </div>
-              )}
 
-              {detail.files.filter((f) => !f.mimeType.startsWith('image/')).length > 0 && (
-                <div>
-                  <p className="font-semibold">เอกสารประกอบรายงาน</p>
-                  <ul className="list-disc pl-8 text-[12px]">
-                    {detail.files
-                      .filter((f) => !f.mimeType.startsWith('image/'))
-                      .map((f) => (
-                        <li key={f.fileId}>{f.originalName}</li>
-                      ))}
-                  </ul>
+                <div className="print-keep-together text-center mb-5">
+                  <h4 className="font-mitr font-semibold text-base">{form.title}</h4>
+                  <p className="text-xs text-[#555]">
+                    รหัสโครงการ: {detail.project.projectCode} · ฝ่ายงาน: {detail.project.departmentName}
+                  </p>
                 </div>
-              )}
-            </div>
 
-            <div className="flex justify-end mt-10 pt-6 text-center text-[13px]">
-              <div className="w-72 space-y-6">
-                <p>ลงชื่อ ...................................................... ผู้รายงาน</p>
-                <div>
-                  <p>({form.preparedBy})</p>
-                  <p className="text-xs text-[#555]">ผู้รับผิดชอบโครงการ</p>
+                <div className="space-y-4">
+                  <div className="print-keep-together">
+                    <p className="font-semibold">1. ข้อมูลทั่วไปของโครงการ</p>
+                    <div className={`grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-x-4 gap-y-1 pl-3 sm:pl-4 mt-1 text-[13px]`}>
+                      <p>แผนงาน: {detail.project.planName || '-'}</p>
+                      <p>ผู้รับผิดชอบ: {detail.project.responsibleName}</p>
+                      <p>ระยะเวลา: {formatThaiDate(detail.project.startDate)} – {formatThaiDate(detail.project.endDate)}</p>
+                      <p>สถานที่: {detail.project.location || settings.schoolName}</p>
+                      <p>กลุ่มเป้าหมาย: {detail.project.targetGroup || '-'}</p>
+                      <p>แหล่งงบประมาณ: {detail.project.budgetSource || '-'}</p>
+                    </div>
+                  </div>
+
+                  <div className="print-keep-together">
+                    <p className="font-semibold">2. วัตถุประสงค์และเป้าหมาย</p>
+                    <p className="pl-3 sm:pl-4 whitespace-pre-line">{detail.project.objectives || '-'}</p>
+                    <p className="pl-3 sm:pl-4 mt-1 text-[13px]">
+                      เป้าหมายเชิงปริมาณ: {detail.project.quantitativeTarget || '-'} | เชิงคุณภาพ: {detail.project.qualitativeTarget || '-'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="print-section-title font-semibold">3. กิจกรรมที่ดำเนินการ ({detail.activities.length} กิจกรรม)</p>
+                    {detail.activities.length === 0 ? (
+                      <p className="pl-3 sm:pl-4 text-[#555]">- ไม่มีกิจกรรมย่อย -</p>
+                    ) : (
+                      <table className="w-full print-table-fixed border-collapse border border-[#999] mt-1.5 text-[12px]">
+                        <thead>
+                          <tr className="bg-[#F4F4F2]">
+                            <th className="border border-[#999] px-2 py-1 text-left w-[60%]">กิจกรรม</th>
+                            <th className="border border-[#999] px-2 py-1 text-right w-[24%]">งบประมาณ</th>
+                            <th className="border border-[#999] px-2 py-1 text-center w-[16%]">สำเร็จ</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detail.activities.map((a) => (
+                            <tr key={a.activityId}>
+                              <td className="border border-[#999] px-2 py-1">{a.name}</td>
+                              <td className="border border-[#999] px-2 py-1 text-right tabular-nums">{formatCurrency(a.budget)}</td>
+                              <td className="border border-[#999] px-2 py-1 text-center tabular-nums">{a.progressPercent}%</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  <div className="print-keep-together">
+                    <p className="font-semibold">4. สรุปงบประมาณและการเบิกจ่าย</p>
+                    <div className={`grid ${forceDesktopCols ? 'grid-cols-3' : 'grid-cols-1 sm:grid-cols-3'} print-grid-3 gap-2 pl-3 sm:pl-4 mt-1 text-[13px] tabular-nums`}>
+                      <p>งบได้รับ: <strong>{formatCurrency(detail.project.budget)}</strong> บ.</p>
+                      <p>ใช้จริง: <strong>{formatCurrency(detail.project.spentAmount)}</strong> บ.</p>
+                      <p>คงเหลือ: <strong>{formatCurrency(detail.project.remainingBudget)}</strong> บ. ({detail.project.spentPercent}%)</p>
+                    </div>
+                  </div>
+
+                  <div className="print-keep-together">
+                    <p className="font-semibold">5. ผลการดำเนินงานและผลตามตัวชี้วัด</p>
+                    <p className="pl-3 sm:pl-4 whitespace-pre-line">{form.summary || '-'}</p>
+                    <p className="pl-3 sm:pl-4 mt-1 text-[13px]">ผลตัวชี้วัด: {form.kpiResult || detail.project.kpi || '-'}</p>
+                  </div>
+
+                  <div className={`print-keep-together grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-4`}>
+                    <div>
+                      <p className="font-semibold">6. ปัญหาและอุปสรรค</p>
+                      <p className="pl-3 sm:pl-4 whitespace-pre-line">{form.problems || 'ไม่มี'}</p>
+                    </div>
+                    <div>
+                      <p className="font-semibold">7. ข้อเสนอแนะ</p>
+                      <p className="pl-3 sm:pl-4 whitespace-pre-line">{form.recommendations || '-'}</p>
+                    </div>
+                  </div>
+
+                  {imageUrls.length > 0 && (
+                    <div>
+                      <p className="print-section-title font-semibold mb-2">8. ภาพประกอบกิจกรรม</p>
+                      <div className={`grid ${forceDesktopCols ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'} print-grid-2 gap-3`}>
+                        {imageUrls.map((img) => (
+                          <div key={img.fileId} className="print-keep-together border border-[#DDD] rounded-lg overflow-hidden">
+                            <img src={img.url} alt={img.name} className="w-full h-32 object-cover" />
+                            <p className="text-[11px] text-center py-1 px-2 truncate">{img.name}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {detail.files.filter((f) => !f.mimeType.startsWith('image/')).length > 0 && (
+                    <div className="print-keep-together">
+                      <p className="font-semibold">เอกสารประกอบรายงาน</p>
+                      <ul className="list-disc pl-8 text-[12px]">
+                        {detail.files
+                          .filter((f) => !f.mimeType.startsWith('image/'))
+                          .map((f) => (
+                            <li key={f.fileId}>{f.originalName}</li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
-              </div>
-            </div>
-          </div>
+
+                <div className="print-keep-together flex justify-end mt-10 pt-6 text-center text-[13px]">
+                  <div className="w-64 max-w-full space-y-6">
+                    <p>ลงชื่อ ............................................... ผู้รายงาน</p>
+                    <div>
+                      <p>({form.preparedBy})</p>
+                      <p className="text-xs text-[#555]">ผู้รับผิดชอบโครงการ</p>
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+
+            return (
+              <>
+                <div
+                  className={`xl:col-span-7 ${printPreviewOpen ? 'no-print' : 'print-only-sheet'} bg-white border border-[#DFD9C8] rounded-[22px] shadow-sm p-4 sm:p-8 lg:p-10 text-[#1a1a1a] font-sarabun text-[13px] sm:text-[14px] leading-relaxed`}
+                >
+                  {renderDocumentBody(false)}
+                </div>
+
+                <A4PreviewModal
+                  open={printPreviewOpen}
+                  onClose={() => setPrintPreviewOpen(false)}
+                  title="ตัวอย่างรายงานผลการดำเนินงานโครงการ (A4)"
+                  subtitle={`${detail.project.projectCode} · ${detail.project.name}`}
+                  onPrint={handlePrintReport}
+                >
+                  <div className="print-only-sheet font-sarabun text-[13.5px] leading-relaxed text-[#111]">
+                    {renderDocumentBody(true)}
+                  </div>
+                </A4PreviewModal>
+              </>
+            );
+          })()}
         </div>
       )}
     </div>
