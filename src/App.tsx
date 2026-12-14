@@ -558,10 +558,6 @@ export default function App() {
     const prefetchSecondary = () => {
       void import('./components/ProjectsView');
       void import('./components/OperationsViews');
-      void import('./components/QuarterlyReportView');
-      void import('./components/ReportsView');
-      void import('./components/ProjectDetailView');
-      void import('./components/AdminViews');
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -571,7 +567,7 @@ export default function App() {
       const idleId = w.requestIdleCallback(prefetchSecondary, { timeout: 2500 });
       return () => w.cancelIdleCallback?.(idleId);
     }
-    const timer = window.setTimeout(prefetchSecondary, 900);
+    const timer = window.setTimeout(prefetchSecondary, 1200);
     return () => window.clearTimeout(timer);
   }, [bootLoading, bootError, settings]);
 
@@ -604,27 +600,25 @@ export default function App() {
 
   useEffect(() => {
     if (bootLoading || bootError || !settings) return;
+    let lastContextRefreshAt = Date.now();
     const onMutation = () => {
+      lastContextRefreshAt = Date.now();
       void loadAppContext();
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastContextRefreshAt > 60000) {
+        lastContextRefreshAt = Date.now();
         void loadAppContext();
       }
     };
-    const refreshTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadAppContext();
-      }
-    }, 60000);
     window.addEventListener('app:mutation', onMutation);
     document.addEventListener('visibilitychange', onVisibility);
     startRealtimeSync(getAuthToken(), async () => {
+      lastContextRefreshAt = Date.now();
       await loadStartup({ silent: true });
       emitRealtimeRefresh();
     });
     return () => {
-      window.clearInterval(refreshTimer);
       window.removeEventListener('app:mutation', onMutation);
       document.removeEventListener('visibilitychange', onVisibility);
       stopRealtimeSync();

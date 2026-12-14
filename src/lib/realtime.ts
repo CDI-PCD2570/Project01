@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { apiFetch, invalidateApiCache } from './api';
+import { apiFetch, invalidateApiCache, registerMutationRevisionHandler } from './api';
 
 type RevisionChangeHandler = (revision: string, source: 'sse' | 'poll') => void | Promise<void>;
 
@@ -121,9 +121,16 @@ export function startRealtimeSync(
     }
   }
 
+  registerMutationRevisionHandler(setLastKnownRevision);
+
+  let lastPollAt = Date.now();
   pollTimer = window.setInterval(async () => {
     if (runId !== activeRunId) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const sseOpen = typeof EventSource !== 'undefined' && activeEventSource?.readyState === EventSource.OPEN;
+    const now = Date.now();
+    if (sseOpen && now - lastPollAt < 60000) return;
+    lastPollAt = now;
     const res = await apiFetch<{ revision?: string }>('/api/realtime/status');
     if (res.success && res.data?.revision) {
       handleRevision(res.data.revision, 'poll');

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -28,6 +28,13 @@ function buildDashboardUrl(fy: string, dept: string, st: string): string {
   if (st) qs.set('status', st);
   return `/api/dashboard?${qs.toString()}`;
 }
+
+const STATUS_COLORS: Record<string, string> = {
+  'ยังไม่เริ่ม': '#64749A',
+  'กำลังดำเนินงาน': '#F26B1D',
+  'เสร็จสิ้น': '#1E7E62',
+  'ระงับ/ชะลอ': '#C83E2B',
+};
 
 export function DashboardView({
   user,
@@ -109,84 +116,83 @@ export function DashboardView({
   };
 
   const summary = data?.summary;
-  const summaryCards = summary
-    ? [
-        {
-          label: 'จำนวนโครงการทั้งหมด',
-          value: formatNumber(summary.totalProjects),
-          unit: 'โครงการ',
-          grad: 'grad-purple',
-          Icon: FolderKanban,
-          onClick: () => onNavigate('projects'),
-        },
-        {
-          label: 'กำลังดำเนินงาน',
-          value: formatNumber(summary.inProgressProjects),
-          unit: 'โครงการ',
-          grad: 'grad-orange',
-          Icon: Clock,
-          onClick: () => onNavigate('projects'),
-        },
-        {
-          label: 'ดำเนินงานเสร็จสิ้น',
-          value: formatNumber(summary.completedProjects),
-          unit: 'โครงการ',
-          grad: 'grad-green',
-          Icon: CheckCircle2,
-          onClick: () => onNavigate('reports'),
-        },
-        {
-          label: 'โครงการล่าช้า / เกินกำหนด',
-          value: formatNumber(summary.delayedProjects),
-          unit: 'โครงการ',
-          grad: 'bg-gradient-to-br from-[#DC2626] to-[#EF4444]',
-          Icon: AlertTriangle,
-          onClick: () => onNavigate('projects'),
-        },
-        {
-          label: 'งบประมาณทั้งหมด',
-          value: formatCurrency(summary.totalBudget),
-          unit: 'บาท',
-          grad: 'grad-blue',
-          Icon: Wallet,
-          onClick: () => onNavigate('budgets'),
-        },
-        {
-          label: 'เบิกจ่ายแล้วสะสม',
-          value: formatCurrency(summary.totalSpent),
-          unit: 'บาท',
-          grad: 'grad-teal',
-          Icon: Receipt,
-          onClick: () => onNavigate('expenses'),
-        },
-        {
-          label: 'งบประมาณคงเหลือ',
-          value: formatCurrency(summary.remainingBudget),
-          unit: 'บาท',
-          grad: 'grad-yellow',
-          Icon: Banknote,
-          onClick: () => onNavigate('budgets'),
-        },
-        {
-          label: 'ร้อยละการเบิกจ่าย',
-          value: `${summary.spentPercent.toFixed(1)}%`,
-          unit: 'ของงบทั้งหมด',
-          grad: 'grad-purple',
-          Icon: Percent,
-          onClick: () => onNavigate('budgets'),
-        },
-      ]
-    : [];
+  const summaryCards = useMemo(
+    () =>
+      summary
+        ? [
+            {
+              label: 'จำนวนโครงการทั้งหมด',
+              value: formatNumber(summary.totalProjects),
+              unit: 'โครงการ',
+              grad: 'grad-purple',
+              Icon: FolderKanban,
+              onClick: () => onNavigate('projects'),
+            },
+            {
+              label: 'กำลังดำเนินงาน',
+              value: formatNumber(summary.inProgressProjects),
+              unit: 'โครงการ',
+              grad: 'grad-orange',
+              Icon: Clock,
+              onClick: () => onNavigate('projects'),
+            },
+            {
+              label: 'ดำเนินงานเสร็จสิ้น',
+              value: formatNumber(summary.completedProjects),
+              unit: 'โครงการ',
+              grad: 'grad-green',
+              Icon: CheckCircle2,
+              onClick: () => onNavigate('reports'),
+            },
+            {
+              label: 'โครงการล่าช้า / เกินกำหนด',
+              value: formatNumber(summary.delayedProjects),
+              unit: 'โครงการ',
+              grad: 'bg-gradient-to-br from-[#DC2626] to-[#EF4444]',
+              Icon: AlertTriangle,
+              onClick: () => onNavigate('projects'),
+            },
+            {
+              label: 'งบประมาณทั้งหมด',
+              value: formatCurrency(summary.totalBudget),
+              unit: 'บาท',
+              grad: 'grad-blue',
+              Icon: Wallet,
+              onClick: () => onNavigate('budgets'),
+            },
+            {
+              label: 'เบิกจ่ายแล้วสะสม',
+              value: formatCurrency(summary.totalSpent),
+              unit: 'บาท',
+              grad: 'grad-teal',
+              Icon: Receipt,
+              onClick: () => onNavigate('expenses'),
+            },
+            {
+              label: 'งบประมาณคงเหลือ',
+              value: formatCurrency(summary.remainingBudget),
+              unit: 'บาท',
+              grad: 'grad-yellow',
+              Icon: Banknote,
+              onClick: () => onNavigate('budgets'),
+            },
+            {
+              label: 'ร้อยละการเบิกจ่าย',
+              value: `${summary.spentPercent.toFixed(1)}%`,
+              unit: 'ของงบทั้งหมด',
+              grad: 'grad-purple',
+              Icon: Percent,
+              onClick: () => onNavigate('budgets'),
+            },
+          ]
+        : [],
+    [summary, onNavigate]
+  );
 
-  const statusColors: Record<string, string> = {
-    'ยังไม่เริ่ม': '#64749A',
-    'กำลังดำเนินงาน': '#F26B1D',
-    'เสร็จสิ้น': '#1E7E62',
-    'ระงับ/ชะลอ': '#C83E2B',
-  };
-
-  const selectedDepartmentName =
-    departments.find((d) => d.departmentId === departmentId)?.name || 'ทุกกลุ่มงาน';
+  const selectedDepartmentName = useMemo(
+    () => departments.find((d) => d.departmentId === departmentId)?.name || 'ทุกกลุ่มงาน',
+    [departments, departmentId]
+  );
 
   return (
     <div className="space-y-6 animate-content-in">
@@ -401,7 +407,7 @@ export function DashboardView({
                                 cy="70"
                                 r={radius}
                                 fill="none"
-                                stroke={statusColors[item.status] || '#1C2B4F'}
+                                stroke={STATUS_COLORS[item.status] || '#1C2B4F'}
                                 strokeWidth="18"
                                 strokeDasharray={`${dash} ${circumference - dash}`}
                                 strokeDashoffset={-offset}
@@ -427,7 +433,7 @@ export function DashboardView({
                             <div className="flex items-center gap-2.5">
                               <span
                                 className="w-3 h-3 rounded-sm shrink-0"
-                                style={{ backgroundColor: statusColors[item.status] || '#1C2B4F' }}
+                                style={{ backgroundColor: STATUS_COLORS[item.status] || '#1C2B4F' }}
                               />
                               <span className="text-[#1C2B4F]">{item.status}</span>
                             </div>

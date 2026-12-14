@@ -8,6 +8,11 @@ const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
 const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v1';
 const AUTH_TOKEN_STORAGE_KEY = 'pms:auth_token:v1';
+let mutationRevisionHandler: ((revision: string) => void) | null = null;
+
+export function registerMutationRevisionHandler(handler: (revision: string) => void): void {
+  mutationRevisionHandler = handler;
+}
 
 export function clearStartupSnapshot(): void {
   if (typeof window === 'undefined') return;
@@ -189,6 +194,10 @@ async function executeApiFetch<T = unknown>(
       if (method === 'GET' && json.data !== undefined) {
         getCache.set(url, { data: json.data, ts: Date.now(), stale: false });
       } else if (method !== 'GET') {
+        const nextRevision = res.headers.get('X-DB-Revision');
+        if (nextRevision && mutationRevisionHandler) {
+          mutationRevisionHandler(nextRevision);
+        }
         invalidateApiCache();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('app:mutation'));
@@ -255,6 +264,10 @@ export async function apiUpload<T = unknown>(
       return { success: false, message: json.message || `อัปโหลดไฟล์ไม่สำเร็จ (${res.status})` };
     }
     if (json.success) {
+      const nextRevision = res.headers.get('X-DB-Revision');
+      if (nextRevision && mutationRevisionHandler) {
+        mutationRevisionHandler(nextRevision);
+      }
       invalidateApiCache();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('app:mutation'));

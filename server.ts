@@ -17,9 +17,20 @@ const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 };
 
-const staticGzipCache = new Map<string, { raw: Buffer; gz: Buffer; contentType: string; etag: string }>();
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
+
+const staticCache = new Map<
+  string,
+  { raw: Buffer; gz?: Buffer; br?: Buffer; contentType: string; etag: string }
+>();
 
 function mountOptimizedDistStatic(distDir: string): void {
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -46,19 +57,26 @@ function mountOptimizedDistStatic(distDir: string): void {
       return;
     }
 
-    let entry = staticGzipCache.get(filePath);
+    let entry = staticCache.get(filePath);
     if (!entry) {
       try {
-        if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        const stat = fs.statSync(filePath);
+        if (stat.isDirectory()) {
           next();
           return;
         }
         const raw = fs.readFileSync(filePath);
-        const gz = zlib.gzipSync(raw, { level: 6 });
-        const etag = `W/"${raw.length}-${fs.statSync(filePath).mtimeMs.toString(36)}"`;
-        entry = { raw, gz, contentType, etag };
-        if (staticGzipCache.size < 200) {
-          staticGzipCache.set(filePath, entry);
+        const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.length >= 512;
+        const gz = compressible ? zlib.gzipSync(raw, { level: 6 }) : undefined;
+        const br = compressible
+          ? zlib.brotliCompressSync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+            })
+          : undefined;
+        const etag = `W/"${raw.length}-${stat.mtimeMs.toString(36)}"`;
+        entry = { raw, gz, br, contentType, etag };
+        if (staticCache.size < 250 && raw.length <= 2 * 1024 * 1024) {
+          staticCache.set(filePath, entry);
         }
       } catch {
         next();
@@ -82,7 +100,13 @@ function mountOptimizedDistStatic(distDir: string): void {
     }
 
     const acceptEncoding = String(req.headers['accept-encoding'] || '');
-    if (acceptEncoding.includes('gzip') && entry.raw.length >= 512) {
+    if (entry.br && acceptEncoding.includes('br')) {
+      res.setHeader('Content-Encoding', 'br');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(entry.br);
+      return;
+    }
+    if (entry.gz && acceptEncoding.includes('gzip')) {
       res.setHeader('Content-Encoding', 'gzip');
       res.setHeader('Vary', 'Accept-Encoding');
       res.send(entry.gz);

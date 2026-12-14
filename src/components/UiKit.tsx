@@ -471,8 +471,9 @@ function readCachedLogo(src: string): string | undefined {
   const mem = processedLogoCache.get(src);
   if (mem) return mem;
   if (typeof window === 'undefined' || !src) return undefined;
+  const key = `${LOGO_STORAGE_PREFIX}${src}`;
   try {
-    const stored = window.sessionStorage.getItem(`${LOGO_STORAGE_PREFIX}${src}`);
+    const stored = window.localStorage.getItem(key) || window.sessionStorage.getItem(key);
     if (stored) {
       processedLogoCache.set(src, stored);
       return stored;
@@ -515,10 +516,15 @@ export function TransparentLogo({
           if (processedLogoCache.size > 40) processedLogoCache.clear();
           processedLogoCache.set(src, cleaned);
           if (cleaned.length < 180000 && typeof window !== 'undefined') {
+            const key = `${LOGO_STORAGE_PREFIX}${src}`;
             try {
-              window.sessionStorage.setItem(`${LOGO_STORAGE_PREFIX}${src}`, cleaned);
+              window.localStorage.setItem(key, cleaned);
             } catch {
-              // ignore sessionStorage quota
+              try {
+                window.sessionStorage.setItem(key, cleaned);
+              } catch {
+                // ignore storage quota
+              }
             }
           }
           setResolvedSrc(cleaned);

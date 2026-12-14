@@ -447,7 +447,7 @@ let enrichedCacheTodayMs = -1;
 let enrichedProjectsCache: ProjectRecord[] = [];
 let enrichedProjectsMapCache = new Map<string, ProjectRecord>();
 let responseCacheVersion = -1;
-const responsePayloadCache = new Map<string, { raw: string; gz?: Buffer; etag: string }>();
+const responsePayloadCache = new Map<string, { raw: string; gz?: Buffer; br?: Buffer; etag: string }>();
 
 function getTimeBucket(): number {
   return Math.floor(Date.now() / 60000);
@@ -523,6 +523,17 @@ function sendCachedJson(
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (acceptEncoding.includes('br') && entry.raw.length >= 2048) {
+    if (!entry.br) {
+      entry.br = zlib.brotliCompressSync(entry.raw, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 3 },
+      });
+    }
+    res.setHeader('Content-Encoding', 'br');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.send(entry.br);
+    return;
+  }
   if (acceptEncoding.includes('gzip') && entry.raw.length >= 2048) {
     if (!entry.gz) {
       entry.gz = zlib.gzipSync(entry.raw, { level: 1 });
@@ -719,7 +730,7 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
     },
     users: db.users.map((u) => sanitizeUser(u, db.departments)),
     departments: db.departments,
-    projects: computeAllProjectMetrics(db.projects, db),
+    projects: getMemoizedEnrichedProjects(db).list,
     activities: db.activities,
     expenses: db.expenses,
     progress: db.progress,
@@ -876,9 +887,9 @@ async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, target
       liveDb.settings.googleLastSyncedAt = syncedAt;
       cachedDb = liveDb;
       bumpDbVersion();
-      writeDbLocal(liveDb);
+      scheduleAsyncDiskWrite(liveDb);
       if (HAS_KV) {
-        await kvSetString(KV_DB_KEY, JSON.stringify(liveDb));
+        scheduleAsyncKvWrite(JSON.stringify(liveDb));
       }
     }
     return true;
@@ -1056,6 +1067,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
             db.settings.updatedAt = info.remoteUpdatedAt;
           }
           await saveDb(db, { skipAutoGoogleSync: true, skipTimestampUpdate: true, broadcast: false });
+          warmStartupCache();
           broadcastRealtimeUpdate(db, 'remote');
           return true;
         }
@@ -1112,6 +1124,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
             db.settings.updatedAt = info.remoteUpdatedAt;
           }
           await saveDb(db, { skipAutoGoogleSync: true, skipTimestampUpdate: true, broadcast: false });
+          warmStartupCache();
           broadcastRealtimeUpdate(db, 'remote');
           return true;
         }
@@ -1165,6 +1178,9 @@ async function saveDb(
   if (options?.broadcast !== false) {
     broadcastRealtimeUpdate(loadDb(), 'local');
   }
+  setImmediate(() => {
+    warmStartupCache();
+  });
 }
 
 function loadSessionsLocal(): void {
@@ -1311,9 +1327,14 @@ function cachePrebuiltJson(key: string, db: DatabaseSchema, payload: unknown, ti
   if (responsePayloadCache.has(effectiveKey)) return;
   const raw = JSON.stringify(payload);
   const gz = raw.length >= 2048 ? zlib.gzipSync(raw, { level: 1 }) : undefined;
+  const br =
+    raw.length >= 2048
+      ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 3 } })
+      : undefined;
   responsePayloadCache.set(effectiveKey, {
     raw,
     gz,
+    br,
     etag: computeStableEtag(db, raw.length, timeBucket),
   });
 }
@@ -1939,10 +1960,22 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
     const origJson = res.json.bind(res);
     res.json = ((body: unknown) => {
       if (res.headersSent) return origJson(body);
+      if (req.method !== 'GET' && req.method !== 'HEAD' && cachedDb) {
+        res.setHeader('X-DB-Revision', getDbRevision(cachedDb));
+      }
       const acceptEncoding = String(req.headers['accept-encoding'] || '');
-      if (acceptEncoding.includes('gzip')) {
+      if (acceptEncoding.includes('br') || acceptEncoding.includes('gzip')) {
         const raw = JSON.stringify(body);
         if (raw.length >= 2048) {
+          if (acceptEncoding.includes('br')) {
+            const br = zlib.brotliCompressSync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 2 },
+            });
+            res.setHeader('Content-Encoding', 'br');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            return res.send(br);
+          }
           const gz = zlib.gzipSync(raw, { level: 1 });
           res.setHeader('Content-Encoding', 'gzip');
           res.setHeader('Vary', 'Accept-Encoding');
@@ -4152,31 +4185,117 @@ app.post('/api/files/upload', requireAuth, upload.single('file'), async (req: Au
   }
 });
 
+const driveViewCache = new Map<string, { buf: Buffer; mimeType: string; etag: string }>();
+const driveViewInflight = new Map<string, Promise<{ buf: Buffer; mimeType: string; etag: string } | null>>();
+
+function detectImageMimeType(buf: Buffer, fallback = 'image/png'): string {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf.length >= 4 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) {
+    return 'image/gif';
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return 'image/webp';
+  }
+  const head = buf.subarray(0, 256).toString('utf8').trimStart();
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) {
+    return 'image/svg+xml';
+  }
+  return fallback;
+}
+
+async function resolveDriveViewAsset(
+  driveFileId: string
+): Promise<{ buf: Buffer; mimeType: string; etag: string } | null> {
+  const mem = driveViewCache.get(driveFileId);
+  if (mem) return mem;
+
+  const existingPromise = driveViewInflight.get(driveFileId);
+  if (existingPromise) return existingPromise;
+
+  const promise = (async () => {
+    const db = loadDb();
+    const matchedRecord = db.files.find((f) => f.driveFileId === driveFileId);
+    let buf: Buffer | null = null;
+
+    if (matchedRecord) {
+      buf = await resolveFileBuffer(matchedRecord);
+    }
+
+    const viewCacheDir = path.join(DATA_DIR, 'drive_view_cache');
+    const diskCachePath = path.join(viewCacheDir, sanitizeSegment(driveFileId, 'drive_asset'));
+    if (!buf && fs.existsSync(diskCachePath)) {
+      try {
+        const diskBuf = fs.readFileSync(diskCachePath);
+        if (diskBuf.length > 0) buf = diskBuf;
+      } catch {
+        // ignore cache read error
+      }
+    }
+
+    if (!buf) {
+      const mode = getServerGoogleSyncMode();
+      try {
+        if (mode === 'apps-script') {
+          buf = await gasDownloadFile(driveFileId);
+        } else if (mode === 'service-account') {
+          const saToken = await getServiceAccountAccessToken();
+          buf = await downloadFileFromDrive(saToken, driveFileId);
+        }
+      } catch {
+        buf = null;
+      }
+      if (buf && buf.length > 0) {
+        fs.promises
+          .mkdir(viewCacheDir, { recursive: true })
+          .then(() => fs.promises.writeFile(diskCachePath, buf!))
+          .catch(() => {});
+      }
+    }
+
+    if (!buf || buf.length === 0) return null;
+    const mimeType = detectImageMimeType(buf, matchedRecord?.mimeType || 'image/png');
+    const etag = `W/"drv-${driveFileId}-${buf.length}"`;
+    const entry = { buf, mimeType, etag };
+    if (driveViewCache.size >= 40) {
+      const oldest = driveViewCache.keys().next().value;
+      if (oldest) driveViewCache.delete(oldest);
+    }
+    driveViewCache.set(driveFileId, entry);
+    return entry;
+  })().finally(() => {
+    if (driveViewInflight.get(driveFileId) === promise) {
+      driveViewInflight.delete(driveFileId);
+    }
+  });
+
+  driveViewInflight.set(driveFileId, promise);
+  return promise;
+}
+
 app.get('/api/files/drive/:driveFileId/view', async (req: Request, res: Response) => {
   const driveFileId = String(req.params.driveFileId || '').trim();
   if (!/^[a-zA-Z0-9_-]{8,128}$/.test(driveFileId)) {
     res.status(400).json({ success: false, message: 'รหัสไฟล์ไม่ถูกต้อง' });
     return;
   }
-  const mode = getServerGoogleSyncMode();
-  let buf: Buffer | null = null;
-  try {
-    if (mode === 'apps-script') {
-      buf = await gasDownloadFile(driveFileId);
-    } else if (mode === 'service-account') {
-      const saToken = await getServiceAccountAccessToken();
-      buf = await downloadFileFromDrive(saToken, driveFileId);
-    }
-  } catch {
-    buf = null;
-  }
-  if (!buf || buf.length === 0) {
+  const asset = await resolveDriveViewAsset(driveFileId);
+  if (!asset) {
     res.status(404).json({ success: false, message: 'ไม่พบไฟล์บน Google Drive' });
     return;
   }
-  res.setHeader('Content-Type', 'image/png');
+  if (req.headers['if-none-match'] === asset.etag) {
+    res.status(304).end();
+    return;
+  }
+  res.setHeader('ETag', asset.etag);
+  res.setHeader('Content-Type', asset.mimeType);
   res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-  res.send(buf);
+  res.send(asset.buf);
 });
 
 app.delete('/api/files/drive/:driveFileId', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {

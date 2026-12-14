@@ -25,6 +25,7 @@ import {
   formatThaiDate,
   formatThaiDateTime,
   getCachedApiData,
+  isApiCacheFresh,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -127,6 +128,9 @@ export function ActivitiesView({
 
   useEffect(() => {
     const hasCached = Boolean(getCachedApiData('/api/activities') && getCachedApiData('/api/projects'));
+    if (hasCached && isApiCacheFresh('/api/activities', 3500) && isApiCacheFresh('/api/projects', 3500)) {
+      return;
+    }
     void loadData(hasCached);
   }, []);
 
@@ -595,28 +599,38 @@ export function BudgetsView({
   };
 
   useEffect(() => {
-    void loadProjects(Boolean(getCachedApiData('/api/projects')));
+    const hasCached = Boolean(getCachedApiData('/api/projects'));
+    if (hasCached && isApiCacheFresh('/api/projects', 3500)) return;
+    void loadProjects(hasCached);
   }, []);
 
   useRealtimeRefresh(() => {
     void loadProjects(true);
   });
 
-  const filtered = projects.filter((p) => {
-    if (fiscalYear && p.fiscalYear !== fiscalYear) return false;
-    if (deptId && p.departmentId !== deptId) return false;
-    return true;
-  });
+  const filtered = useMemo(
+    () =>
+      projects.filter((p) => {
+        if (fiscalYear && p.fiscalYear !== fiscalYear) return false;
+        if (deptId && p.departmentId !== deptId) return false;
+        return true;
+      }),
+    [projects, fiscalYear, deptId]
+  );
 
-  const totals = filtered.reduce(
-    (acc, p) => {
-      acc.budget += Number(p.budget || 0);
-      acc.activity += Number(p.activityBudgetTotal || 0);
-      acc.spent += Number(p.spentAmount || 0);
-      acc.remaining += Number(p.remainingBudget || 0);
-      return acc;
-    },
-    { budget: 0, activity: 0, spent: 0, remaining: 0 }
+  const totals = useMemo(
+    () =>
+      filtered.reduce(
+        (acc, p) => {
+          acc.budget += Number(p.budget || 0);
+          acc.activity += Number(p.activityBudgetTotal || 0);
+          acc.spent += Number(p.spentAmount || 0);
+          acc.remaining += Number(p.remainingBudget || 0);
+          return acc;
+        },
+        { budget: 0, activity: 0, spent: 0, remaining: 0 }
+      ),
+    [filtered]
   );
   const totalPct = totals.budget > 0 ? ((totals.spent / totals.budget) * 100).toFixed(1) : '0.0';
 
@@ -812,6 +826,14 @@ export function ExpensesView({
     const hasCached = Boolean(
       getCachedApiData('/api/expenses') && getCachedApiData('/api/projects') && getCachedApiData('/api/activities')
     );
+    if (
+      hasCached &&
+      isApiCacheFresh('/api/expenses', 3500) &&
+      isApiCacheFresh('/api/projects', 3500) &&
+      isApiCacheFresh('/api/activities', 3500)
+    ) {
+      return;
+    }
     void loadData(hasCached);
   }, []);
 
@@ -1365,7 +1387,17 @@ export function ProgressView({
   };
 
   useEffect(() => {
-    const hasCached = Boolean(getCachedApiData('/api/progress') && getCachedApiData('/api/projects'));
+    const hasCached = Boolean(
+      getCachedApiData('/api/progress') && getCachedApiData('/api/projects') && getCachedApiData('/api/activities')
+    );
+    if (
+      hasCached &&
+      isApiCacheFresh('/api/progress', 3500) &&
+      isApiCacheFresh('/api/projects', 3500) &&
+      isApiCacheFresh('/api/activities', 3500)
+    ) {
+      return;
+    }
     void loadData(hasCached);
   }, []);
 
@@ -1842,6 +1874,9 @@ export function FilesView({
 
   useEffect(() => {
     const hasCached = Boolean(getCachedApiData('/api/files') && getCachedApiData('/api/projects'));
+    if (hasCached && isApiCacheFresh('/api/files', 3500) && isApiCacheFresh('/api/projects', 3500)) {
+      return;
+    }
     void loadData(hasCached);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
