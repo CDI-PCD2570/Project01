@@ -509,7 +509,7 @@ export function ProjectStatusView({
   const handleImportFromProjects = () => {
     runProtected(() => {
       setImporting(true);
-      void apiFetch<{ addedCount: number; items: ProjectStatusRecord[] }>(
+      void apiFetch<{ addedCount: number; items: ProjectStatusRecord[]; googleSynced?: boolean }>(
         '/api/project-statuses/import-projects',
         {
           method: 'POST',
@@ -525,10 +525,27 @@ export function ProjectStatusView({
           setCachedApiData('/api/project-statuses', res.data.items);
           patchStartupSnapshot({ projectStatuses: res.data.items });
           if (res.data.addedCount > 0) {
-            notify('success', 'ดึงข้อมูลจากทะเบียนโครงการสำเร็จ', `เพิ่ม ${res.data.addedCount} รายการ`);
+            if (res.data.googleSynced === false) {
+              notify(
+                'warning',
+                'ดึงข้อมูลสำเร็จ (รอซิงก์ Google Sheet)',
+                `เพิ่ม ${res.data.addedCount} รายการในระบบแล้ว แต่การซิงก์ Google Sheet ล้มเหลวชั่วคราว`
+              );
+            } else {
+              notify(
+                'success',
+                'ดึงข้อมูลและบันทึกลง Google Sheet สำเร็จ',
+                `เพิ่ม ${res.data.addedCount} รายการเรียบร้อยแล้ว`
+              );
+            }
+          } else if (res.data.googleSynced === false) {
+            notify('warning', 'ซิงก์ Google Sheet ไม่สำเร็จ', res.message);
           } else {
             notify('info', 'ข้อมูลเป็นปัจจุบันแล้ว', res.message);
           }
+        })
+        .catch(() => {
+          notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถดึงข้อมูลจากทะเบียนโครงการได้');
         })
         .finally(() => setImporting(false));
     });

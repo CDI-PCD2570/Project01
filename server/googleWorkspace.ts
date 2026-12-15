@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import type {
   ActivityRecord,
   DepartmentRecord,
@@ -577,7 +578,45 @@ function cell(v: unknown): string | number | boolean {
   return String(v);
 }
 
+function encodeProjectStatusesBackup(items: ProjectStatusRecord[]): { count: number; chunks: string[] } {
+  const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(items || []), 'utf-8')).toString('base64');
+  const chunkSize = 35000;
+  const chunks: string[] = [];
+  for (let i = 0; i < compressed.length; i += chunkSize) {
+    chunks.push(compressed.slice(i, i + chunkSize));
+  }
+  return { count: items.length, chunks };
+}
+
+function decodeProjectStatusesBackup(map: Map<string, { value: string; updatedAt: string }>): ProjectStatusRecord[] | undefined {
+  const countRaw = map.get('projectStatusesBackupCount')?.value;
+  const chunkCountRaw = map.get('projectStatusesBackupChunks')?.value;
+  if (countRaw === undefined && chunkCountRaw === undefined) return undefined;
+
+  const chunkCount = Number(chunkCountRaw || 0);
+  if (!Number.isFinite(chunkCount) || chunkCount <= 0) {
+    return Number(countRaw || 0) === 0 ? [] : undefined;
+  }
+
+  let base64 = '';
+  for (let i = 0; i < chunkCount; i++) {
+    const part = map.get(`projectStatusesBackup_${i}`)?.value || '';
+    if (!part) return undefined;
+    base64 += part;
+  }
+  if (!base64) return [];
+
+  try {
+    const jsonText = zlib.gunzipSync(Buffer.from(base64, 'base64')).toString('utf-8');
+    const parsed = JSON.parse(jsonText);
+    return Array.isArray(parsed) ? (parsed as ProjectStatusRecord[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TABS)[number], (string | number | boolean)[][]> {
+  const backup = encodeProjectStatusesBackup(db.projectStatuses || []);
   const settingsRows: (string | number | boolean)[][] = [
     ['key', 'value', 'updatedAt'],
     ['systemName', cell(db.settings.systemName), cell(db.settings.updatedAt)],
@@ -595,6 +634,9 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     ['projectStatuses', cell(db.settings.projectStatuses), cell(db.settings.updatedAt)],
     ['googleSheetId', cell(db.settings.googleSheetId), cell(db.settings.updatedAt)],
     ['googleDriveFolderId', cell(db.settings.googleDriveFolderId), cell(db.settings.updatedAt)],
+    ['projectStatusesBackupCount', backup.count, cell(db.settings.updatedAt)],
+    ['projectStatusesBackupChunks', backup.chunks.length, cell(db.settings.updatedAt)],
+    ...backup.chunks.map((chunk, idx) => [`projectStatusesBackup_${idx}`, chunk, cell(db.settings.updatedAt)]),
   ];
 
   const usersRows: (string | number | boolean)[][] = [
@@ -1112,6 +1154,14 @@ export function parseSheetInspectRows(
     (o) => (o.statusId || '').trim() || (o.planProjectActivity || '').trim()
   ).length;
 
+  if (projectStatusCount === 0 && settingsObjs.length > 0) {
+    const settingsMap = new Map(settingsObjs.map((o) => [o.key, o.value]));
+    const backupCount = Number(settingsMap.get('projectStatusesBackupCount') || 0);
+    if (Number.isFinite(backupCount) && backupCount > 0) {
+      projectStatusCount = backupCount;
+    }
+  }
+
   return {
     hasProjects: projectCount > 0,
     projectCount,
@@ -1138,7 +1188,7 @@ export async function inspectSpreadsheetHasData(
   const meta = await verifySpreadsheet(accessToken, spreadsheetId);
   const tabSet = new Set(meta.sheetTitles);
   const ranges: string[] = [];
-  if (tabSet.has('Settings')) ranges.push('Settings!A1:C25');
+  if (tabSet.has('Settings')) ranges.push('Settings!A1:C60');
   if (tabSet.has('Projects')) ranges.push('Projects!A1:C200');
   if (tabSet.has('ProjectStatuses')) ranges.push('ProjectStatuses!A1:E200');
   if (ranges.length === 0) {
@@ -1450,6 +1500,22 @@ export function parseTablesToDatabase(
       createdBy: r.createdBy || '',
       updatedBy: r.updatedBy || '',
     }));
+  }
+
+  if (byTab.has('Settings')) {
+    const settingsObjs = rowsToObjects(byTab.get('Settings'));
+    if (settingsObjs.length > 0) {
+      const map = new Map<string, { value: string; updatedAt: string }>();
+      for (const row of settingsObjs) {
+        if (row.key) {
+          map.set(row.key.trim(), { value: row.value || '', updatedAt: row.updatedAt || '' });
+        }
+      }
+      const backupStatuses = decodeProjectStatusesBackup(map);
+      if (backupStatuses && (!out.projectStatuses || out.projectStatuses.length === 0)) {
+        out.projectStatuses = backupStatuses;
+      }
+    }
   }
 
   return out;

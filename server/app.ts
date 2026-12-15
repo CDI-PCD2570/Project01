@@ -899,14 +899,19 @@ async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, target
       liveDb.settings.googleLastSyncedAt = syncedAt;
       cachedDb = liveDb;
       bumpDbVersion();
-      scheduleAsyncDiskWrite(liveDb);
+      try {
+        writeDbLocal(liveDb);
+      } catch {
+        scheduleAsyncDiskWrite(liveDb);
+      }
       if (HAS_KV) {
         scheduleAsyncKvWrite(JSON.stringify(liveDb));
       }
     }
     return true;
-  } catch {
+  } catch (err) {
     // Do not fail primary save if Google sync encounters a temporary error
+    console.error('[GoogleSync] Sync failed:', err);
     return false;
   }
 }
@@ -976,12 +981,12 @@ function scheduleBackgroundGoogleSync(delayMs = 40): void {
   }, delayMs);
 }
 
-function syncLatestDbToGoogleImmediate(): Promise<void> {
+function syncLatestDbToGoogleImmediate(): Promise<boolean> {
   const run = immediateGoogleSyncQueue.then(async () => {
     await drainPendingBackgroundGoogleSync();
     const latestDb = loadDb();
     if (latestDb.settings.googleDisconnected || getServerGoogleSyncMode() === 'unconfigured') {
-      return;
+      return true;
     }
     activeGoogleSyncCount += 1;
     try {
@@ -990,11 +995,15 @@ function syncLatestDbToGoogleImmediate(): Promise<void> {
       if (!ok) {
         scheduleBackgroundGoogleSync(2000);
       }
+      return ok;
     } finally {
       activeGoogleSyncCount = Math.max(0, activeGoogleSyncCount - 1);
     }
   });
-  immediateGoogleSyncQueue = run.catch(() => {});
+  immediateGoogleSyncQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
   return run;
 }
 
@@ -1176,7 +1185,7 @@ function ensureRealtimeWatcher(): void {
 async function saveDb(
   db: DatabaseSchema,
   options?: { skipAutoGoogleSync?: boolean; skipTimestampUpdate?: boolean; broadcast?: boolean }
-): Promise<void> {
+): Promise<boolean> {
   if (!options?.skipTimestampUpdate) {
     db.settings.updatedAt = nowIso();
   }
@@ -1188,8 +1197,9 @@ async function saveDb(
     await kvSetString(KV_DB_KEY, JSON.stringify(db));
   }
 
+  let googleSynced = true;
   if (!options?.skipAutoGoogleSync && !db.settings.googleDisconnected && getServerGoogleSyncMode() !== 'unconfigured') {
-    await syncLatestDbToGoogleImmediate();
+    googleSynced = await syncLatestDbToGoogleImmediate();
   }
 
   if (options?.broadcast !== false) {
@@ -1198,6 +1208,7 @@ async function saveDb(
   setImmediate(() => {
     warmStartupCache();
   });
+  return googleSynced;
 }
 
 function loadSessionsLocal(): void {
@@ -5724,10 +5735,15 @@ app.post('/api/project-statuses', requireAdmin, async (req: AuthenticatedRequest
 });
 
 app.post('/api/project-statuses/import-projects', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-  const db = loadDb();
+  let db = loadDb();
+  if (db.projects.length === 0) {
+    await pullLatestFromGoogleIfStale({ force: true }).catch(() => false);
+    db = loadDb();
+  }
   if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
-  const fiscalYearFilter = String(req.body?.fiscalYear || '').trim();
+  const normalizeFy = (v: string) => v.replace(/^พ\.ศ\.\s*/i, '').trim();
+  const fiscalYearFilter = normalizeFy(String(req.body?.fiscalYear || ''));
 
   const existingLinked = new Set(
     db.projectStatuses.map((s) => s.linkedProjectId).filter((id): id is string => Boolean(id))
@@ -5735,15 +5751,33 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
   const enrichedProjects = getMemoizedEnrichedProjects(db).list;
   const candidates = enrichedProjects.filter((p) => {
     if (existingLinked.has(p.projectId)) return false;
-    if (fiscalYearFilter && p.fiscalYear !== fiscalYearFilter) return false;
+    if (fiscalYearFilter && normalizeFy(String(p.fiscalYear || '')) !== fiscalYearFilter) return false;
     return true;
   });
 
+  const sortStatuses = (items: ProjectStatusRecord[]) =>
+    [...items].sort(
+      (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
+    );
+
   if (candidates.length === 0) {
+    let googleSynced = true;
+    if (
+      db.projectStatuses.length > 0 &&
+      !db.settings.googleDisconnected &&
+      getServerGoogleSyncMode() !== 'unconfigured'
+    ) {
+      googleSynced = await syncLatestDbToGoogleImmediate();
+    }
     res.json({
       success: true,
-      message: 'ไม่พบโครงการใหม่ที่ยังไม่ได้นำเข้าในตารางสถานะโครงการ',
-      data: { addedCount: 0, items: db.projectStatuses },
+      message:
+        db.projectStatuses.length > 0
+          ? googleSynced
+            ? 'ข้อมูลเป็นปัจจุบันแล้ว และบันทึกลง Google Sheet เรียบร้อย'
+            : 'ข้อมูลเป็นปัจจุบันแล้ว (ไม่สามารถซิงก์ Google Sheet ชั่วคราว)'
+          : 'ไม่พบโครงการในทะเบียนโครงการสำหรับนำเข้า',
+      data: { addedCount: 0, items: sortStatuses(db.projectStatuses), googleSynced },
     });
     return;
   }
@@ -5804,15 +5838,16 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
     `นำเข้าสถานะโครงการจากทะเบียนโครงการจำนวน ${added.length} รายการ`,
     'PROJECT_STATUS_IMPORT'
   );
-  await saveDb(db);
+  const googleSynced = await saveDb(db);
   res.json({
     success: true,
-    message: `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ)`,
+    message: googleSynced
+      ? `ดึงข้อมูลจากทะเบียนโครงการและบันทึกลง Google Sheet สำเร็จ (${added.length} รายการ)`
+      : `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ) แต่การซิงก์ Google Sheet ล้มเหลวชั่วคราว`,
     data: {
       addedCount: added.length,
-      items: [...db.projectStatuses].sort(
-        (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
-      ),
+      items: sortStatuses(db.projectStatuses),
+      googleSynced,
     },
   });
 });
