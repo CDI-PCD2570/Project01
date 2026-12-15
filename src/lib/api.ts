@@ -6,7 +6,7 @@ let authToken: string | null = null;
 const getCache = new Map<string, { data: unknown; ts: number; stale?: boolean }>();
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
-const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v1';
+const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v2';
 const AUTH_TOKEN_STORAGE_KEY = 'pms:auth_token:v1';
 let mutationRevisionHandler: ((revision: string) => void) | null = null;
 

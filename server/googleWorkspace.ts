@@ -64,10 +64,9 @@ export const SHEET_TABS = [
 
 export type ServerGoogleSyncMode = 'apps-script' | 'service-account' | 'unconfigured';
 
-export const DEFAULT_GOOGLE_SHEET_ID = '1nhWxd5HF1lJZQgKjkdWD3_vBCQoaJ3XEDzZossSK-N8';
+export const DEFAULT_GOOGLE_SHEET_ID = '';
 
-const DEFAULT_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycbzQuM6U2fb3fwMoDt_FM56LLnBuMpX3ICJoVc2x7jGAOu0aLoWHwvWhpGGFA3opDznB/exec';
+const DEFAULT_APPS_SCRIPT_URL = '';
 
 function getAppsScriptUrl(): string {
   return (process.env.GOOGLE_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL).trim();
