@@ -261,45 +261,6 @@ function getCurrentFiscalQuarter(): SingleQuarterKey {
   return 'Q4';
 }
 
-type BudgetBasisMode = 'combined' | 'project_only' | 'activity_only';
-
-interface ReportBudgetConfig {
-  basisMode: BudgetBasisMode;
-  budgetColumnLabel: string;
-  showBudgetCol: boolean;
-  showQuarterSpentCol: boolean;
-  showCumulativeSpentCol: boolean;
-  showRemainingCol: boolean;
-}
-
-const DEFAULT_REPORT_BUDGET_CONFIG: ReportBudgetConfig = {
-  basisMode: 'combined',
-  budgetColumnLabel: 'งบประมาณ',
-  showBudgetCol: true,
-  showQuarterSpentCol: true,
-  showCumulativeSpentCol: true,
-  showRemainingCol: false,
-};
-
-const BUDGET_LABEL_PRESETS = ['งบประมาณ', 'งบที่ได้รับจัดสรร', 'งบประมาณไตรมาส', 'งบดำเนินงาน'] as const;
-const BUDGET_CONFIG_STORAGE_KEY = 'pms:quarterly_report_budget_cfg:v1';
-
-function parseBudgetConfig(raw: unknown): ReportBudgetConfig {
-  const obj = raw as Partial<ReportBudgetConfig> | null | undefined;
-  const basisMode: BudgetBasisMode =
-    obj?.basisMode === 'project_only' || obj?.basisMode === 'activity_only' ? obj.basisMode : 'combined';
-  const label = typeof obj?.budgetColumnLabel === 'string' && obj.budgetColumnLabel.trim()
-    ? obj.budgetColumnLabel.trim().slice(0, 48)
-    : DEFAULT_REPORT_BUDGET_CONFIG.budgetColumnLabel;
-  return {
-    basisMode,
-    budgetColumnLabel: label,
-    showBudgetCol: typeof obj?.showBudgetCol === 'boolean' ? obj.showBudgetCol : true,
-    showQuarterSpentCol: typeof obj?.showQuarterSpentCol === 'boolean' ? obj.showQuarterSpentCol : true,
-    showCumulativeSpentCol: typeof obj?.showCumulativeSpentCol === 'boolean' ? obj.showCumulativeSpentCol : true,
-    showRemainingCol: typeof obj?.showRemainingCol === 'boolean' ? obj.showRemainingCol : false,
-  };
-}
 
 interface ReportProjectRow {
   project: ProjectRecord;
@@ -431,28 +392,7 @@ export function QuarterlyReportView({
   const [projectPickerSearch, setProjectPickerSearch] = useState<string>('');
   const [activityPickerSearch, setActivityPickerSearch] = useState<string>('');
   const [activityPickerProjectId, setActivityPickerProjectId] = useState<string>('');
-  const [showBudgetCustomizer, setShowBudgetCustomizer] = useState<boolean>(false);
   const [editBudgetValues, setEditBudgetValues] = useState<boolean>(false);
-
-  const [budgetConfig, setBudgetConfig] = useState<ReportBudgetConfig>(() => {
-    if (typeof window === 'undefined') return DEFAULT_REPORT_BUDGET_CONFIG;
-    try {
-      const raw = window.localStorage.getItem(BUDGET_CONFIG_STORAGE_KEY);
-      if (!raw) return DEFAULT_REPORT_BUDGET_CONFIG;
-      return parseBudgetConfig(JSON.parse(raw));
-    } catch {
-      return DEFAULT_REPORT_BUDGET_CONFIG;
-    }
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(BUDGET_CONFIG_STORAGE_KEY, JSON.stringify(budgetConfig));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [budgetConfig]);
 
   const handlePrintQuarterly = () => {
     try {
@@ -924,13 +864,8 @@ export function QuarterlyReportView({
       const totalProjectBudget = projectRows.reduce((s, r) => s + r.reportBudget, 0);
       const totalPlannedActivityBudget = activityRows.reduce((s, a) => s + a.reportBudget, 0);
 
-      // Respect configured budget basis mode (combined / project_only / activity_only)
-      const effectiveBudget =
-        budgetConfig.basisMode === 'project_only'
-          ? totalProjectBudget
-          : budgetConfig.basisMode === 'activity_only'
-            ? totalPlannedActivityBudget
-            : totalProjectBudget + totalPlannedActivityBudget;
+      // Combine selected Project + Sub-Activity budgets for executive overview
+      const effectiveBudget = totalProjectBudget + totalPlannedActivityBudget;
 
       // Deduplicate expenses belonging to selected Projects and/or selected Sub-Activities scoped to quarter period
       const rowProjIdSet = new Set(projectRows.map((r) => r.project.projectId));
@@ -1050,7 +985,6 @@ export function QuarterlyReportView({
     fiscalYear,
     todayMs,
     reportSelectionByQuarter,
-    budgetConfig.basisMode,
   ]);
 
   const quarterlyComparison = useMemo(
@@ -1236,12 +1170,7 @@ export function QuarterlyReportView({
     return Array.from(map.values())
       .filter((g) => g.projects > 0 || g.activities > 0)
       .map((g) => {
-        const budget =
-          budgetConfig.basisMode === 'project_only'
-            ? g.projectBudget
-            : budgetConfig.basisMode === 'activity_only'
-              ? g.activityBudget
-              : g.projectBudget + g.activityBudget;
+        const budget = g.projectBudget + g.activityBudget;
         return {
           ...g,
           budget,
@@ -1267,7 +1196,6 @@ export function QuarterlyReportView({
     projectById,
     selectedQuarter,
     fiscalYear,
-    budgetConfig.basisMode,
   ]);
 
   // Executive Analytical Summary (Dynamic, grounded directly in selected Projects & Sub-Activities)
@@ -1317,14 +1245,7 @@ export function QuarterlyReportView({
           ? `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อยู่ ${Math.abs(diffFromTarget).toFixed(1)} จุด ควรเร่งรัดการเบิกจ่าย`
           : `ต่ำกว่าเป้าหมายสะสมไตรมาส (${targetPct}%) อย่างมีนัยสำคัญ (${Math.abs(diffFromTarget).toFixed(1)} จุด) ควรติดตามเร่งด่วน`;
 
-    const budgetBasisDetail =
-      budgetConfig.basisMode === 'project_only'
-        ? `เฉพาะงบโครงการ ${formatCurrency(m.totalProjectBudget)} บาท`
-        : budgetConfig.basisMode === 'activity_only'
-          ? `เฉพาะงบกิจกรรมย่อย ${formatCurrency(m.totalPlannedActivityBudget)} บาท`
-          : `งบโครงการ ${formatCurrency(m.totalProjectBudget)} บาท + งบกิจกรรมย่อย ${formatCurrency(m.totalPlannedActivityBudget)} บาท`;
-
-    const budgetScopeLabel = `${budgetConfig.budgetColumnLabel}รวมเฉพาะที่คัดเลือก ${formatCurrency(m.effectiveBudget)} บาท (${budgetBasisDetail})`;
+    const budgetScopeLabel = `งบประมาณรวมเฉพาะที่คัดเลือก ${formatCurrency(m.effectiveBudget)} บาท (งบโครงการ ${formatCurrency(m.totalProjectBudget)} บาท + งบกิจกรรมย่อย ${formatCurrency(m.totalPlannedActivityBudget)} บาท)`;
 
     const budgetNarrative = `${budgetScopeLabel} มีการเบิกจ่ายจริงเฉพาะในช่วงรายงานนี้ ${formatCurrency(m.quarterSpent)} บาท (${m.quarterSpentPercent}%) และเบิกจ่ายสะสมรวม ${formatCurrency(m.cumulativeSpent)} บาท (${m.spentPercent}%) คงเหลือ ${formatCurrency(m.remainingBudget)} บาท — ${budgetPaceText}`;
 
@@ -1380,7 +1301,7 @@ export function QuarterlyReportView({
       recommendations,
       budgetPaceStatus,
     };
-  }, [activeData, activeQuarterMeta, groupBreakdown, budgetConfig.basisMode, budgetConfig.budgetColumnLabel]);
+  }, [activeData, activeQuarterMeta, groupBreakdown]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -1395,7 +1316,7 @@ export function QuarterlyReportView({
       'ผู้รับผิดชอบ',
       'วันเริ่มต้น',
       'วันสิ้นสุด',
-      `${budgetConfig.budgetColumnLabel} (บาท)`,
+      'งบประมาณ (บาท)',
       'เบิกจ่ายในช่วงรายงาน (บาท)',
       'เบิกจ่ายสะสม (บาท)',
       'คงเหลือ (บาท)',
@@ -1498,16 +1419,6 @@ export function QuarterlyReportView({
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => setShowBudgetCustomizer((v) => !v)}
-              className={`btn-pastel min-h-[44px] px-4 py-2 text-sm flex-1 sm:flex-none ${
-                showBudgetCustomizer || customBudgetOverrideCount > 0 ? 'btn-warning' : 'btn-secondary'
-              }`}
-            >
-              <Pencil className="w-4 h-4 btn-icon" />
-              ปรับช่องงบประมาณ{customBudgetOverrideCount > 0 ? ` (${customBudgetOverrideCount})` : ''}
-            </button>
-            <button
-              type="button"
               onClick={handleExportCsv}
               className="btn-pastel btn-secondary min-h-[44px] px-4 py-2 text-sm flex-1 sm:flex-none"
             >
@@ -1524,177 +1435,6 @@ export function QuarterlyReportView({
             </button>
           </div>
         </div>
-
-        {/* Budget Customization & Inline Editing Panel (For Report & A4 Print) */}
-        {showBudgetCustomizer && (
-          <div className="pastel-card p-4 sm:p-5 space-y-4 border-[#F26B1D]/40 bg-[#FFFDF9]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DFD9C8] pb-3">
-              <div>
-                <h3 className="font-mitr font-semibold text-sm sm:text-base text-[#1C2B4F]">
-                  ปรับแต่งช่องงบประมาณสำหรับการรายงานและการพิมพ์ A4
-                </h3>
-                <p className="text-xs text-[#515D7D]">
-                  เปลี่ยนชื่อหัวตาราง เลือกคอลัมน์งบประมาณ กำหนดฐานคำนวณ และแก้ไขตัวเลขงบประมาณเฉพาะในรายงานนี้ (ไม่กระทบข้อมูลจริงในระบบ)
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {customBudgetOverrideCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetCurrentQuarterBudgetOverrides}
-                    className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#FDECE9] text-xs font-medium text-[#C83E2B] cursor-pointer"
-                  >
-                    รีเซ็ตตัวเลขงบเป็นค่าจากระบบ ({customBudgetOverrideCount})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBudgetConfig(DEFAULT_REPORT_BUDGET_CONFIG);
-                    notify('info', 'คืนค่าการตั้งค่าช่องงบประมาณเริ่มต้นแล้ว');
-                  }}
-                  className="px-3 py-1.5 rounded-lg border border-[#DFD9C8] bg-white hover:bg-[#F3F0E6] text-xs font-medium text-[#1C2B4F] cursor-pointer"
-                >
-                  คืนค่าเริ่มต้น
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* 1. Rename budget column */}
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[#1C2B4F]">
-                  ชื่อช่องงบประมาณในรายงาน / พิมพ์ A4
-                </label>
-                <input
-                  type="text"
-                  value={budgetConfig.budgetColumnLabel}
-                  maxLength={48}
-                  onChange={(e) =>
-                    setBudgetConfig((prev) => ({
-                      ...prev,
-                      budgetColumnLabel: e.target.value,
-                    }))
-                  }
-                  onBlur={() => {
-                    if (!budgetConfig.budgetColumnLabel.trim()) {
-                      setBudgetConfig((prev) => ({
-                        ...prev,
-                        budgetColumnLabel: DEFAULT_REPORT_BUDGET_CONFIG.budgetColumnLabel,
-                      }));
-                    }
-                  }}
-                  placeholder="เช่น งบประมาณ"
-                  className="w-full px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-sm text-[#1C2B4F] focus:border-[#F26B1D] focus:outline-none"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {BUDGET_LABEL_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() =>
-                        setBudgetConfig((prev) => ({ ...prev, budgetColumnLabel: preset }))
-                      }
-                      className={`px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer transition-colors ${
-                        budgetConfig.budgetColumnLabel === preset
-                          ? 'bg-[#1C2B4F] text-[#F3F0E6] border-[#1C2B4F]'
-                          : 'bg-white text-[#515D7D] border-[#DFD9C8] hover:bg-[#FAF8F2]'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 2. Budget calculation basis */}
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[#1C2B4F]">
-                  ฐานคำนวณยอดงบประมาณรวมในสรุป
-                </label>
-                <div className="flex flex-col gap-1.5">
-                  {(
-                    [
-                      { id: 'combined', label: 'รวมงบโครงการ + กิจกรรมย่อย (ค่าเริ่มต้น)' },
-                      { id: 'project_only', label: 'ใช้เฉพาะงบโครงการ (ไม่บวกงบกิจกรรมซ้ำ)' },
-                      { id: 'activity_only', label: 'ใช้เฉพาะงบกิจกรรมย่อย' },
-                    ] as const
-                  ).map((opt) => (
-                    <label
-                      key={opt.id}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition-colors ${
-                        budgetConfig.basisMode === opt.id
-                          ? 'bg-white border-[#F26B1D] text-[#1C2B4F] font-medium'
-                          : 'bg-[#FAF8F2] border-[#DFD9C8] text-[#515D7D]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="reportBudgetBasisMode"
-                        checked={budgetConfig.basisMode === opt.id}
-                        onChange={() =>
-                          setBudgetConfig((prev) => ({ ...prev, basisMode: opt.id }))
-                        }
-                        className="accent-[#F26B1D] cursor-pointer"
-                      />
-                      <span>{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Toggle columns & inline value edit mode */}
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[#1C2B4F]">
-                  เลือกช่องงบประมาณที่แสดงในการรายงานและการพิมพ์
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { key: 'showBudgetCol', label: budgetConfig.budgetColumnLabel || 'งบประมาณ' },
-                      { key: 'showQuarterSpentCol', label: 'เบิกจ่ายช่วงนี้' },
-                      { key: 'showCumulativeSpentCol', label: 'เบิกจ่ายสะสม' },
-                      { key: 'showRemainingCol', label: 'งบคงเหลือ' },
-                    ] as const
-                  ).map((col) => (
-                    <label
-                      key={col.key}
-                      className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={budgetConfig[col.key]}
-                        onChange={(e) =>
-                          setBudgetConfig((prev) => ({
-                            ...prev,
-                            [col.key]: e.target.checked,
-                          }))
-                        }
-                        className="rounded accent-[#1C2B4F] cursor-pointer"
-                      />
-                      <span className="truncate">{col.label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setEditBudgetValues((v) => !v)}
-                  className={`w-full mt-1 px-3 py-2 rounded-xl border text-xs font-mitr font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                    editBudgetValues
-                      ? 'bg-[#F26B1D] text-white border-[#F26B1D]'
-                      : 'bg-white text-[#1C2B4F] border-[#1C2B4F]/40 hover:bg-[#FAF8F2]'
-                  }`}
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  {editBudgetValues
-                    ? 'กำลังเปิดแก้ไขตัวเลขงบประมาณในตาราง (คลิกเพื่อปิด)'
-                    : 'เปิดช่องแก้ไขตัวเลขงบประมาณในตารางรายงาน'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* 4-Quarter + Half-Year Segmented Selector + Master Filters */}
         <div className="pastel-card p-4 sm:p-5 space-y-4">
@@ -1856,19 +1596,16 @@ export function QuarterlyReportView({
 
               <div className="pastel-card p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs text-[#515D7D]">
-                  <span>{budgetConfig.budgetColumnLabel}ที่เลือก · เบิกจ่ายช่วงนี้</span>
+                  <span>งบประมาณที่เลือก · เบิกจ่ายช่วงนี้</span>
                   <Wallet className="w-4 h-4 text-[#F26B1D]" />
                 </div>
                 <p className="font-mitr font-semibold text-2xl text-[#F26B1D] tabular-nums">
                   {formatCurrency(activeData.metrics.effectiveBudget)} บ.
                 </p>
                 <p className="text-xs text-[#515D7D] tabular-nums">
-                  {budgetConfig.basisMode === 'project_only'
-                    ? `เฉพาะงบโครงการ`
-                    : budgetConfig.basisMode === 'activity_only'
-                      ? `เฉพาะงบกิจกรรมย่อย`
-                      : `โครงการ ${formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม ${formatCurrency(activeData.metrics.totalPlannedActivityBudget)}`}{' '}
-                  · เบิกช่วงนี้ {formatCurrency(activeData.metrics.quarterSpent)} บ. ({activeData.metrics.spentPercent}%)
+                  โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม{' '}
+                  {formatCurrency(activeData.metrics.totalPlannedActivityBudget)} · เบิกช่วงนี้{' '}
+                  {formatCurrency(activeData.metrics.quarterSpent)} บ. ({activeData.metrics.spentPercent}%)
                 </p>
               </div>
 
@@ -1949,7 +1686,7 @@ export function QuarterlyReportView({
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#515D7D]">{budgetConfig.budgetColumnLabel}</span>
+                          <span className="text-[#515D7D]">งบประมาณ</span>
                           <span className="font-medium text-[#1C2B4F]">
                             {formatCurrency(metrics.effectiveBudget)} บ.
                           </span>
@@ -2030,7 +1767,7 @@ export function QuarterlyReportView({
                           </span>
                         </div>
                         <div>
-                          <span className="text-[11px] text-[#515D7D] block">{budgetConfig.budgetColumnLabel}</span>
+                          <span className="text-[11px] text-[#515D7D] block">งบประมาณ</span>
                           <span className="font-medium text-[#1C2B4F]">
                             {formatCurrency(metrics.effectiveBudget)} บ.
                           </span>
@@ -2208,20 +1945,9 @@ export function QuarterlyReportView({
                         <th className="py-2.5 px-3 font-medium">กลุ่มงาน</th>
                         <th className="py-2.5 px-3 font-medium text-right">โครงการ</th>
                         <th className="py-2.5 px-3 font-medium text-right">กิจกรรมย่อย (เสร็จ/รวม)</th>
-                        {budgetConfig.showBudgetCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">
-                            {budgetConfig.budgetColumnLabel}
-                          </th>
-                        )}
-                        {budgetConfig.showQuarterSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
-                        )}
-                        {budgetConfig.showCumulativeSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
-                        )}
-                        {budgetConfig.showRemainingCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">คงเหลือ</th>
-                        )}
+                        <th className="py-2.5 px-3 font-medium text-right">งบประมาณ</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้าโครงการ</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้ากิจกรรมย่อย</th>
                       </tr>
@@ -2241,24 +1967,13 @@ export function QuarterlyReportView({
                           <td className="py-3 px-3 text-right">
                             {formatNumber(g.completedActivities)}/{formatNumber(g.activities)}
                           </td>
-                          {budgetConfig.showBudgetCol && (
-                            <td className="py-3 px-3 text-right">{formatCurrency(g.budget)}</td>
-                          )}
-                          {budgetConfig.showQuarterSpentCol && (
-                            <td className="py-3 px-3 text-right text-[#F26B1D] font-medium">
-                              {formatCurrency(g.quarterSpent)}
-                            </td>
-                          )}
-                          {budgetConfig.showCumulativeSpentCol && (
-                            <td className="py-3 px-3 text-right">
-                              {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
-                            </td>
-                          )}
-                          {budgetConfig.showRemainingCol && (
-                            <td className="py-3 px-3 text-right text-[#1E7E62]">
-                              {formatCurrency(g.remainingBudget)}
-                            </td>
-                          )}
+                          <td className="py-3 px-3 text-right">{formatCurrency(g.budget)}</td>
+                          <td className="py-3 px-3 text-right text-[#F26B1D] font-medium">
+                            {formatCurrency(g.quarterSpent)}
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
+                          </td>
                           <td className="py-3 px-3 text-right font-medium">{g.avgProjectProg}%</td>
                           <td className="py-3 px-3 text-right font-medium text-[#1E7E62]">
                             {g.avgActivityProg}%
@@ -2299,6 +2014,16 @@ export function QuarterlyReportView({
                     <Pencil className="w-3.5 h-3.5 btn-icon" />
                     {editBudgetValues ? 'เสร็จสิ้นแก้ไขงบ' : 'แก้ไขงบในรายงาน'}
                   </button>
+                  {customBudgetOverrideCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetCurrentQuarterBudgetOverrides}
+                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs text-[#C83E2B]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      รีเซ็ตงบ ({customBudgetOverrideCount})
+                    </button>
+                  )}
                   {activeSelection.selectedProjectIds !== null && (
                     <button
                       type="button"
@@ -2447,20 +2172,9 @@ export function QuarterlyReportView({
                         <th className="py-2.5 px-3 font-medium">รหัส / ชื่อโครงการ</th>
                         <th className="py-2.5 px-3 font-medium">กลุ่มงาน · ผู้รับผิดชอบ</th>
                         <th className="py-2.5 px-3 font-medium">ระยะเวลา</th>
-                        {budgetConfig.showBudgetCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">
-                            {budgetConfig.budgetColumnLabel}
-                          </th>
-                        )}
-                        {budgetConfig.showQuarterSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
-                        )}
-                        {budgetConfig.showCumulativeSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
-                        )}
-                        {budgetConfig.showRemainingCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">คงเหลือ</th>
-                        )}
+                        <th className="py-2.5 px-3 font-medium text-right">งบประมาณ</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้า</th>
                         <th className="py-2.5 px-3 font-medium">สถานะ</th>
                         <th className="py-2.5 px-3 font-medium text-right no-print">จัดการแถบ</th>
@@ -2496,65 +2210,54 @@ export function QuarterlyReportView({
                             <td className="py-3 px-3 text-xs text-[#515D7D]">
                               {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
                             </td>
-                            {budgetConfig.showBudgetCol && (
-                              <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
-                                {editBudgetValues ? (
-                                  <div className="inline-flex items-center gap-1 justify-end">
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      step="any"
-                                      value={row.reportBudget}
-                                      onChange={(e) => setProjectReportBudgetOverride(p.projectId, e.target.value)}
-                                      className={`w-28 px-2 py-1 rounded-lg border text-right text-xs tabular-nums focus:outline-none ${
-                                        row.hasCustomBudget
-                                          ? 'border-[#F26B1D] bg-[#FFF8F3] text-[#D95B12] font-semibold'
-                                          : 'border-[#DFD9C8] bg-white text-[#1C2B4F]'
-                                      }`}
-                                    />
-                                    {row.hasCustomBudget && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setProjectReportBudgetOverride(p.projectId, '')}
-                                        title={`คืนค่าเดิม (${formatCurrency(p.budget)} บ.)`}
-                                        className="p-1 rounded text-[#C83E2B] hover:bg-[#FDECE9] cursor-pointer"
-                                      >
-                                        <RotateCcw className="w-3 h-3" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className="inline-flex items-center gap-1.5 justify-end">
-                                    <span className={row.hasCustomBudget ? 'text-[#D95B12] font-semibold' : ''}>
-                                      {formatCurrency(row.reportBudget)}
-                                    </span>
+                            <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
+                              {editBudgetValues ? (
+                                <div className="inline-flex items-center gap-1 justify-end">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={row.reportBudget}
+                                    onChange={(e) => setProjectReportBudgetOverride(p.projectId, e.target.value)}
+                                    className={`w-28 px-2 py-1 rounded-lg border text-right text-xs tabular-nums focus:outline-none ${
+                                      row.hasCustomBudget
+                                        ? 'border-[#F26B1D] bg-[#FFF8F3] text-[#D95B12] font-semibold'
+                                        : 'border-[#DFD9C8] bg-white text-[#1C2B4F]'
+                                    }`}
+                                  />
+                                  {row.hasCustomBudget && (
                                     <button
                                       type="button"
-                                      onClick={() => setEditBudgetValues(true)}
-                                      title="แก้ไขตัวเลขงบประมาณเฉพาะในรายงานนี้"
-                                      className="p-1 rounded text-[#515D7D] hover:text-[#F26B1D] hover:bg-[#FAF8F2] cursor-pointer no-print"
+                                      onClick={() => setProjectReportBudgetOverride(p.projectId, '')}
+                                      title={`คืนค่าเดิม (${formatCurrency(p.budget)} บ.)`}
+                                      className="p-1 rounded text-[#C83E2B] hover:bg-[#FDECE9] cursor-pointer"
                                     >
-                                      <Pencil className="w-3 h-3" />
+                                      <RotateCcw className="w-3 h-3" />
                                     </button>
-                                  </div>
-                                )}
-                              </td>
-                            )}
-                            {budgetConfig.showQuarterSpentCol && (
-                              <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
-                                {formatCurrency(row.quarterSpent)}
-                              </td>
-                            )}
-                            {budgetConfig.showCumulativeSpentCol && (
-                              <td className="py-3 px-3 text-right text-[#1C2B4F]">
-                                {formatCurrency(row.cumulativeSpent)}
-                              </td>
-                            )}
-                            {budgetConfig.showRemainingCol && (
-                              <td className="py-3 px-3 text-right text-[#1E7E62] font-medium">
-                                {formatCurrency(row.remainingBudget)}
-                              </td>
-                            )}
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  <span className={row.hasCustomBudget ? 'text-[#D95B12] font-semibold' : ''}>
+                                    {formatCurrency(row.reportBudget)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditBudgetValues(true)}
+                                    title="แก้ไขตัวเลขงบประมาณเฉพาะในรายงานนี้"
+                                    className="p-1 rounded text-[#515D7D] hover:text-[#F26B1D] hover:bg-[#FAF8F2] cursor-pointer no-print"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
+                              {formatCurrency(row.quarterSpent)}
+                            </td>
+                            <td className="py-3 px-3 text-right text-[#1C2B4F]">
+                              {formatCurrency(row.cumulativeSpent)}
+                            </td>
                             <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1C2B4F]">
                               {p.progressPercent}%
                             </td>
@@ -2609,6 +2312,16 @@ export function QuarterlyReportView({
                     <Pencil className="w-3.5 h-3.5 btn-icon" />
                     {editBudgetValues ? 'เสร็จสิ้นแก้ไขงบ' : 'แก้ไขงบในรายงาน'}
                   </button>
+                  {customBudgetOverrideCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetCurrentQuarterBudgetOverrides}
+                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs text-[#C83E2B]"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 btn-icon" />
+                      รีเซ็ตงบ ({customBudgetOverrideCount})
+                    </button>
+                  )}
                   {activeSelection.selectedActivityIds !== null && (
                     <button
                       type="button"
@@ -2772,20 +2485,9 @@ export function QuarterlyReportView({
                         <th className="py-2.5 px-3 font-medium">รหัส / กิจกรรมย่อย</th>
                         <th className="py-2.5 px-3 font-medium">กลุ่มงาน · ผู้รับผิดชอบ</th>
                         <th className="py-2.5 px-3 font-medium">ระยะเวลา</th>
-                        {budgetConfig.showBudgetCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">
-                            {budgetConfig.budgetColumnLabel} (กิจกรรม)
-                          </th>
-                        )}
-                        {budgetConfig.showQuarterSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
-                        )}
-                        {budgetConfig.showCumulativeSpentCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
-                        )}
-                        {budgetConfig.showRemainingCol && (
-                          <th className="py-2.5 px-3 font-medium text-right">คงเหลือ</th>
-                        )}
+                        <th className="py-2.5 px-3 font-medium text-right">งบประมาณ (กิจกรรม)</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายช่วงนี้</th>
+                        <th className="py-2.5 px-3 font-medium text-right">เบิกจ่ายสะสม</th>
                         <th className="py-2.5 px-3 font-medium text-right">ก้าวหน้า</th>
                         <th className="py-2.5 px-3 font-medium">สถานะ</th>
                         <th className="py-2.5 px-3 font-medium text-right no-print">จัดการแถบ</th>
@@ -2825,65 +2527,54 @@ export function QuarterlyReportView({
                           <td className="py-3 px-3 text-xs text-[#515D7D]">
                             {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
                           </td>
-                          {budgetConfig.showBudgetCol && (
-                            <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
-                              {editBudgetValues ? (
-                                <div className="inline-flex items-center gap-1 justify-end">
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    step="any"
-                                    value={act.reportBudget}
-                                    onChange={(e) => setActivityReportBudgetOverride(act.activityId, e.target.value)}
-                                    className={`w-28 px-2 py-1 rounded-lg border text-right text-xs tabular-nums focus:outline-none ${
-                                      act.hasCustomBudget
-                                        ? 'border-[#F26B1D] bg-[#FFF8F3] text-[#D95B12] font-semibold'
-                                        : 'border-[#DFD9C8] bg-white text-[#1C2B4F]'
-                                    }`}
-                                  />
-                                  {act.hasCustomBudget && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setActivityReportBudgetOverride(act.activityId, '')}
-                                      title={`คืนค่าเดิม (${formatCurrency(act.budget)} บ.)`}
-                                      className="p-1 rounded text-[#C83E2B] hover:bg-[#FDECE9] cursor-pointer"
-                                    >
-                                      <RotateCcw className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center gap-1.5 justify-end">
-                                  <span className={act.hasCustomBudget ? 'text-[#D95B12] font-semibold' : ''}>
-                                    {formatCurrency(act.reportBudget)}
-                                  </span>
+                          <td className="py-3 px-3 text-right font-medium text-[#1C2B4F]">
+                            {editBudgetValues ? (
+                              <div className="inline-flex items-center gap-1 justify-end">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={act.reportBudget}
+                                  onChange={(e) => setActivityReportBudgetOverride(act.activityId, e.target.value)}
+                                  className={`w-28 px-2 py-1 rounded-lg border text-right text-xs tabular-nums focus:outline-none ${
+                                    act.hasCustomBudget
+                                      ? 'border-[#F26B1D] bg-[#FFF8F3] text-[#D95B12] font-semibold'
+                                      : 'border-[#DFD9C8] bg-white text-[#1C2B4F]'
+                                  }`}
+                                />
+                                {act.hasCustomBudget && (
                                   <button
                                     type="button"
-                                    onClick={() => setEditBudgetValues(true)}
-                                    title="แก้ไขตัวเลขงบประมาณเฉพาะในรายงานนี้"
-                                    className="p-1 rounded text-[#515D7D] hover:text-[#F26B1D] hover:bg-[#FAF8F2] cursor-pointer no-print"
+                                    onClick={() => setActivityReportBudgetOverride(act.activityId, '')}
+                                    title={`คืนค่าเดิม (${formatCurrency(act.budget)} บ.)`}
+                                    className="p-1 rounded text-[#C83E2B] hover:bg-[#FDECE9] cursor-pointer"
                                   >
-                                    <Pencil className="w-3 h-3" />
+                                    <RotateCcw className="w-3 h-3" />
                                   </button>
-                                </div>
-                              )}
-                            </td>
-                          )}
-                          {budgetConfig.showQuarterSpentCol && (
-                            <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
-                              {formatCurrency(act.quarterSpent)}
-                            </td>
-                          )}
-                          {budgetConfig.showCumulativeSpentCol && (
-                            <td className="py-3 px-3 text-right text-[#1C2B4F]">
-                              {formatCurrency(act.cumulativeSpent)}
-                            </td>
-                          )}
-                          {budgetConfig.showRemainingCol && (
-                            <td className="py-3 px-3 text-right text-[#1E7E62] font-medium">
-                              {formatCurrency(act.remainingBudget)}
-                            </td>
-                          )}
+                                )}
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5 justify-end">
+                                <span className={act.hasCustomBudget ? 'text-[#D95B12] font-semibold' : ''}>
+                                  {formatCurrency(act.reportBudget)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditBudgetValues(true)}
+                                  title="แก้ไขตัวเลขงบประมาณเฉพาะในรายงานนี้"
+                                  className="p-1 rounded text-[#515D7D] hover:text-[#F26B1D] hover:bg-[#FAF8F2] cursor-pointer no-print"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right font-medium text-[#F26B1D]">
+                            {formatCurrency(act.quarterSpent)}
+                          </td>
+                          <td className="py-3 px-3 text-right text-[#1C2B4F]">
+                            {formatCurrency(act.cumulativeSpent)}
+                          </td>
                           <td className="py-3 px-3 text-right font-mitr font-semibold text-[#1E7E62]">
                             {act.progressPercent}%
                           </td>
@@ -2955,55 +2646,58 @@ export function QuarterlyReportView({
                 1. สรุปภาพรวมผลดำเนินงานและการเบิกจ่าย
               </h4>
               <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11.5px] tabular-nums">
+                <colgroup>
+                  <col style={{ width: '21%' }} />
+                  <col style={{ width: '23%' }} />
+                  <col style={{ width: '26%' }} />
+                  <col style={{ width: '30%' }} />
+                </colgroup>
                 <tbody>
                   <tr>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       โครงการที่คัดเลือก
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4">
+                    <td className="border border-[#777] print-nowrap">
                       {formatNumber(activeData.metrics.totalProjects)} โครงการ
                     </td>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold w-1/4">
-                      {budgetConfig.budgetColumnLabel}
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
+                      งบประมาณที่คัดเลือก
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5 w-1/4 text-right font-semibold">
-                      {formatCurrency(activeData.metrics.effectiveBudget)} บาท
+                    <td className="border border-[#777] text-right font-semibold">
+                      <span className="print-nowrap">{formatCurrency(activeData.metrics.effectiveBudget)} บาท</span>
                       <span className="block text-[9.5px] font-normal text-[#444]">
-                        {budgetConfig.basisMode === 'project_only'
-                          ? '(คำนวณเฉพาะงบโครงการ)'
-                          : budgetConfig.basisMode === 'activity_only'
-                            ? '(คำนวณเฉพาะงบกิจกรรมย่อย)'
-                            : `(โครงการ ${formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม ${formatCurrency(activeData.metrics.totalPlannedActivityBudget)})`}
+                        (โครงการ {formatCurrency(activeData.metrics.totalProjectBudget)} + กิจกรรม{' '}
+                        {formatCurrency(activeData.metrics.totalPlannedActivityBudget)})
                       </span>
                     </td>
                   </tr>
                   <tr>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       กิจกรรมย่อยที่คัดเลือก
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5">
+                    <td className="border border-[#777] print-nowrap">
                       {formatNumber(activeData.metrics.totalActivities)} กิจกรรม (เสร็จ{' '}
                       {formatNumber(activeData.metrics.completedActivities)})
                     </td>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       เบิกจ่ายเฉพาะช่วงรายงานนี้
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                    <td className="border border-[#777] text-right print-nowrap">
                       {formatCurrency(activeData.metrics.quarterSpent)} บาท
                     </td>
                   </tr>
                   <tr>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       ความก้าวหน้าเฉลี่ย
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5">
+                    <td className="border border-[#777] print-nowrap">
                       โครงการ {activeData.metrics.avgProjectProgress}% / กิจกรรมย่อย{' '}
                       {activeData.metrics.avgActivityProgress}%
                     </td>
-                    <td className="border border-[#777] bg-[#F6F6F4] px-2.5 py-1.5 font-semibold">
+                    <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       เบิกจ่ายสะสม / คงเหลือ
                     </td>
-                    <td className="border border-[#777] px-2.5 py-1.5 text-right">
+                    <td className="border border-[#777] text-right print-nowrap">
                       {formatCurrency(activeData.metrics.cumulativeSpent)} ({activeData.metrics.spentPercent}%) /{' '}
                       {formatCurrency(activeData.metrics.remainingBudget)} บ.
                     </td>
@@ -3043,57 +2737,66 @@ export function QuarterlyReportView({
               <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
                 3. ตารางเปรียบเทียบผลดำเนินงานรายไตรมาส และรอบครึ่งปี 1–2 / 3–4 (ปีงบประมาณ ต.ค.–ก.ย.)
               </h4>
-              <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10.5px] tabular-nums">
+              <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
+                <colgroup>
+                  <col style={{ width: '13%' }} />
+                  <col style={{ width: '20%' }} />
+                  <col style={{ width: '14%' }} />
+                  <col style={{ width: '17%' }} />
+                  <col style={{ width: '16%' }} />
+                  <col style={{ width: '9%' }} />
+                  <col style={{ width: '11%' }} />
+                </colgroup>
                 <thead>
                   <tr className="bg-[#EFEFEA]">
-                    <th className="border border-[#777] px-1.5 py-1 text-left w-[12%]">ช่วงไตรมาส</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-left w-[18%]">ระยะเวลา</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-center w-[14%]">โครงการ / กิจกรรม</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-right w-[16%]">{budgetConfig.budgetColumnLabel} (บาท)</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-right w-[16%]">เบิกจ่าย (บาท)</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-center w-[12%]">ก้าวหน้าเฉลี่ย</th>
-                    <th className="border border-[#777] px-1.5 py-1 text-center w-[12%]">ล่าช้า</th>
+                    <th className="border border-[#777] text-left print-nowrap">ช่วงไตรมาส</th>
+                    <th className="border border-[#777] text-left print-nowrap">ระยะเวลา</th>
+                    <th className="border border-[#777] text-center">โครงการ / กิจกรรม</th>
+                    <th className="border border-[#777] text-right print-nowrap">งบประมาณ (บาท)</th>
+                    <th className="border border-[#777] text-right print-nowrap">เบิกจ่าย (บาท)</th>
+                    <th className="border border-[#777] text-center print-nowrap">ก้าวหน้า</th>
+                    <th className="border border-[#777] text-center print-nowrap">ล่าช้า</th>
                   </tr>
                 </thead>
                 <tbody>
                   {quarterlyComparison.map(({ meta, metrics }) => (
                     <tr key={meta.key}>
-                      <td className="border border-[#777] px-1.5 py-1 font-semibold">{meta.shortLabel}</td>
-                      <td className="border border-[#777] px-1.5 py-1">{meta.monthsLabel}</td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                      <td className="border border-[#777] font-semibold print-nowrap">{meta.shortLabel}</td>
+                      <td className="border border-[#777] print-nowrap">{meta.monthsLabel}</td>
+                      <td className="border border-[#777] text-center print-nowrap">
                         {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-right">
+                      <td className="border border-[#777] text-right print-nowrap">
                         {formatCurrency(metrics.effectiveBudget)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-right">
+                      <td className="border border-[#777] text-right print-nowrap">
                         {formatCurrency(metrics.quarterSpent)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                      <td className="border border-[#777] text-center print-nowrap">
                         {metrics.avgActivityProgress}%
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                      <td className="border border-[#777] text-center print-nowrap">
                         {formatNumber(metrics.delayedActivities)} กิจกรรม
                       </td>
                     </tr>
                   ))}
                   {halfYearComparison.map(({ meta, metrics }) => (
                     <tr key={meta.key} className="bg-[#F6F6F4]">
-                      <td className="border border-[#777] px-1.5 py-1 font-semibold">{meta.shortLabel}</td>
-                      <td className="border border-[#777] px-1.5 py-1">{meta.monthsLabel}</td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                      <td className="border border-[#777] font-semibold print-nowrap">{meta.shortLabel}</td>
+                      <td className="border border-[#777] print-nowrap">{meta.monthsLabel}</td>
+                      <td className="border border-[#777] text-center font-semibold print-nowrap">
                         {formatNumber(metrics.totalProjects)} / {formatNumber(metrics.totalActivities)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-right font-semibold">
+                      <td className="border border-[#777] text-right font-semibold print-nowrap">
                         {formatCurrency(metrics.effectiveBudget)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-right font-semibold">
+                      <td className="border border-[#777] text-right font-semibold print-nowrap">
                         {formatCurrency(metrics.quarterSpent)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                      <td className="border border-[#777] text-center font-semibold print-nowrap">
                         {metrics.avgActivityProgress}%
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">
+                      <td className="border border-[#777] text-center print-nowrap">
                         {formatNumber(metrics.delayedActivities)} กิจกรรม
                       </td>
                     </tr>
@@ -3110,69 +2813,73 @@ export function QuarterlyReportView({
               {groupBreakdown.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีข้อมูลรายกลุ่มงานตามรายการที่เลือก -</p>
               ) : (
-                <table className="w-full print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
+                  <colgroup>
+                    <col style={{ width: '24%' }} />
+                    <col style={{ width: '7%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '9%' }} />
+                    <col style={{ width: '9%' }} />
+                  </colgroup>
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] px-1.5 py-1 text-left">กลุ่มงาน</th>
-                      <th className="border border-[#777] px-1 py-1 text-right">โครงการ</th>
-                      <th className="border border-[#777] px-1 py-1 text-right">กิจกรรม (เสร็จ/รวม)</th>
-                      {budgetConfig.showBudgetCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">
-                          {budgetConfig.budgetColumnLabel}
-                        </th>
-                      )}
-                      {budgetConfig.showQuarterSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายช่วงนี้</th>
-                      )}
-                      {budgetConfig.showCumulativeSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายสะสม</th>
-                      )}
-                      {budgetConfig.showRemainingCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">คงเหลือ</th>
-                      )}
-                      <th className="border border-[#777] px-1 py-1 text-center">ก้าวหน้าโครงการ</th>
-                      <th className="border border-[#777] px-1 py-1 text-center">ก้าวหน้ากิจกรรม</th>
+                      <th className="border border-[#777] text-left">กลุ่มงาน</th>
+                      <th className="border border-[#777] text-center print-nowrap">โครงการ</th>
+                      <th className="border border-[#777] text-center">
+                        กิจกรรม
+                        <span className="block text-[7.5pt] font-normal">(เสร็จ/รวม)</span>
+                      </th>
+                      <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
+                      </th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">สะสม</span>
+                      </th>
+                      <th className="border border-[#777] text-center">
+                        ก้าวหน้า
+                        <span className="block text-[7.5pt] font-normal">โครงการ</span>
+                      </th>
+                      <th className="border border-[#777] text-center">
+                        ก้าวหน้า
+                        <span className="block text-[7.5pt] font-normal">กิจกรรม</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {groupBreakdown.map((g) => (
                       <tr key={g.departmentId}>
-                        <td className="border border-[#777] px-1.5 py-1 font-semibold">
+                        <td className="border border-[#777] font-semibold">
                           {g.name}
                           {g.delayedCount > 0 && (
-                            <span className="font-normal text-[#444]"> (ล่าช้า {g.delayedCount})</span>
+                            <span className="font-normal text-[#444] print-nowrap"> (ล่าช้า {g.delayedCount})</span>
                           )}
                         </td>
-                        <td className="border border-[#777] px-1 py-1 text-right">
+                        <td className="border border-[#777] text-center print-nowrap">
                           {formatNumber(g.projects)}
                         </td>
-                        <td className="border border-[#777] px-1 py-1 text-right">
+                        <td className="border border-[#777] text-center print-nowrap">
                           {formatNumber(g.completedActivities)}/{formatNumber(g.activities)}
                         </td>
-                        {budgetConfig.showBudgetCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(g.budget)}
-                          </td>
-                        )}
-                        {budgetConfig.showQuarterSpentCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right font-semibold">
-                            {formatCurrency(g.quarterSpent)}
-                          </td>
-                        )}
-                        {budgetConfig.showCumulativeSpentCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(g.cumulativeSpent)} ({g.spentPct}%)
-                          </td>
-                        )}
-                        {budgetConfig.showRemainingCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(g.remainingBudget)}
-                          </td>
-                        )}
-                        <td className="border border-[#777] px-1 py-1 text-center">
+                        <td className="border border-[#777] text-right print-nowrap">
+                          {formatCurrency(g.budget)}
+                        </td>
+                        <td className="border border-[#777] text-right font-semibold print-nowrap">
+                          {formatCurrency(g.quarterSpent)}
+                        </td>
+                        <td className="border border-[#777] text-right">
+                          <span className="block print-nowrap">{formatCurrency(g.cumulativeSpent)}</span>
+                          <span className="block text-[7.5pt] text-[#444] print-nowrap">({g.spentPct}%)</span>
+                        </td>
+                        <td className="border border-[#777] text-center print-nowrap">
                           {g.avgProjectProg}%
                         </td>
-                        <td className="border border-[#777] px-1 py-1 text-center font-semibold">
+                        <td className="border border-[#777] text-center font-semibold print-nowrap">
                           {g.avgActivityProg}%
                         </td>
                       </tr>
@@ -3190,28 +2897,33 @@ export function QuarterlyReportView({
               {activeData.projectRows.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
               ) : (
-                <table className="w-full print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
+                  <colgroup>
+                    <col style={{ width: '27%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '11.5%' }} />
+                    <col style={{ width: '11.5%' }} />
+                    <col style={{ width: '11%' }} />
+                  </colgroup>
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] px-1.5 py-1 text-left">รหัส / ชื่อโครงการ</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-left">ระยะเวลา</th>
-                      {budgetConfig.showBudgetCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">
-                          {budgetConfig.budgetColumnLabel}
-                        </th>
-                      )}
-                      {budgetConfig.showQuarterSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายช่วงนี้</th>
-                      )}
-                      {budgetConfig.showCumulativeSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายสะสม</th>
-                      )}
-                      {budgetConfig.showRemainingCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">คงเหลือ</th>
-                      )}
-                      <th className="border border-[#777] px-1 py-1 text-center">ก้าวหน้า</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-center">สถานะ</th>
+                      <th className="border border-[#777] text-left">รหัส / ชื่อโครงการ</th>
+                      <th className="border border-[#777] text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                      <th className="border border-[#777] text-center print-nowrap">ระยะเวลา</th>
+                      <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
+                      </th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">สะสม</span>
+                      </th>
+                      <th className="border border-[#777] text-center">
+                        ก้าวหน้า / สถานะ
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3219,72 +2931,53 @@ export function QuarterlyReportView({
                       const p = row.project;
                       return (
                         <tr key={p.projectId}>
-                          <td className="border border-[#777] px-1.5 py-1 font-semibold">
+                          <td className="border border-[#777] font-semibold">
                             {idx + 1}. {p.projectCode} {p.name}
                           </td>
-                          <td className="border border-[#777] px-1.5 py-1">
-                            {p.departmentName} ({p.responsibleName})
+                          <td className="border border-[#777]">
+                            <span className="block font-medium">{p.departmentName}</span>
+                            <span className="block text-[7.5pt] text-[#444]">({p.responsibleName})</span>
                           </td>
-                          <td className="border border-[#777] px-1.5 py-1">
-                            {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
+                          <td className="border border-[#777] text-center">
+                            <span className="block print-nowrap">{formatThaiDate(p.startDate)}</span>
+                            <span className="block text-[7.5pt] text-[#444] print-nowrap">
+                              – {formatThaiDate(p.endDate)}
+                            </span>
                           </td>
-                          {budgetConfig.showBudgetCol && (
-                            <td className="border border-[#777] px-1.5 py-1 text-right">
-                              {formatCurrency(row.reportBudget)}
-                            </td>
-                          )}
-                          {budgetConfig.showQuarterSpentCol && (
-                            <td className="border border-[#777] px-1.5 py-1 text-right">
-                              {formatCurrency(row.quarterSpent)}
-                            </td>
-                          )}
-                          {budgetConfig.showCumulativeSpentCol && (
-                            <td className="border border-[#777] px-1.5 py-1 text-right">
-                              {formatCurrency(row.cumulativeSpent)}
-                            </td>
-                          )}
-                          {budgetConfig.showRemainingCol && (
-                            <td className="border border-[#777] px-1.5 py-1 text-right">
-                              {formatCurrency(row.remainingBudget)}
-                            </td>
-                          )}
-                          <td className="border border-[#777] px-1 py-1 text-center font-semibold">
-                            {p.progressPercent}%
+                          <td className="border border-[#777] text-right print-nowrap">
+                            {formatCurrency(row.reportBudget)}
                           </td>
-                          <td className="border border-[#777] px-1.5 py-1 text-center">
-                            {p.isDelayed ? 'ล่าช้า' : p.status}
+                          <td className="border border-[#777] text-right print-nowrap">
+                            {formatCurrency(row.quarterSpent)}
+                          </td>
+                          <td className="border border-[#777] text-right print-nowrap">
+                            {formatCurrency(row.cumulativeSpent)}
+                          </td>
+                          <td className="border border-[#777] text-center">
+                            <span className="block font-semibold print-nowrap">{p.progressPercent}%</span>
+                            <span className="block text-[7.5pt] text-[#333] print-nowrap">
+                              {p.isDelayed ? 'ล่าช้า' : p.status}
+                            </span>
                           </td>
                         </tr>
                       );
                     })}
                     <tr className="bg-[#F6F6F4] font-semibold">
-                      <td colSpan={3} className="border border-[#777] px-1.5 py-1 text-right">
+                      <td colSpan={3} className="border border-[#777] text-right">
                         รวมทั้งหมด ({activeData.projectRows.length} โครงการ)
                       </td>
-                      {budgetConfig.showBudgetCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.metrics.totalProjectBudget)}
-                        </td>
-                      )}
-                      {budgetConfig.showQuarterSpentCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.projectRows.reduce((s, r) => s + r.quarterSpent, 0))}
-                        </td>
-                      )}
-                      {budgetConfig.showCumulativeSpentCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.projectRows.reduce((s, r) => s + r.cumulativeSpent, 0))}
-                        </td>
-                      )}
-                      {budgetConfig.showRemainingCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.projectRows.reduce((s, r) => s + r.remainingBudget, 0))}
-                        </td>
-                      )}
-                      <td className="border border-[#777] px-1 py-1 text-center">
-                        {activeData.metrics.avgProjectProgress}%
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.metrics.totalProjectBudget)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">-</td>
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.projectRows.reduce((s, r) => s + r.quarterSpent, 0))}
+                      </td>
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.projectRows.reduce((s, r) => s + r.cumulativeSpent, 0))}
+                      </td>
+                      <td className="border border-[#777] text-center print-nowrap">
+                        เฉลี่ย {activeData.metrics.avgProjectProgress}%
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -3299,104 +2992,90 @@ export function QuarterlyReportView({
               {activeData.activityRows.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
               ) : (
-                <table className="w-full print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
+                  <colgroup>
+                    <col style={{ width: '27%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '11.5%' }} />
+                    <col style={{ width: '11.5%' }} />
+                    <col style={{ width: '11%' }} />
+                  </colgroup>
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] px-1.5 py-1 text-left">กิจกรรมย่อย (โครงการ)</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-left">ระยะเวลา</th>
-                      {budgetConfig.showBudgetCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">
-                          {budgetConfig.budgetColumnLabel} (กิจกรรม)
-                        </th>
-                      )}
-                      {budgetConfig.showQuarterSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายช่วงนี้</th>
-                      )}
-                      {budgetConfig.showCumulativeSpentCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">เบิกจ่ายสะสม</th>
-                      )}
-                      {budgetConfig.showRemainingCol && (
-                        <th className="border border-[#777] px-1.5 py-1 text-right">คงเหลือ</th>
-                      )}
-                      <th className="border border-[#777] px-1 py-1 text-center">ก้าวหน้า</th>
-                      <th className="border border-[#777] px-1.5 py-1 text-center">สถานะ</th>
+                      <th className="border border-[#777] text-left">กิจกรรมย่อย (โครงการ)</th>
+                      <th className="border border-[#777] text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
+                      <th className="border border-[#777] text-center print-nowrap">ระยะเวลา</th>
+                      <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
+                      </th>
+                      <th className="border border-[#777] text-right">
+                        เบิกจ่าย
+                        <span className="block text-[7.5pt] font-normal">สะสม</span>
+                      </th>
+                      <th className="border border-[#777] text-center">
+                        ก้าวหน้า / สถานะ
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {activeData.activityRows.map((act, idx) => (
                       <tr key={act.activityId}>
-                        <td className="border border-[#777] px-1.5 py-1">
+                        <td className="border border-[#777]">
                           <span className="font-semibold">
                             {idx + 1}. {act.activityCode ? `${act.activityCode} ` : ''}
                             {act.name}
                           </span>
-                          <span className="block text-[9px] text-[#444]">
+                          <span className="block text-[7.5pt] text-[#444]">
                             โครงการ: {act.projectCode} {act.projectName}
                           </span>
                         </td>
-                        <td className="border border-[#777] px-1.5 py-1 text-[#222]">
-                          {act.departmentName} ({act.responsibleName || '-'})
+                        <td className="border border-[#777] text-[#222]">
+                          <span className="block font-medium">{act.departmentName}</span>
+                          <span className="block text-[7.5pt] text-[#444]">({act.responsibleName || '-'})</span>
                         </td>
-                        <td className="border border-[#777] px-1.5 py-1">
-                          {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                        <td className="border border-[#777] text-center">
+                          <span className="block print-nowrap">{formatThaiDate(act.startDate)}</span>
+                          <span className="block text-[7.5pt] text-[#444] print-nowrap">
+                            – {formatThaiDate(act.endDate)}
+                          </span>
                         </td>
-                        {budgetConfig.showBudgetCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(act.reportBudget)}
-                          </td>
-                        )}
-                        {budgetConfig.showQuarterSpentCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(act.quarterSpent)}
-                          </td>
-                        )}
-                        {budgetConfig.showCumulativeSpentCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(act.cumulativeSpent)}
-                          </td>
-                        )}
-                        {budgetConfig.showRemainingCol && (
-                          <td className="border border-[#777] px-1.5 py-1 text-right">
-                            {formatCurrency(act.remainingBudget)}
-                          </td>
-                        )}
-                        <td className="border border-[#777] px-1 py-1 text-center font-semibold">
-                          {act.progressPercent}%
+                        <td className="border border-[#777] text-right print-nowrap">
+                          {formatCurrency(act.reportBudget)}
                         </td>
-                        <td className="border border-[#777] px-1.5 py-1 text-center">
-                          {act.isDelayed ? 'ล่าช้า' : act.status}
+                        <td className="border border-[#777] text-right print-nowrap">
+                          {formatCurrency(act.quarterSpent)}
+                        </td>
+                        <td className="border border-[#777] text-right print-nowrap">
+                          {formatCurrency(act.cumulativeSpent)}
+                        </td>
+                        <td className="border border-[#777] text-center">
+                          <span className="block font-semibold print-nowrap">{act.progressPercent}%</span>
+                          <span className="block text-[7.5pt] text-[#333] print-nowrap">
+                            {act.isDelayed ? 'ล่าช้า' : act.status}
+                          </span>
                         </td>
                       </tr>
                     ))}
                     <tr className="bg-[#F6F6F4] font-semibold">
-                      <td colSpan={3} className="border border-[#777] px-1.5 py-1 text-right">
+                      <td colSpan={3} className="border border-[#777] text-right">
                         รวมทั้งหมด ({activeData.activityRows.length} กิจกรรม)
                       </td>
-                      {budgetConfig.showBudgetCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.metrics.totalPlannedActivityBudget)}
-                        </td>
-                      )}
-                      {budgetConfig.showQuarterSpentCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.activityRows.reduce((s, a) => s + a.quarterSpent, 0))}
-                        </td>
-                      )}
-                      {budgetConfig.showCumulativeSpentCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.activityRows.reduce((s, a) => s + a.cumulativeSpent, 0))}
-                        </td>
-                      )}
-                      {budgetConfig.showRemainingCol && (
-                        <td className="border border-[#777] px-1.5 py-1 text-right">
-                          {formatCurrency(activeData.activityRows.reduce((s, a) => s + a.remainingBudget, 0))}
-                        </td>
-                      )}
-                      <td className="border border-[#777] px-1 py-1 text-center">
-                        {activeData.metrics.avgActivityProgress}%
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.metrics.totalPlannedActivityBudget)}
                       </td>
-                      <td className="border border-[#777] px-1.5 py-1 text-center">-</td>
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.activityRows.reduce((s, a) => s + a.quarterSpent, 0))}
+                      </td>
+                      <td className="border border-[#777] text-right print-nowrap">
+                        {formatCurrency(activeData.activityRows.reduce((s, a) => s + a.cumulativeSpent, 0))}
+                      </td>
+                      <td className="border border-[#777] text-center print-nowrap">
+                        เฉลี่ย {activeData.metrics.avgActivityProgress}%
+                      </td>
                     </tr>
                   </tbody>
                 </table>

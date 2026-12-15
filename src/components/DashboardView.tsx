@@ -896,10 +896,10 @@ export function DashboardView({
                   <thead>
                     <tr className="bg-[#EFEFEA]">
                       <th className="border border-[#777] px-2 py-1.5 text-left w-[36%]">กลุ่มงาน / ฝ่ายงาน</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-center w-[12%]">โครงการ</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%]">งบได้รับ (บาท)</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%]">เบิกจ่ายจริง (บาท)</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">ร้อยละเบิกจ่าย</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-center w-[12%] print-nowrap">โครงการ</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%] print-nowrap">งบได้รับ (บาท)</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[19%] print-nowrap">เบิกจ่ายจริง (บาท)</th>
+                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%] print-nowrap">ร้อยละเบิกจ่าย</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -908,10 +908,10 @@ export function DashboardView({
                       return (
                         <tr key={d.departmentId}>
                           <td className="border border-[#777] px-2 py-1">{d.name}</td>
-                          <td className="border border-[#777] px-2 py-1 text-center">{formatNumber(d.count)}</td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.budget)}</td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(d.spent)}</td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{pct}%</td>
+                          <td className="border border-[#777] px-2 py-1 text-center print-nowrap">{formatNumber(d.count)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right print-nowrap">{formatCurrency(d.budget)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right print-nowrap">{formatCurrency(d.spent)}</td>
+                          <td className="border border-[#777] px-2 py-1 text-right print-nowrap">{pct}%</td>
                         </tr>
                       );
                     })}
@@ -928,16 +928,16 @@ export function DashboardView({
               {data.charts.budgetVsActual.length === 0 ? (
                 <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
               ) : (
-                <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[5%]">ที่</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-left w-[35%]">รหัส / ชื่อโครงการ</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">งบได้รับ</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">ใช้จริง</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[14%]">คงเหลือ</th>
-                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[9%]">เบิกจ่าย</th>
-                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[9%]">ก้าวหน้า</th>
+                      <th className="border border-[#777] text-center w-[5%] print-nowrap">ที่</th>
+                      <th className="border border-[#777] text-left w-[35%]">รหัส / ชื่อโครงการ</th>
+                      <th className="border border-[#777] text-right w-[14%] print-nowrap">งบได้รับ</th>
+                      <th className="border border-[#777] text-right w-[14%] print-nowrap">ใช้จริง</th>
+                      <th className="border border-[#777] text-right w-[14%] print-nowrap">คงเหลือ</th>
+                      <th className="border border-[#777] text-center w-[9%] print-nowrap">เบิกจ่าย</th>
+                      <th className="border border-[#777] text-center w-[9%] print-nowrap">ก้าวหน้า</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -946,16 +946,16 @@ export function DashboardView({
                       const remain = Math.max(0, Number(item.budget || 0) - Number(item.spent || 0));
                       return (
                         <tr key={item.projectId}>
-                          <td className="border border-[#777] px-1.5 py-1 text-center">{idx + 1}</td>
-                          <td className="border border-[#777] px-2 py-1">
+                          <td className="border border-[#777] text-center print-nowrap">{idx + 1}</td>
+                          <td className="border border-[#777]">
                             {item.projectCode ? `${item.projectCode} · ` : ''}{item.name}
                             {item.departmentName ? ` (${item.departmentName})` : ''}
                           </td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.budget)}</td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(item.spent)}</td>
-                          <td className="border border-[#777] px-2 py-1 text-right">{formatCurrency(remain)}</td>
-                          <td className="border border-[#777] px-1.5 py-1 text-center">{spentPct}%</td>
-                          <td className="border border-[#777] px-1.5 py-1 text-center">{item.progressPercent}%</td>
+                          <td className="border border-[#777] text-right print-nowrap">{formatCurrency(item.budget)}</td>
+                          <td className="border border-[#777] text-right print-nowrap">{formatCurrency(item.spent)}</td>
+                          <td className="border border-[#777] text-right print-nowrap">{formatCurrency(remain)}</td>
+                          <td className="border border-[#777] text-center print-nowrap">{spentPct}%</td>
+                          <td className="border border-[#777] text-center print-nowrap">{item.progressPercent}%</td>
                         </tr>
                       );
                     })}
@@ -972,14 +972,14 @@ export function DashboardView({
               {data.lists.recentProjects.length === 0 ? (
                 <p className="text-[11.5px] text-[#444]">- ไม่มีโครงการในเงื่อนไขที่เลือก -</p>
               ) : (
-                <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] px-2 py-1.5 text-left w-[40%]">โครงการ / กิจกรรมย่อย</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-left w-[21%]">ระยะเวลา</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-right w-[15%]">งบประมาณ</th>
-                      <th className="border border-[#777] px-1.5 py-1.5 text-center w-[10%]">ก้าวหน้า</th>
-                      <th className="border border-[#777] px-2 py-1.5 text-center w-[14%]">สถานะ</th>
+                      <th className="border border-[#777] text-left w-[42%]">โครงการ / กิจกรรมย่อย</th>
+                      <th className="border border-[#777] text-center w-[16%] print-nowrap">ระยะเวลา</th>
+                      <th className="border border-[#777] text-right w-[16%] print-nowrap">งบประมาณ</th>
+                      <th className="border border-[#777] text-center w-[10%] print-nowrap">ก้าวหน้า</th>
+                      <th className="border border-[#777] text-center w-[16%] print-nowrap">สถานะ</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -988,38 +988,40 @@ export function DashboardView({
                       return (
                         <React.Fragment key={p.projectId}>
                           <tr className="bg-[#F8F8F6]">
-                            <td className="border border-[#777] px-2 py-1 font-semibold">
+                            <td className="border border-[#777] font-semibold">
                               {idx + 1}. {p.projectCode} {p.name}
                               <span className="font-normal text-[#444]"> · {p.departmentName}</span>
                             </td>
-                            <td className="border border-[#777] px-2 py-1">
-                              {formatThaiDate(p.startDate)}–{formatThaiDate(p.endDate)}
+                            <td className="border border-[#777] text-center">
+                              <span className="block print-nowrap">{formatThaiDate(p.startDate)}</span>
+                              <span className="block text-[7.5pt] text-[#444] print-nowrap">– {formatThaiDate(p.endDate)}</span>
                             </td>
-                            <td className="border border-[#777] px-2 py-1 text-right font-semibold">
+                            <td className="border border-[#777] text-right font-semibold print-nowrap">
                               {formatCurrency(p.budget)}
                             </td>
-                            <td className="border border-[#777] px-1.5 py-1 text-center font-semibold">
+                            <td className="border border-[#777] text-center font-semibold print-nowrap">
                               {p.progressPercent}%
                             </td>
-                            <td className="border border-[#777] px-2 py-1 text-center">
+                            <td className="border border-[#777] text-center print-nowrap">
                               {p.isDelayed ? 'ล่าช้า' : p.status}
                             </td>
                           </tr>
                           {acts.map((act) => (
                             <tr key={act.activityId}>
-                              <td className="border border-[#777] pl-5 pr-2 py-1 text-[#222]">
+                              <td className="border border-[#777] pl-4 text-[#222]">
                                 - {act.activityCode ? `${act.activityCode} ` : ''}{act.name}
                               </td>
-                              <td className="border border-[#777] px-2 py-1 text-[#333]">
-                                {formatThaiDate(act.startDate)}–{formatThaiDate(act.endDate)}
+                              <td className="border border-[#777] text-center text-[#333]">
+                                <span className="block print-nowrap">{formatThaiDate(act.startDate)}</span>
+                                <span className="block text-[7.5pt] text-[#444] print-nowrap">– {formatThaiDate(act.endDate)}</span>
                               </td>
-                              <td className="border border-[#777] px-2 py-1 text-right">
+                              <td className="border border-[#777] text-right print-nowrap">
                                 {formatCurrency(act.budget)}
                               </td>
-                              <td className="border border-[#777] px-1.5 py-1 text-center">
+                              <td className="border border-[#777] text-center print-nowrap">
                                 {act.progressPercent}%
                               </td>
-                              <td className="border border-[#777] px-2 py-1 text-center">
+                              <td className="border border-[#777] text-center print-nowrap">
                                 {act.status}
                               </td>
                             </tr>
@@ -1038,11 +1040,11 @@ export function DashboardView({
                 <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
                   5. สรุปการเบิกจ่ายรายเดือน (ปีงบประมาณ ต.ค.–ก.ย.)
                 </h4>
-                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] text-[10px] tabular-nums">
+                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
                       {data.charts.monthlyExpenses.map((m) => (
-                        <th key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                        <th key={m.month} className="border border-[#777] px-1 py-1 text-center print-nowrap">
                           {m.month}
                         </th>
                       ))}
@@ -1051,7 +1053,7 @@ export function DashboardView({
                   <tbody>
                     <tr>
                       {data.charts.monthlyExpenses.map((m) => (
-                        <td key={m.month} className="border border-[#777] px-1 py-1 text-center">
+                        <td key={m.month} className="border border-[#777] px-1 py-1 text-center print-nowrap">
                           {formatNumber(m.amount)}
                         </td>
                       ))}
