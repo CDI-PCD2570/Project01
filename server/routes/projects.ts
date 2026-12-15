@@ -20,7 +20,7 @@ import {
   syncProjectProgressFromHistory,
   validateProjectPayload,
 } from '../domain.ts';
-import { saveDb } from '../googleSync.ts';
+import { saveDb } from '../persistence.ts';
 import { optionalAuth, requireAdmin } from '../middleware.ts';
 import { sendCachedJson } from '../realtime.ts';
 import type { AuthenticatedRequest } from '../types.ts';

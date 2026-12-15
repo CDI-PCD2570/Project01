@@ -20,8 +20,9 @@ export const DATA_DIR = IS_VERCEL
 export const SQLITE_DB_FILE = path.join(DATA_DIR, 'pms.sqlite');
 export const LEGACY_DB_JSON_FILE = path.join(DATA_DIR, 'db.json');
 export const LEGACY_SESSIONS_JSON_FILE = path.join(DATA_DIR, 'sessions.json');
-export const DRIVE_ROOT = path.resolve(DATA_DIR, 'drive_storage');
-export const DRIVE_VIEW_CACHE_DIR = path.resolve(DATA_DIR, 'drive_view_cache');
+export const FILE_STORAGE_ROOT = path.resolve(DATA_DIR, 'file_storage');
+export const LEGACY_DRIVE_ROOT = path.resolve(DATA_DIR, 'drive_storage');
+export const LEGACY_DRIVE_VIEW_CACHE_DIR = path.resolve(DATA_DIR, 'drive_view_cache');
 export const TEMP_UPLOAD_DIR = path.resolve(DATA_DIR, 'tmp_uploads');
 export const TEMP_BACKUP_DIR = path.resolve(DATA_DIR, 'tmp_backups');
 
@@ -77,17 +78,8 @@ export function getEnvAdminPassword(): string {
   return (process.env.ADMIN_PASSWORD || '').trim();
 }
 
-export function getGoogleShareEmail(): string {
-  return (process.env.GOOGLE_SHARE_EMAIL || '').trim();
-}
-
-export function isLikelyGoogleId(id: string | undefined): boolean {
-  const val = String(id || '').trim();
-  return /^[a-zA-Z0-9_-]{12,}$/.test(val);
-}
-
 export function ensureDirectories(): void {
-  for (const dir of [DATA_DIR, DRIVE_ROOT, DRIVE_VIEW_CACHE_DIR, TEMP_UPLOAD_DIR, TEMP_BACKUP_DIR]) {
+  for (const dir of [DATA_DIR, FILE_STORAGE_ROOT, TEMP_UPLOAD_DIR, TEMP_BACKUP_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }

@@ -16,8 +16,7 @@ import type {
   UserRole,
 } from '../src/types.ts';
 import {
-  DRIVE_ROOT,
-  DRIVE_VIEW_CACHE_DIR,
+  FILE_STORAGE_ROOT,
   HAS_KV,
   IS_VERCEL,
   KV_DB_KEY,
@@ -26,14 +25,15 @@ import {
   KV_TOKEN,
   KV_URL,
   LEGACY_DB_JSON_FILE,
+  LEGACY_DRIVE_ROOT,
+  LEGACY_DRIVE_VIEW_CACHE_DIR,
   LEGACY_SESSIONS_JSON_FILE,
   SQLITE_DB_FILE,
   ensureDirectories,
   getEnvAdminPassword,
-  isLikelyGoogleId,
 } from './config.ts';
 import type { DatabaseSchema, InternalSettings, InternalUser, SessionEntry } from './types.ts';
-import { hashPassword, nowIso, safeResolveDrivePath } from './utils.ts';
+import { hashPassword, nowIso, safeResolveStoragePath } from './utils.ts';
 
 // ============================================================================
 // OPTIONAL UPSTASH / VERCEL KV HELPERS
@@ -126,9 +126,6 @@ export function createDefaultDb(): DatabaseSchema {
     updatedAt: createdAt,
   };
 
-  const envSheetId = isLikelyGoogleId(process.env.SHEET_ID) ? (process.env.SHEET_ID || '').trim() : '';
-  const envFolderId = isLikelyGoogleId(process.env.FOLDER_ID) ? (process.env.FOLDER_ID || '').trim() : '';
-
   return {
     settings: {
       systemName: 'ระบบบริหารจัดการโครงการ',
@@ -145,15 +142,6 @@ export function createDefaultDb(): DatabaseSchema {
       expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
       projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
       adminPasswordHash: envAdminPass ? hashPassword(envAdminPass) : '',
-      googleSheetId: envSheetId,
-      googleSheetUrl: envSheetId ? `https://docs.google.com/spreadsheets/d/${envSheetId}/edit` : '',
-      googleDriveFolderId: envFolderId,
-      googleDriveFolderUrl: envFolderId ? `https://drive.google.com/drive/folders/${envFolderId}` : '',
-      googleLastSyncedAt: '',
-      googleDisconnected: false,
-      projectStatusSheetUrl: '',
-      projectStatusSheetSyncedAt: '',
-      externalUpdateWebAppUrl: '',
       updatedAt: createdAt,
     },
     users: [defaultAdmin],
@@ -226,6 +214,11 @@ function getSqlite(): DatabaseSync {
 }
 
 function initSchema(conn: DatabaseSync): void {
+  const existingCols = conn.prepare('PRAGMA table_info(settings)').all() as Array<{ name?: string }>;
+  if (existingCols.some((c) => c.name === 'googleSheetId')) {
+    conn.exec('DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS files;');
+  }
+
   conn.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -243,15 +236,6 @@ function initSchema(conn: DatabaseSync): void {
       expenseCategoriesJson TEXT NOT NULL DEFAULT '[]',
       projectStatusesJson TEXT NOT NULL DEFAULT '[]',
       adminPasswordHash TEXT NOT NULL DEFAULT '',
-      googleSheetId TEXT NOT NULL DEFAULT '',
-      googleSheetUrl TEXT NOT NULL DEFAULT '',
-      googleDriveFolderId TEXT NOT NULL DEFAULT '',
-      googleDriveFolderUrl TEXT NOT NULL DEFAULT '',
-      googleLastSyncedAt TEXT NOT NULL DEFAULT '',
-      googleDisconnected INTEGER NOT NULL DEFAULT 0,
-      projectStatusSheetUrl TEXT NOT NULL DEFAULT '',
-      projectStatusSheetSyncedAt TEXT NOT NULL DEFAULT '',
-      externalUpdateWebAppUrl TEXT NOT NULL DEFAULT '',
       updatedAt TEXT NOT NULL
     );
 
@@ -420,9 +404,6 @@ function initSchema(conn: DatabaseSync): void {
       category TEXT NOT NULL DEFAULT 'document',
       uploadedBy TEXT NOT NULL DEFAULT '',
       uploadedByName TEXT NOT NULL DEFAULT '',
-      driveFileId TEXT NOT NULL DEFAULT '',
-      driveWebViewLink TEXT NOT NULL DEFAULT '',
-      driveFolderId TEXT NOT NULL DEFAULT '',
       createdAt TEXT NOT NULL,
       sortOrder INTEGER NOT NULL DEFAULT 0
     );
@@ -518,15 +499,6 @@ function readDbFromSqlite(conn: DatabaseSync): DatabaseSchema | null {
     expenseCategories: safeParseJsonArray<string>(settingsRow.expenseCategoriesJson, []),
     projectStatuses: safeParseJsonArray<string>(settingsRow.projectStatusesJson, []),
     adminPasswordHash: String(settingsRow.adminPasswordHash || ''),
-    googleSheetId: String(settingsRow.googleSheetId || ''),
-    googleSheetUrl: String(settingsRow.googleSheetUrl || ''),
-    googleDriveFolderId: String(settingsRow.googleDriveFolderId || ''),
-    googleDriveFolderUrl: String(settingsRow.googleDriveFolderUrl || ''),
-    googleLastSyncedAt: String(settingsRow.googleLastSyncedAt || ''),
-    googleDisconnected: Boolean(settingsRow.googleDisconnected),
-    projectStatusSheetUrl: String(settingsRow.projectStatusSheetUrl || ''),
-    projectStatusSheetSyncedAt: String(settingsRow.projectStatusSheetSyncedAt || ''),
-    externalUpdateWebAppUrl: String(settingsRow.externalUpdateWebAppUrl || ''),
     updatedAt: String(settingsRow.updatedAt || nowIso()),
   };
 
@@ -681,9 +653,6 @@ function readDbFromSqlite(conn: DatabaseSync): DatabaseSchema | null {
     category: (f.category as FileRecord['category']) || 'document',
     uploadedBy: String(f.uploadedBy || ''),
     uploadedByName: String(f.uploadedByName || ''),
-    driveFileId: String(f.driveFileId || ''),
-    driveWebViewLink: String(f.driveWebViewLink || ''),
-    driveFolderId: String(f.driveFolderId || ''),
     createdAt: String(f.createdAt),
   }));
 
@@ -774,10 +743,8 @@ export function writeDbToSqlite(db: DatabaseSchema): void {
         `INSERT INTO settings (
           id, systemName, schoolName, address, affiliation, logoUrl, bannerUrl, executiveName,
           defaultFiscalYear, footerText, fiscalYearsJson, budgetTypesJson, expenseCategoriesJson,
-          projectStatusesJson, adminPasswordHash, googleSheetId, googleSheetUrl, googleDriveFolderId,
-          googleDriveFolderUrl, googleLastSyncedAt, googleDisconnected, projectStatusSheetUrl,
-          projectStatusSheetSyncedAt, externalUpdateWebAppUrl, updatedAt
-        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          projectStatusesJson, adminPasswordHash, updatedAt
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         s.systemName,
@@ -794,15 +761,6 @@ export function writeDbToSqlite(db: DatabaseSchema): void {
         JSON.stringify(s.expenseCategories || []),
         JSON.stringify(s.projectStatuses || []),
         s.adminPasswordHash || '',
-        s.googleSheetId || '',
-        s.googleSheetUrl || '',
-        s.googleDriveFolderId || '',
-        s.googleDriveFolderUrl || '',
-        s.googleLastSyncedAt || '',
-        s.googleDisconnected ? 1 : 0,
-        s.projectStatusSheetUrl || '',
-        s.projectStatusSheetSyncedAt || '',
-        s.externalUpdateWebAppUrl || '',
         s.updatedAt || nowIso()
       );
 
@@ -1001,9 +959,8 @@ export function writeDbToSqlite(db: DatabaseSchema): void {
     const insertFile = conn.prepare(
       `INSERT INTO files (
         fileId, projectId, departmentId, fiscalYear, folderPath, originalName, mimeType,
-        size, category, uploadedBy, uploadedByName, driveFileId, driveWebViewLink,
-        driveFolderId, createdAt, sortOrder
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        size, category, uploadedBy, uploadedByName, createdAt, sortOrder
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     db.files.forEach((f, idx) => {
       insertFile.run(
@@ -1018,9 +975,6 @@ export function writeDbToSqlite(db: DatabaseSchema): void {
         f.category || 'document',
         f.uploadedBy || '',
         f.uploadedByName || '',
-        f.driveFileId || '',
-        f.driveWebViewLink || '',
-        f.driveFolderId || '',
         f.createdAt,
         idx
       );
@@ -1254,9 +1208,13 @@ export async function resetDatabaseToCleanState(): Promise<DatabaseSchema> {
     }
   }
 
-  // Clear local file storage & caches
-  clearDirectoryContents(DRIVE_ROOT);
-  clearDirectoryContents(DRIVE_VIEW_CACHE_DIR);
+  // Clear local file storage & legacy caches
+  clearDirectoryContents(FILE_STORAGE_ROOT);
+  for (const legacyDir of [LEGACY_DRIVE_ROOT, LEGACY_DRIVE_VIEW_CACHE_DIR]) {
+    if (fs.existsSync(legacyDir)) {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  }
 
   const conn = getSqlite();
   conn.exec('DELETE FROM file_blobs; DELETE FROM sessions;');
@@ -1278,7 +1236,7 @@ export async function resetDatabaseToCleanState(): Promise<DatabaseSchema> {
 
 export async function deleteStoredFileArtifacts(file: FileRecord): Promise<void> {
   try {
-    const absPath = safeResolveDrivePath(file.folderPath, `${file.fileId}_${file.originalName}`);
+    const absPath = safeResolveStoragePath(file.folderPath, `${file.fileId}_${file.originalName}`);
     if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
   } catch {
     // ignore

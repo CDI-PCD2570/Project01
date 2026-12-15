@@ -7,7 +7,7 @@ import type { UserRecord } from '../src/types.ts';
 import { TEMP_BACKUP_DIR, ensureDirectories } from './config.ts';
 import { loadDb } from './db.ts';
 import { addAuditLog, sanitizeUser, toPublicSettings } from './domain.ts';
-import { resolveFileBuffer, saveDb } from './googleSync.ts';
+import { resolveFileBuffer, saveDb } from './persistence.ts';
 import { nowIso, sanitizeSegment, toCsv } from './utils.ts';
 
 export interface BackupJobState {
@@ -79,7 +79,7 @@ function sanitizeZipEntryPath(folderPath: string, fileName: string): string {
     .map((p) => sanitizeSegment(p, 'folder'))
     .filter(Boolean);
   const cleanFile = sanitizeSegment(fileName, 'file');
-  return ['drive_files', ...folderParts, cleanFile].join('/');
+  return ['files', ...folderParts, cleanFile].join('/');
 }
 
 export async function buildBackupZipToFile(

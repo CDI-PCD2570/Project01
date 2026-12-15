@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   Download,
   Edit3,
-  ExternalLink,
   Eye,
   FileText,
   FolderOpen,
@@ -1390,7 +1389,7 @@ export function ProjectDetailView({
         </div>
       )}
 
-      {/* TAB 6: FILES (Google Drive Hierarchy) */}
+      {/* TAB 6: FILES */}
       {tab === 'files' && (
         <div className="pastel-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1422,17 +1421,6 @@ export function ProjectDetailView({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {f.driveWebViewLink && (
-                      <a
-                        href={f.driveWebViewLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                      >
-                        เปิดใน Drive
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
                     <button
                       type="button"
                       onClick={() => handleViewFile(f)}
@@ -2385,11 +2373,7 @@ export function ProjectDetailView({
         onClose={() => setDeleteFileTarget(null)}
         onConfirm={handleDeleteFile}
         title="ยืนยันการลบไฟล์"
-        message={
-          deleteFileTarget?.driveFileId
-            ? `ต้องการลบไฟล์ "${deleteFileTarget.originalName}" ออกจากระบบจัดเก็บและย้ายไฟล์ใน Google Drive ลงถังขยะใช่หรือไม่?`
-            : `ต้องการลบไฟล์ "${deleteFileTarget?.originalName || ''}" ออกจากระบบจัดเก็บใช่หรือไม่?`
-        }
+        message={`ต้องการลบไฟล์ "${deleteFileTarget?.originalName || ''}" ออกจากระบบจัดเก็บใช่หรือไม่?`}
         confirmLabel="ลบไฟล์"
       />
     </div>

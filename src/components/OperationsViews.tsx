@@ -2,7 +2,6 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Download,
   Edit3,
-  ExternalLink,
   Eye,
   FolderOpen,
   ListChecks,
@@ -1961,17 +1960,6 @@ export function FilesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {settings?.googleDriveFolderUrl && (
-            <a
-              href={settings.googleDriveFolderUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-pastel btn-secondary px-3.5 py-2.5 text-xs"
-            >
-              เปิดคลัง Google Drive
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
           <select
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -2011,17 +1999,6 @@ export function FilesView({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {f.driveWebViewLink && (
-                        <a
-                          href={f.driveWebViewLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
-                        >
-                          เปิดใน Drive
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )}
                       <button type="button" onClick={() => handleView(f)} className="btn-pastel btn-secondary px-3 py-1.5 text-xs">
                         <Eye className="w-3.5 h-3.5" />
                         เปิดไฟล์
@@ -2076,11 +2053,7 @@ export function FilesView({
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
         title="ยืนยันการลบไฟล์"
-        message={
-          deleteTarget?.driveFileId
-            ? `ต้องการลบไฟล์ "${deleteTarget.originalName}" ออกจากระบบและย้ายไฟล์ใน Google Drive ลงถังขยะใช่หรือไม่?`
-            : `ต้องการลบไฟล์ "${deleteTarget?.originalName || ''}" ใช่หรือไม่?`
-        }
+        message={`ต้องการลบไฟล์ "${deleteTarget?.originalName || ''}" ออกจากระบบใช่หรือไม่?`}
         confirmLabel="ลบไฟล์"
       />
     </div>

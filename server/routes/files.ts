@@ -1,28 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import type { FileRecord, ProjectRecord } from '../../src/types.ts';
 import { buildBackupZipToFile, backupJobs, cleanupExpiredBackupJobs, streamZipFileResponse } from '../backup.ts';
 import { HAS_KV, KV_FILE_PREFIX, KV_MAX_FILE_BYTES, PUBLIC_GUEST_ACTOR } from '../config.ts';
 import { deleteStoredFileArtifacts, kvSetString, loadDb, saveFileBlob } from '../db.ts';
 import { addAuditLog } from '../domain.ts';
-import {
-  resolveDriveViewAsset,
-  resolveFileBuffer,
-  saveDb,
-  uploadBufferToGoogleServer,
-} from '../googleSync.ts';
-import {
-  gasTrashFile,
-  getServerGoogleSyncMode,
-  getServiceAccountAccessToken,
-  trashDriveFile,
-} from '../googleWorkspace.ts';
+import { resolveFileBuffer, saveDb } from '../persistence.ts';
 import { optionalAuth, requireAdmin, requireAuth, upload } from '../middleware.ts';
 import { sendCachedJson } from '../realtime.ts';
 import type { AuthenticatedRequest } from '../types.ts';
-import { generateId, nowIso, safeResolveDrivePath, sanitizeSegment } from '../utils.ts';
+import { generateId, nowIso, safeResolveStoragePath, sanitizeSegment } from '../utils.ts';
 
 export const filesRouter = Router();
 
@@ -90,7 +79,7 @@ filesRouter.post('/files/upload', requireAuth, upload.single('file'), async (req
         ? 'System_Branding'
         : requestedFolderPath || `Projects/${sanitizeSegment(projectId || 'general', 'general')}`;
 
-    const destPath = safeResolveDrivePath(folderPath, `${fileId}_${originalName}`);
+    const destPath = safeResolveStoragePath(folderPath, `${fileId}_${originalName}`);
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     fs.renameSync(uploaded.path, destPath);
 
@@ -99,11 +88,6 @@ filesRouter.post('/files/upload', requireAuth, upload.single('file'), async (req
     if (HAS_KV && uploaded.size <= KV_MAX_FILE_BYTES) {
       await kvSetString(`${KV_FILE_PREFIX}${fileId}`, fileBuffer.toString('base64'));
     }
-
-    const uploadedDrive = await uploadBufferToGoogleServer(db, folderPath, originalName, uploaded.mimetype, fileBuffer);
-    const driveFileId = uploadedDrive.driveFileId;
-    const driveWebViewLink = uploadedDrive.driveWebViewLink;
-    const driveFolderId = uploadedDrive.driveFolderId;
 
     const record: FileRecord = {
       fileId,
@@ -119,24 +103,17 @@ filesRouter.post('/files/upload', requireAuth, upload.single('file'), async (req
         : 'document',
       uploadedBy: user.userId,
       uploadedByName: user.fullName,
-      driveFileId,
-      driveWebViewLink,
-      driveFolderId,
       createdAt: nowIso(),
     };
     db.files.unshift(record);
     await saveDb(db);
 
     const publicUrl =
-      category === 'branding'
-        ? driveFileId
-          ? `/api/files/drive/${encodeURIComponent(driveFileId)}/view`
-          : `/api/public/branding/${encodeURIComponent(fileId)}`
-        : undefined;
+      category === 'branding' ? `/api/public/branding/${encodeURIComponent(fileId)}` : undefined;
 
     res.json({
       success: true,
-      message: driveFileId ? 'อัปโหลดไฟล์ไปยัง Google Drive และระบบสำเร็จ' : 'อัปโหลดไฟล์สำเร็จ',
+      message: 'อัปโหลดไฟล์สำเร็จ',
       data: {
         ...record,
         ...(publicUrl ? { publicUrl } : {}),
@@ -148,53 +125,12 @@ filesRouter.post('/files/upload', requireAuth, upload.single('file'), async (req
   }
 });
 
-filesRouter.get('/files/drive/:driveFileId/view', async (req: Request, res: Response) => {
-  const driveFileId = String(req.params.driveFileId || '').trim();
-  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(driveFileId)) {
-    res.status(400).json({ success: false, message: 'รหัสไฟล์ไม่ถูกต้อง' });
-    return;
-  }
-  const asset = await resolveDriveViewAsset(driveFileId);
-  if (!asset) {
-    res.status(404).json({ success: false, message: 'ไม่พบไฟล์บน Google Drive' });
-    return;
-  }
-  if (req.headers['if-none-match'] === asset.etag) {
-    res.status(304).end();
-    return;
-  }
-  res.setHeader('ETag', asset.etag);
-  res.setHeader('Content-Type', asset.mimeType);
-  res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-  res.send(asset.buf);
-});
-
-filesRouter.delete('/files/drive/:driveFileId', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
-  const driveFileId = String(req.params.driveFileId || '').trim();
-  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(driveFileId)) {
-    res.status(400).json({ success: false, message: 'รหัสไฟล์ไม่ถูกต้อง' });
-    return;
-  }
-  try {
-    const mode = getServerGoogleSyncMode();
-    if (mode === 'apps-script') {
-      await gasTrashFile(driveFileId);
-    } else if (mode === 'service-account') {
-      const saToken = await getServiceAccountAccessToken();
-      await trashDriveFile(saToken, driveFileId);
-    }
-  } catch {
-    // ignore drive trash errors
-  }
-  res.json({ success: true, message: 'ลบไฟล์บน Drive เรียบร้อย' });
-});
-
 filesRouter.get('/files/:id/view', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
   const existingFile = db.files.find((f) => f.fileId === req.params.id);
   const file: FileRecord | null =
     existingFile ||
-    (req.query.driveFileId || req.query.name
+    (req.query.name
       ? {
           fileId: String(req.params.id),
           projectId: '',
@@ -207,7 +143,6 @@ filesRouter.get('/files/:id/view', requireAuth, async (req: AuthenticatedRequest
           category: 'document',
           uploadedBy: '',
           uploadedByName: '',
-          driveFileId: String(req.query.driveFileId || ''),
           createdAt: nowIso(),
         }
       : null);
@@ -232,7 +167,7 @@ filesRouter.get('/files/:id/download', requireAuth, async (req: AuthenticatedReq
   const existingFile = db.files.find((f) => f.fileId === req.params.id);
   const file: FileRecord | null =
     existingFile ||
-    (req.query.driveFileId || req.query.name
+    (req.query.name
       ? {
           fileId: String(req.params.id),
           projectId: '',
@@ -245,7 +180,6 @@ filesRouter.get('/files/:id/download', requireAuth, async (req: AuthenticatedReq
           category: 'document',
           uploadedBy: '',
           uploadedByName: '',
-          driveFileId: String(req.query.driveFileId || ''),
           createdAt: nowIso(),
         }
       : null);
@@ -275,15 +209,6 @@ filesRouter.delete('/files/:id', requireAdmin, async (req: AuthenticatedRequest,
   const file = db.files[idx];
   try {
     await deleteStoredFileArtifacts(file);
-    if (file.driveFileId && !db.settings.googleDisconnected) {
-      const mode = getServerGoogleSyncMode();
-      if (mode === 'apps-script') {
-        await gasTrashFile(file.driveFileId);
-      } else if (mode === 'service-account') {
-        const saToken = await getServiceAccountAccessToken();
-        await trashDriveFile(saToken, file.driveFileId);
-      }
-    }
   } catch {
     // ignore missing
   }

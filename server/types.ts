@@ -31,15 +31,6 @@ export interface InternalSettings {
   expenseCategories: string[];
   projectStatuses: string[];
   adminPasswordHash: string;
-  googleSheetId?: string;
-  googleSheetUrl?: string;
-  googleDriveFolderId?: string;
-  googleDriveFolderUrl?: string;
-  googleLastSyncedAt?: string;
-  googleDisconnected?: boolean;
-  projectStatusSheetUrl?: string;
-  projectStatusSheetSyncedAt?: string;
-  externalUpdateWebAppUrl?: string;
   updatedAt: string;
 }
 

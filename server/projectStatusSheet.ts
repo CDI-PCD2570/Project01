@@ -4,200 +4,6 @@ import type {
   ProjectStatusSubActivity,
 } from '../src/types.ts';
 
-export interface ParsedGoogleSheetLocation {
-  sheetId: string;
-  gid: string;
-  canonicalUrl: string;
-  candidateCsvUrls: string[];
-}
-
-export function parseGoogleSheetLocation(rawInput: string): ParsedGoogleSheetLocation {
-  const trimmed = String(rawInput || '').trim();
-  if (!trimmed) {
-    throw new Error('กรุณาวางลิงก์ Google Sheet ก่อนเชื่อมต่อ');
-  }
-
-  // Allow bare Google Sheet ID
-  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) {
-    return {
-      sheetId: trimmed,
-      gid: '',
-      canonicalUrl: `https://docs.google.com/spreadsheets/d/${trimmed}/edit`,
-      candidateCsvUrls: [
-        `https://docs.google.com/spreadsheets/d/${trimmed}/export?format=csv`,
-        `https://docs.google.com/spreadsheets/d/${trimmed}/gviz/tq?tqx=out:csv`,
-      ],
-    };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error('รูปแบบลิงก์ Google Sheet ไม่ถูกต้อง กรุณาวางลิงก์เต็มจาก https://docs.google.com/spreadsheets/...');
-  }
-
-  if (parsed.protocol !== 'https:') {
-    throw new Error('ลิงก์ Google Sheet ต้องขึ้นต้นด้วย https://');
-  }
-  const host = parsed.hostname.toLowerCase();
-  if (host !== 'docs.google.com' && host !== 'spreadsheets.google.com') {
-    throw new Error('กรุณาวางลิงก์จาก Google Sheets (docs.google.com/spreadsheets/...) เท่านั้น');
-  }
-
-  // Extract gid from ?gid=... or #gid=...
-  let gid = parsed.searchParams.get('gid') || '';
-  if (!gid && parsed.hash) {
-    const hashMatch = parsed.hash.match(/gid=(\d+)/);
-    if (hashMatch) gid = hashMatch[1];
-  }
-
-  // Published to web link: /spreadsheets/d/e/2PACX-.../pub...
-  const pubMatch = parsed.pathname.match(/\/spreadsheets\/d\/(e\/[a-zA-Z0-9_-]+)/);
-  if (pubMatch) {
-    const pubPath = pubMatch[1];
-    const gidQs = gid ? `&gid=${encodeURIComponent(gid)}&single=true` : '';
-    const csvUrl = `https://docs.google.com/spreadsheets/d/${pubPath}/pub?output=csv${gidQs}`;
-    return {
-      sheetId: '',
-      gid,
-      canonicalUrl: trimmed,
-      candidateCsvUrls: [csvUrl],
-    };
-  }
-
-  const idMatch = parsed.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  if (!idMatch) {
-    throw new Error('ไม่พบรหัส Google Sheet (Spreadsheet ID) ในลิงก์ที่ระบุ');
-  }
-
-  const sheetId = idMatch[1];
-  const gidParam = gid ? `&gid=${encodeURIComponent(gid)}` : '';
-  const canonicalUrl = gid
-    ? `https://docs.google.com/spreadsheets/d/${sheetId}/edit#gid=${gid}`
-    : `https://docs.google.com/spreadsheets/d/${sheetId}/edit`;
-
-  const candidates = [
-    `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gidParam}`,
-    `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gidParam}`,
-  ];
-  if (parsed.searchParams.get('output') === 'csv' || parsed.searchParams.get('format') === 'csv') {
-    candidates.unshift(trimmed);
-  }
-
-  return {
-    sheetId,
-    gid,
-    canonicalUrl,
-    candidateCsvUrls: Array.from(new Set(candidates)),
-  };
-}
-
-function isLikelyHtmlLoginOrError(text: string): boolean {
-  const sample = text.trim().slice(0, 600).toLowerCase();
-  return (
-    sample.startsWith('<!doctype') ||
-    sample.startsWith('<html') ||
-    sample.includes('accounts.google.com') ||
-    sample.includes('servicelogin')
-  );
-}
-
-function csvCellEscape(val: unknown): string {
-  const s = String(val ?? '');
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
-async function fetchSheetCsvViaServiceAccount(
-  sheetId: string,
-  gid: string,
-  accessToken: string
-): Promise<string | null> {
-  if (!sheetId || !accessToken) return null;
-  try {
-    const metaResp = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets(properties(sheetId,title))`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(15000),
-      }
-    );
-    if (!metaResp.ok) return null;
-    const meta = (await metaResp.json()) as {
-      sheets?: { properties?: { sheetId?: number; title?: string } }[];
-    };
-    const sheets = meta.sheets || [];
-    if (sheets.length === 0) return null;
-    const target =
-      (gid ? sheets.find((s) => String(s.properties?.sheetId ?? '') === String(gid)) : undefined) ||
-      sheets[0];
-    const title = target?.properties?.title;
-    if (!title) return null;
-
-    const valResp = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(`'${title}'!A1:AZ500`)}?valueRenderOption=FORMATTED_VALUE`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(15000),
-      }
-    );
-    if (!valResp.ok) return null;
-    const valJson = (await valResp.json()) as { values?: unknown[][] };
-    const rows = valJson.values || [];
-    if (rows.length === 0) return null;
-    return rows.map((row) => row.map(csvCellEscape).join(',')).join('\n');
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchCsvFromGoogleSheetUrl(
-  rawUrl: string,
-  serviceAccountToken?: string
-): Promise<{ csvText: string; location: ParsedGoogleSheetLocation }> {
-  const location = parseGoogleSheetLocation(rawUrl);
-
-  for (const candidateUrl of location.candidateCsvUrls) {
-    try {
-      const resp = await fetch(candidateUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; ProjectStatusSync/1.0)',
-          Accept: 'text/csv,text/plain,*/*',
-        },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!resp.ok) continue;
-      const text = await resp.text();
-      if (!text.trim() || isLikelyHtmlLoginOrError(text)) {
-        continue;
-      }
-      return { csvText: text, location };
-    } catch {
-      // try next candidate
-    }
-  }
-
-  if (serviceAccountToken && location.sheetId) {
-    const saCsv = await fetchSheetCsvViaServiceAccount(
-      location.sheetId,
-      location.gid,
-      serviceAccountToken
-    );
-    if (saCsv && saCsv.trim()) {
-      return { csvText: saCsv, location };
-    }
-  }
-
-  throw new Error(
-    'ไม่สามารถดึงข้อมูลจากลิงก์ Google Sheet นี้ได้ กรุณาตรวจสอบว่าได้ตั้งค่าการแชร์เป็น "ทุกคนที่มีลิงก์สามารถดูได้" (Anyone with the link) หรือ "เผยแพร่ไปยังเว็บ (CSV)" แล้ว'
-  );
-}
-
 export function parseCsvRows(input: string): string[][] {
   const cleanInput = input.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
@@ -315,7 +121,7 @@ function makeStableSubId(parentIdx: number, subIdx: number, name: string): strin
   for (let i = 0; i < name.length; i++) {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
-  return `SUB-GS-${parentIdx}-${subIdx}-${hash.toString(36).slice(0, 6)}`;
+  return `SUB-CSV-${parentIdx}-${subIdx}-${hash.toString(36).slice(0, 6)}`;
 }
 
 function makeStableStatusId(order: number, title: string): string {
@@ -323,7 +129,7 @@ function makeStableStatusId(order: number, title: string): string {
   for (let i = 0; i < title.length; i++) {
     hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
   }
-  return `PST-GS-${order}-${hash.toString(36).slice(0, 8)}`;
+  return `PST-CSV-${order}-${hash.toString(36).slice(0, 8)}`;
 }
 
 export function parseProjectStatusCsv(
@@ -332,11 +138,11 @@ export function parseProjectStatusCsv(
 ): { records: ProjectStatusRecord[]; subActivityCount: number } {
   const rows = parseCsvRows(csvText);
   if (rows.length < 2) {
-    throw new Error('ไม่พบข้อมูลใน Google Sheet หรือไฟล์ CSV');
+    throw new Error('ไม่พบข้อมูลในไฟล์ CSV');
   }
 
   const now = new Date().toISOString();
-  const actor = options.actorUserId || 'GOOGLE-SHEET-IMPORT';
+  const actor = options.actorUserId || 'CSV-IMPORT';
   const defaultFy = (options.fiscalYear || '2570').replace(/^พ\.ศ\.\s*/i, '').trim() || '2570';
 
   const row0 = rows[0].map((c) => cleanSingleLine(c));
@@ -538,7 +344,7 @@ export function parseProjectStatusCsv(
   finalizeParent(currentParent, currentParentExplicitApproval);
 
   if (records.length === 0) {
-    throw new Error('ไม่พบรายการโครงการในชีตที่เลือก');
+    throw new Error('ไม่พบรายการโครงการในไฟล์ CSV');
   }
 
   return { records, subActivityCount };

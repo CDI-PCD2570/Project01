@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { BANGKOK_OFFSET_MS, DRIVE_ROOT, SESSION_SECRET } from './config.ts';
+import { BANGKOK_OFFSET_MS, FILE_STORAGE_ROOT, SESSION_SECRET } from './config.ts';
 
 export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`.toUpperCase();
@@ -84,18 +84,18 @@ export function sanitizeSegment(name: string, fallback: string): string {
   return cleaned.slice(0, 80) || fallback;
 }
 
-export function safeResolveDrivePath(relativeFolderPath: string, fileName: string): string {
+export function safeResolveStoragePath(relativeFolderPath: string, fileName: string): string {
   const parts = String(relativeFolderPath || '')
     .split('/')
     .map((p) => sanitizeSegment(p, 'folder'))
     .filter(Boolean);
   const safeFile = sanitizeSegment(fileName, 'file');
-  const targetDir = path.resolve(DRIVE_ROOT, ...parts);
-  if (!targetDir.startsWith(DRIVE_ROOT + path.sep) && targetDir !== DRIVE_ROOT) {
+  const targetDir = path.resolve(FILE_STORAGE_ROOT, ...parts);
+  if (!targetDir.startsWith(FILE_STORAGE_ROOT + path.sep) && targetDir !== FILE_STORAGE_ROOT) {
     throw new Error('Invalid folder path');
   }
   const targetFile = path.resolve(targetDir, safeFile);
-  if (!targetFile.startsWith(DRIVE_ROOT + path.sep)) {
+  if (!targetFile.startsWith(FILE_STORAGE_ROOT + path.sep)) {
     throw new Error('Invalid file path');
   }
   return targetFile;

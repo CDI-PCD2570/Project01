@@ -20,11 +20,9 @@ import {
   IS_VERCEL,
   ROOT_DIR,
   getEnvAdminPassword,
-  isLikelyGoogleId,
 } from './config.ts';
 import { getDbVersion, onDbVersionBump } from './db.ts';
-import { DEFAULT_GOOGLE_SHEET_ID, getServerGoogleSyncMode } from './googleWorkspace.ts';
-import type { DatabaseSchema, InternalSettings, InternalUser } from './types.ts';
+import type { DatabaseSchema, InternalUser } from './types.ts';
 import {
   generateId,
   getLocalTodayMs,
@@ -53,23 +51,6 @@ export function sanitizeAssetUrl(url: string | undefined): string {
   return trimmed;
 }
 
-export function getEffectiveGoogleSheetId(settings: InternalSettings): string {
-  if (settings.googleDisconnected) return '';
-  const stored = (settings.googleSheetId || '').trim();
-  if (isLikelyGoogleId(stored)) return stored;
-  const envVal = (process.env.SHEET_ID || '').trim();
-  if (isLikelyGoogleId(envVal)) return envVal;
-  return DEFAULT_GOOGLE_SHEET_ID;
-}
-
-export function getEffectiveGoogleFolderId(settings: InternalSettings): string {
-  if (settings.googleDisconnected) return '';
-  const stored = (settings.googleDriveFolderId || '').trim();
-  if (isLikelyGoogleId(stored)) return stored;
-  const envVal = (process.env.FOLDER_ID || '').trim();
-  return isLikelyGoogleId(envVal) ? envVal : '';
-}
-
 export function sanitizeUser(u: InternalUser, departments: DepartmentRecord[]): UserRecord {
   const dept = departments.find((d) => d.departmentId === u.departmentId);
   return {
@@ -89,9 +70,6 @@ export function sanitizeUser(u: InternalUser, departments: DepartmentRecord[]): 
 export function toPublicSettings(db: DatabaseSchema): PublicSettings {
   const s = db.settings;
   const hasAdminPassword = Boolean(s.adminPasswordHash || getEnvAdminPassword());
-  const sheetId = getEffectiveGoogleSheetId(s);
-  const folderId = getEffectiveGoogleFolderId(s);
-  const syncMode = getServerGoogleSyncMode();
   return {
     systemName: s.systemName,
     schoolName: s.schoolName,
@@ -108,20 +86,7 @@ export function toPublicSettings(db: DatabaseSchema): PublicSettings {
     projectStatuses: s.projectStatuses,
     hasAdminPassword,
     needsAdminSetup: !hasAdminPassword,
-    isEphemeralServerless: IS_VERCEL && !HAS_KV && syncMode === 'unconfigured',
-    googleSheetId: sheetId,
-    googleSheetUrl: sheetId ? s.googleSheetUrl || `https://docs.google.com/spreadsheets/d/${sheetId}/edit` : '',
-    googleDriveFolderId: folderId,
-    googleDriveFolderUrl: folderId
-      ? s.googleDriveFolderUrl || `https://drive.google.com/drive/folders/${folderId}`
-      : '',
-    googleLastSyncedAt: s.googleLastSyncedAt || '',
-    googleSyncMode: syncMode,
-    googleConfigured: syncMode !== 'unconfigured',
-    googleDisconnected: Boolean(s.googleDisconnected),
-    projectStatusSheetUrl: s.projectStatusSheetUrl || '',
-    projectStatusSheetSyncedAt: s.projectStatusSheetSyncedAt || '',
-    externalUpdateWebAppUrl: s.externalUpdateWebAppUrl || '',
+    isEphemeralServerless: IS_VERCEL && !HAS_KV,
     updatedAt: s.updatedAt,
   };
 }

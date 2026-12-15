@@ -157,18 +157,12 @@ export function warmStartupCache(): void {
 // ============================================================================
 export const realtimeSubscribers = new Set<Response>();
 let realtimeWatcherTimer: ReturnType<typeof setInterval> | null = null;
-let remotePullHook: (() => Promise<boolean>) | null = null;
-
-export function registerRemotePullHook(fn: () => Promise<boolean>): void {
-  remotePullHook = fn;
-}
 
 export function broadcastRealtimeUpdate(db: DatabaseSchema, source: 'local' | 'remote'): void {
   if (realtimeSubscribers.size === 0) return;
   const payload = JSON.stringify({
     revision: getDbRevision(db),
     updatedAt: db.settings.updatedAt,
-    googleLastSyncedAt: db.settings.googleLastSyncedAt || '',
     source,
   });
   for (const res of Array.from(realtimeSubscribers)) {
@@ -185,14 +179,8 @@ export function ensureRealtimeWatcher(): void {
   realtimeWatcherTimer = setInterval(() => {
     if (realtimeSubscribers.size === 0) {
       stopRealtimeWatcher();
-      return;
     }
-    if (remotePullHook) {
-      remotePullHook().catch(() => {
-        // non-fatal background sync check
-      });
-    }
-  }, 4000);
+  }, 15000);
 }
 
 export function stopRealtimeWatcher(): void {

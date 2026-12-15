@@ -8,7 +8,7 @@ import { warmStartupCache } from './realtime.ts';
 import { authRouter } from './routes/auth.ts';
 import { coreRouter } from './routes/core.ts';
 import { filesRouter } from './routes/files.ts';
-import { googleAndRealtimeRouter } from './routes/googleAndRealtime.ts';
+import { realtimeRouter } from './routes/realtime.ts';
 import { projectStatusesRouter } from './routes/projectStatuses.ts';
 import { projectsRouter } from './routes/projects.ts';
 
@@ -77,7 +77,7 @@ app.use('/api', authRouter);
 app.use('/api', coreRouter);
 app.use('/api', projectsRouter);
 app.use('/api', filesRouter);
-app.use('/api', googleAndRealtimeRouter);
+app.use('/api', realtimeRouter);
 app.use('/api', projectStatusesRouter);
 
 // API 404 fallback

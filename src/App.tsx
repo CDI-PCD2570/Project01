@@ -575,8 +575,6 @@ export default function App() {
     () => initialSnapRef.current?.notifications ?? []
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
-  const [googleSyncing, setGoogleSyncing] = useState(false);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -663,7 +661,7 @@ export default function App() {
         setBootLoading(true);
         setBootError(null);
       }
-      let lastError = 'ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์และ Google Sheet ได้';
+      let lastError = 'ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์ได้';
 
       for (let attempt = 0; attempt < (silent ? 1 : 2); attempt++) {
         try {
@@ -813,38 +811,6 @@ export default function App() {
       setActiveView('dashboard');
     }
     notify('info', 'ล็อกสิทธิ์ผู้ดูแลระบบเรียบร้อยแล้ว');
-  };
-
-  const executeHeaderGoogleAction = async () => {
-    const mode = googleConfirmMode;
-    setGoogleConfirmMode(null);
-    if (!mode) return;
-    setGoogleSyncing(true);
-    try {
-      const endpoint = mode === 'provision' ? '/api/google/provision' : '/api/google/sync';
-      const res = await apiFetch<{ settings: PublicSettings; importedFromSheet?: boolean }>(endpoint, {
-        method: 'POST',
-        body: mode === 'provision' ? JSON.stringify({ mode: 'auto' }) : undefined,
-      });
-      if (!res.success || !res.data) {
-        notify('error', 'ดำเนินการ Google Sheets & Drive ไม่สำเร็จ', res.message);
-        return;
-      }
-      setSettings(res.data.settings);
-      if (res.data.importedFromSheet) {
-        await loadStartup({ silent: true });
-        emitRealtimeRefresh();
-      }
-      notify(
-        'success',
-        res.data.importedFromSheet
-          ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ'
-          : 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ',
-        res.message
-      );
-    } finally {
-      setGoogleSyncing(false);
-    }
   };
 
   const openProjectDetail = (projectId: string, initialTab: 'info' | 'activities' = 'info') => {
@@ -1109,34 +1075,6 @@ export default function App() {
                   <KeyRound className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">ปลดล็อกจัดการระบบ</span>
                 </button>
-              )}
-
-              {/* Server-Side Google Sheets & Drive Quick Sync (Admin unlocked) */}
-              {isAdmin && settings.googleConfigured && (
-                <div className="hidden md:flex items-center">
-                  {!settings.googleSheetId || !settings.googleDriveFolderId ? (
-                    <button
-                      type="button"
-                      disabled={googleSyncing}
-                      onClick={() => setGoogleConfirmMode('provision')}
-                      className="btn-pastel btn-success px-3.5 py-2 text-xs"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${googleSyncing ? 'animate-spin' : ''}`} />
-                      {googleSyncing ? 'กำลังสร้าง...' : 'สร้าง Sheet & Drive'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={googleSyncing}
-                      onClick={() => setGoogleConfirmMode('sync')}
-                      className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
-                      title="ซิงค์ข้อมูลไปยัง Google Sheets & Drive"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 text-[#1E7E62] ${googleSyncing ? 'animate-spin' : ''}`} />
-                      {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
-                    </button>
-                  )}
-                </div>
               )}
 
               {/* Notification Bell & Responsive Portal Panel (Mobile / Tablet / PC) */}
@@ -1491,15 +1429,13 @@ export default function App() {
             {activeView === 'settings' &&
               (isAdmin ? (
                 <SettingsView
-                  user={activeActor}
                   settings={settings}
                   onSettingsSaved={(updated) => setSettings(updated)}
-                  onDataRestored={loadAppContext}
                   notify={notify}
                 />
               ) : (
                 <LoginView
-                  sectionLabel="ตั้งค่าระบบและเชื่อมต่อ Google Sheets & Drive"
+                  sectionLabel="ตั้งค่าระบบและสำรองข้อมูล"
                   onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
@@ -1538,24 +1474,6 @@ export default function App() {
             notify={notify}
           />
         </Modal>
-
-        <ConfirmationModal
-          open={Boolean(googleConfirmMode)}
-          onClose={() => setGoogleConfirmMode(null)}
-          onConfirm={executeHeaderGoogleAction}
-          title={
-            googleConfirmMode === 'provision'
-              ? 'สร้าง Google Sheet และ Google Drive อัตโนมัติ'
-              : 'ซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive'
-          }
-          message={
-            googleConfirmMode === 'provision'
-              ? 'ระบบจะสร้างไฟล์ Google Sheets (11 แท็บ รวมสถานะโครงการ) และโฟลเดอร์ Google Drive (ฝ่ายงาน > ปีงบประมาณ > โครงการ) โดยอัตโนมัติ พร้อมนำข้อมูลและไฟล์เอกสารทั้งหมดเข้าไปจัดเก็บ ต้องการดำเนินการหรือไม่?'
-              : 'ระบบจะอัปเดตข้อมูลทั้ง 11 แท็บใน Google Sheets (รวมสถานะโครงการ) ให้ตรงกับข้อมูลล่าสุด และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?'
-          }
-          confirmLabel={googleConfirmMode === 'provision' ? 'สร้างและซิงค์ข้อมูล' : 'ยืนยันซิงค์ข้อมูล'}
-          tone="primary"
-        />
 
         {/* Clean Footer */}
         <footer className="no-print px-6 py-4 text-center text-xs text-[#515D7D] border-t border-[#DFD9C8] bg-[#FAF8F2]/80">

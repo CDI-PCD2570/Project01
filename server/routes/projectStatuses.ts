@@ -12,10 +12,9 @@ import {
   sanitizeProjectStatusFields,
   verifyExternalUpdatePin,
 } from '../domain.ts';
-import { pullLatestFromGoogleIfStale, saveDb, syncLatestDbToGoogleImmediate } from '../googleSync.ts';
-import { getServerGoogleSyncMode, getServiceAccountAccessToken } from '../googleWorkspace.ts';
+import { saveDb } from '../persistence.ts';
 import { optionalAuth, requireAdmin, unlockAttemptTracker } from '../middleware.ts';
-import { fetchCsvFromGoogleSheetUrl, parseGoogleSheetLocation, parseProjectStatusCsv } from '../projectStatusSheet.ts';
+import { parseProjectStatusCsv } from '../projectStatusSheet.ts';
 import { sendCachedJson } from '../realtime.ts';
 import type { AuthenticatedRequest } from '../types.ts';
 import { generateId, nowIso, parseThaiShortOrIsoDate } from '../utils.ts';
@@ -96,11 +95,7 @@ projectStatusesRouter.post(
   '/project-statuses/import-projects',
   requireAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
-    let db = loadDb();
-    if (db.projects.length === 0) {
-      await pullLatestFromGoogleIfStale({ force: true }).catch(() => false);
-      db = loadDb();
-    }
+    const db = loadDb();
     if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
     const user = req.authUser || PUBLIC_GUEST_ACTOR;
     const normalizeFy = (v: string) => v.replace(/^พ\.ศ\.\s*/i, '').trim();
@@ -131,7 +126,6 @@ projectStatusesRouter.post(
     });
 
     if (candidates.length === 0) {
-      let googleSynced = true;
       if (updatedSubCount > 0) {
         addAuditLog(
           db,
@@ -140,27 +134,17 @@ projectStatusesRouter.post(
           `ดึงรายกิจกรรมย่อยจากทะเบียนโครงการเพิ่มเติมให้สถานะโครงการจำนวน ${updatedSubCount} โครงการ`,
           'PROJECT_STATUS_IMPORT_SUB'
         );
-        googleSynced = await saveDb(db);
-      } else if (
-        db.projectStatuses.length > 0 &&
-        !db.settings.googleDisconnected &&
-        getServerGoogleSyncMode() !== 'unconfigured'
-      ) {
-        googleSynced = await syncLatestDbToGoogleImmediate();
+        await saveDb(db);
       }
       res.json({
         success: true,
         message:
           updatedSubCount > 0
-            ? googleSynced
-              ? `อัปเดตรายกิจกรรมย่อยเพิ่ม ${updatedSubCount} โครงการ และบันทึกลง Google Sheet สำเร็จ`
-              : `อัปเดตรายกิจกรรมย่อยเพิ่ม ${updatedSubCount} โครงการ (ซิงก์ Google Sheet ล้มเหลวชั่วคราว)`
+            ? `อัปเดตรายกิจกรรมย่อยเพิ่ม ${updatedSubCount} โครงการสำเร็จ`
             : db.projectStatuses.length > 0
-              ? googleSynced
-                ? 'ข้อมูลเป็นปัจจุบันแล้ว และบันทึกลง Google Sheet เรียบร้อย'
-                : 'ข้อมูลเป็นปัจจุบันแล้ว (ไม่สามารถซิงก์ Google Sheet ชั่วคราว)'
+              ? 'ข้อมูลเป็นปัจจุบันแล้ว'
               : 'ไม่พบโครงการในทะเบียนโครงการสำหรับนำเข้า',
-        data: { addedCount: 0, updatedSubCount, items: sortStatuses(db.projectStatuses), googleSynced },
+        data: { addedCount: 0, updatedSubCount, items: sortStatuses(db.projectStatuses) },
       });
       return;
     }
@@ -224,100 +208,41 @@ projectStatusesRouter.post(
       `นำเข้าสถานะโครงการจากทะเบียนโครงการจำนวน ${added.length} รายการ`,
       'PROJECT_STATUS_IMPORT'
     );
-    const googleSynced = await saveDb(db);
+    await saveDb(db);
     res.json({
       success: true,
-      message: googleSynced
-        ? `ดึงข้อมูลจากทะเบียนโครงการและบันทึกลง Google Sheet สำเร็จ (${added.length} รายการ)`
-        : `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ) แต่การซิงก์ Google Sheet ล้มเหลวชั่วคราว`,
+      message: `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ)`,
       data: {
         addedCount: added.length,
         updatedSubCount,
         items: sortStatuses(db.projectStatuses),
-        googleSynced,
       },
     });
   }
 );
 
 projectStatusesRouter.post(
-  '/project-statuses/connect-sheet',
+  '/project-statuses/import-csv',
   requireAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     const db = loadDb();
     if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
     const user = req.authUser || PUBLIC_GUEST_ACTOR;
     const body = (req.body || {}) as Record<string, unknown>;
-    const rawSheetUrl = String(body.sheetUrl ?? '').trim();
     const rawCsvText = typeof body.csvText === 'string' ? body.csvText : '';
-    const saveOnly = Boolean(body.saveOnly);
     const mode = body.mode === 'replace' ? 'replace' : 'merge';
     const fiscalYear =
       String(body.fiscalYear || db.settings.defaultFiscalYear || '2570')
         .replace(/^พ\.ศ\.\s*/i, '')
         .trim() || '2570';
 
-    if (saveOnly) {
-      try {
-        if (!rawSheetUrl) {
-          db.settings.projectStatusSheetUrl = '';
-        } else {
-          const loc = parseGoogleSheetLocation(rawSheetUrl);
-          db.settings.projectStatusSheetUrl = loc.canonicalUrl;
-        }
-        addAuditLog(
-          db,
-          user,
-          'บันทึกลิงก์ Google Sheet สถานะโครงการ',
-          db.settings.projectStatusSheetUrl
-            ? `บันทึกลิงก์ Google Sheet: ${db.settings.projectStatusSheetUrl}`
-            : 'ล้างลิงก์ Google Sheet สถานะโครงการ',
-          'PROJECT_STATUS_SHEET_LINK'
-        );
-        const googleSynced = await saveDb(db);
-        res.json({
-          success: true,
-          message: db.settings.projectStatusSheetUrl
-            ? 'บันทึกลิงก์ Google Sheet เรียบร้อยแล้ว'
-            : 'ล้างลิงก์ Google Sheet เรียบร้อยแล้ว',
-          data: {
-            sheetUrl: db.settings.projectStatusSheetUrl || '',
-            syncedAt: db.settings.projectStatusSheetSyncedAt || '',
-            items: sortStatuses(db.projectStatuses),
-            googleSynced,
-          },
-        });
-      } catch (err) {
-        res.status(400).json({
-          success: false,
-          message: err instanceof Error ? err.message : 'รูปแบบลิงก์ Google Sheet ไม่ถูกต้อง',
-        });
-      }
+    if (!rawCsvText.trim()) {
+      res.status(400).json({ success: false, message: 'กรุณาเลือกไฟล์ CSV ที่ต้องการนำเข้า' });
       return;
     }
 
     try {
-      let csvText = rawCsvText;
-      let canonicalUrl = db.settings.projectStatusSheetUrl || '';
-
-      if (!csvText.trim()) {
-        const targetUrl = rawSheetUrl || canonicalUrl;
-        if (!targetUrl) {
-          res.status(400).json({ success: false, message: 'กรุณาวางลิงก์ Google Sheet ก่อนเชื่อมต่อข้อมูล' });
-          return;
-        }
-        let saToken: string | undefined;
-        if (getServerGoogleSyncMode() === 'service-account') {
-          saToken = await getServiceAccountAccessToken().catch(() => undefined);
-        }
-        const fetched = await fetchCsvFromGoogleSheetUrl(targetUrl, saToken);
-        csvText = fetched.csvText;
-        canonicalUrl = fetched.location.canonicalUrl;
-      } else if (rawSheetUrl) {
-        canonicalUrl = parseGoogleSheetLocation(rawSheetUrl).canonicalUrl;
-      }
-
-      const parsed = parseProjectStatusCsv(csvText, {
+      const parsed = parseProjectStatusCsv(rawCsvText, {
         fiscalYear,
         actorUserId: user.userId,
       });
@@ -405,40 +330,30 @@ projectStatusesRouter.post(
         }
       }
 
-      if (canonicalUrl) {
-        db.settings.projectStatusSheetUrl = canonicalUrl;
-      }
-      db.settings.projectStatusSheetSyncedAt = now;
-
       addAuditLog(
         db,
         user,
-        'เชื่อมต่อข้อมูล Google Sheet สถานะโครงการ',
-        `นำเข้า/อัปเดตสถานะโครงการจากลิงก์ Google Sheet (เพิ่ม ${addedCount}, อัปเดต ${updatedCount}, กิจกรรมย่อย ${parsed.subActivityCount} รายการ)`,
-        'PROJECT_STATUS_SHEET_SYNC'
+        'นำเข้าไฟล์ CSV สถานะโครงการ',
+        `นำเข้า/อัปเดตสถานะโครงการจากไฟล์ CSV (เพิ่ม ${addedCount}, อัปเดต ${updatedCount}, กิจกรรมย่อย ${parsed.subActivityCount} รายการ)`,
+        'PROJECT_STATUS_CSV_IMPORT'
       );
-      const googleSynced = await saveDb(db);
+      await saveDb(db);
 
       res.json({
         success: true,
-        message: googleSynced
-          ? `เชื่อมต่อและนำเข้าข้อมูลสำเร็จ (${parsed.records.length} โครงการ / ${parsed.subActivityCount} กิจกรรมย่อย) และบันทึกลงระบบแล้ว`
-          : `นำเข้าข้อมูลสำเร็จ (${parsed.records.length} โครงการ / ${parsed.subActivityCount} กิจกรรมย่อย) แต่ซิงก์ฐานข้อมูล Google Sheet ชั่วคราวไม่สำเร็จ`,
+        message: `นำเข้าข้อมูลสำเร็จ (${parsed.records.length} โครงการ / ${parsed.subActivityCount} กิจกรรมย่อย)`,
         data: {
           addedCount,
           updatedCount,
           subActivityCount: parsed.subActivityCount,
           totalImported: parsed.records.length,
-          sheetUrl: db.settings.projectStatusSheetUrl || '',
-          syncedAt: db.settings.projectStatusSheetSyncedAt || now,
           items: sortStatuses(db.projectStatuses),
-          googleSynced,
         },
       });
     } catch (err) {
       res.status(400).json({
         success: false,
-        message: err instanceof Error ? err.message : 'ไม่สามารถดึงข้อมูลจาก Google Sheet ได้',
+        message: err instanceof Error ? err.message : 'ไม่สามารถอ่านข้อมูลจากไฟล์ CSV ได้',
       });
     }
   }
@@ -678,15 +593,12 @@ projectStatusesRouter.post(
       item.statusId
     );
 
-    const googleSynced = await saveDb(db);
+    await saveDb(db);
     res.json({
       success: true,
-      message: googleSynced
-        ? 'อัปเดตสถานะโครงการและซิงก์ข้อมูลลง Google Sheet สำเร็จ'
-        : 'อัปเดตสถานะโครงการลงระบบเรียบร้อยแล้ว',
+      message: 'อัปเดตสถานะโครงการลงระบบเรียบร้อยแล้ว',
       data: {
         item,
-        googleSynced,
       },
     });
   }

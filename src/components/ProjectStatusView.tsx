@@ -6,9 +6,7 @@ import {
   ClipboardCheck,
   Download,
   Edit3,
-  ExternalLink,
   FolderSync,
-  Link2,
   ListTree,
   Plus,
   Printer,
@@ -270,23 +268,12 @@ export function ProjectStatusView({
   const [externalModalOpen, setExternalModalOpen] = useState(false);
   const [externalTarget, setExternalTarget] = useState<ExternalUpdateTargetSelection | null>(null);
 
-  // Google Sheet Link Connection
-  const [sheetLinkInput, setSheetLinkInput] = useState(() => settings.projectStatusSheetUrl || '');
-  const [sheetSyncedAt, setSheetSyncedAt] = useState(() => settings.projectStatusSheetSyncedAt || '');
+  // Local CSV Import Options
   const [sheetImportMode, setSheetImportMode] = useState<'merge' | 'replace'>('merge');
   const [sheetFiscalYear, setSheetFiscalYear] = useState(
     () => (settings.defaultFiscalYear || '2570').replace(/^พ\.ศ\.\s*/i, '').trim() || '2570'
   );
-  const [connectingSheet, setConnectingSheet] = useState(false);
-
-  useEffect(() => {
-    if (settings.projectStatusSheetUrl !== undefined) {
-      setSheetLinkInput((prev) => prev || settings.projectStatusSheetUrl || '');
-    }
-    if (settings.projectStatusSheetSyncedAt !== undefined) {
-      setSheetSyncedAt(settings.projectStatusSheetSyncedAt || '');
-    }
-  }, [settings.projectStatusSheetUrl, settings.projectStatusSheetSyncedAt]);
+  const [importingCsv, setImportingCsv] = useState(false);
 
   const cachedProjects = getCachedApiData<ProjectRecord[]>('/api/projects');
   const cachedActivities = getCachedApiData<ActivityRecord[]>('/api/activities');
@@ -781,7 +768,7 @@ export function ProjectStatusView({
         'success',
         editingItem ? 'อัปเดตสถานะโครงการสำเร็จ' : 'เพิ่มรายการสถานะโครงการสำเร็จ',
         sanitizedSubActivities.length > 0
-          ? `บันทึกรวมรายกิจกรรมย่อย ${sanitizedSubActivities.length} รายการ และซิงก์ Google Sheet แล้ว`
+          ? `บันทึกรวมรายกิจกรรมย่อย ${sanitizedSubActivities.length} รายการเรียบร้อยแล้ว`
           : undefined
       );
       setFormOpen(false);
@@ -884,7 +871,6 @@ export function ProjectStatusView({
         addedCount: number;
         updatedSubCount?: number;
         items: ProjectStatusRecord[];
-        googleSynced?: boolean;
       }>(
         '/api/project-statuses/import-projects',
         {
@@ -901,13 +887,7 @@ export function ProjectStatusView({
           setCachedApiData('/api/project-statuses', res.data.items);
           patchStartupSnapshot({ projectStatuses: res.data.items });
           if (res.data.addedCount > 0 || (res.data.updatedSubCount || 0) > 0) {
-            if (res.data.googleSynced === false) {
-              notify('warning', 'ดึงข้อมูลสำเร็จ (รอซิงก์ Google Sheet)', res.message);
-            } else {
-              notify('success', 'ดึงข้อมูลและบันทึกลง Google Sheet สำเร็จ', res.message);
-            }
-          } else if (res.data.googleSynced === false) {
-            notify('warning', 'ซิงก์ Google Sheet ไม่สำเร็จ', res.message);
+            notify('success', 'ดึงข้อมูลจากทะเบียนโครงการสำเร็จ', res.message);
           } else {
             notify('info', 'ข้อมูลเป็นปัจจุบันแล้ว', res.message);
           }
@@ -919,68 +899,37 @@ export function ProjectStatusView({
     });
   };
 
-  const handleConnectSheet = (options?: { saveOnly?: boolean; csvText?: string }) => {
-    const trimmedUrl = sheetLinkInput.trim();
-    if (!options?.csvText && !trimmedUrl && !options?.saveOnly) {
-      notify('warning', 'กรุณาวางลิงก์ Google Sheet', 'ระบุลิงก์ Google Sheet ที่ต้องการเชื่อมต่อข้อมูล');
-      return;
-    }
+  const handleImportCsvText = (csvText: string) => {
     runProtected(() => {
-      setConnectingSheet(true);
+      setImportingCsv(true);
       void apiFetch<{
         addedCount?: number;
         updatedCount?: number;
         subActivityCount?: number;
         totalImported?: number;
-        sheetUrl?: string;
-        syncedAt?: string;
         items: ProjectStatusRecord[];
-        googleSynced?: boolean;
-      }>('/api/project-statuses/connect-sheet', {
+      }>('/api/project-statuses/import-csv', {
         method: 'POST',
         body: JSON.stringify({
-          sheetUrl: trimmedUrl,
           fiscalYear: sheetFiscalYear,
           mode: sheetImportMode,
-          saveOnly: Boolean(options?.saveOnly),
-          csvText: options?.csvText,
+          csvText,
         }),
       })
         .then((res) => {
           if (!res.success || !res.data) {
-            notify('error', 'เชื่อมต่อ Google Sheet ไม่สำเร็จ', res.message);
+            notify('error', 'นำเข้าไฟล์ CSV ไม่สำเร็จ', res.message);
             return;
-          }
-          if (res.data.sheetUrl !== undefined) {
-            setSheetLinkInput(res.data.sheetUrl);
-          }
-          if (res.data.syncedAt !== undefined) {
-            setSheetSyncedAt(res.data.syncedAt);
           }
           setItems(res.data.items);
           setCachedApiData('/api/project-statuses', res.data.items);
-          patchStartupSnapshot({
-            projectStatuses: res.data.items,
-            settings: {
-              ...settings,
-              projectStatusSheetUrl: res.data.sheetUrl ?? trimmedUrl,
-              projectStatusSheetSyncedAt: res.data.syncedAt ?? sheetSyncedAt,
-            },
-          });
-          if (res.data.googleSynced === false) {
-            notify('warning', 'นำเข้าข้อมูลแล้ว (รอซิงก์ฐานข้อมูล Google Sheet)', res.message);
-          } else {
-            notify(
-              'success',
-              options?.saveOnly ? 'บันทึกลิงก์ Google Sheet สำเร็จ' : 'เชื่อมต่อและดึงข้อมูลสำเร็จ',
-              res.message
-            );
-          }
+          patchStartupSnapshot({ projectStatuses: res.data.items });
+          notify('success', 'นำเข้าข้อมูลจากไฟล์ CSV สำเร็จ', res.message);
         })
         .catch(() => {
-          notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อกับลิงก์ Google Sheet ได้');
+          notify('error', 'เกิดข้อผิดพลาด', 'ไม่สามารถนำเข้าข้อมูลจากไฟล์ CSV ได้');
         })
-        .finally(() => setConnectingSheet(false));
+        .finally(() => setImportingCsv(false));
     });
   };
 
@@ -995,7 +944,7 @@ export function ProjectStatusView({
         notify('warning', 'ไฟล์ว่างเปล่า', 'ไม่พบข้อมูลในไฟล์ CSV ที่เลือก');
         return;
       }
-      handleConnectSheet({ csvText: text });
+      handleImportCsvText(text);
     };
     reader.onerror = () => {
       notify('error', 'อ่านไฟล์ไม่สำเร็จ', 'ไม่สามารถอ่านไฟล์ CSV ได้');
@@ -1188,114 +1137,61 @@ export function ProjectStatusView({
           </div>
         </div>
 
-        {/* Google Sheet URL Connector */}
-        <div className="pastel-card p-4 space-y-3 border border-[#DFD9C8]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-[#EAF4EE] text-[#1E7E62] flex items-center justify-center shrink-0">
-                <Link2 className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="font-mitr font-medium text-sm text-[#1C2B4F]">
-                  เชื่อมต่อลิงก์ Google Sheet สำหรับสถานะโครงการ
-                </h3>
-                <p className="text-[11px] text-[#515D7D]">
-                  วางลิงก์ Google Sheet (แชร์แบบ &ldquo;ทุกคนที่มีลิงก์ดูได้&rdquo; หรือเผยแพร่เป็น CSV) เพื่อดึงข้อมูลโครงการและรายกิจกรรมย่อยเข้ามาบันทึกอัตโนมัติ
-                </p>
-              </div>
+        {/* Local CSV Importer */}
+        <div className="pastel-card p-4 border border-[#DFD9C8] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#EAF4EE] text-[#1E7E62] flex items-center justify-center shrink-0">
+              <Upload className="w-4 h-4" />
             </div>
-            {sheetSyncedAt && (
-              <span className="text-[11px] text-[#515D7D] tabular-nums">
-                เชื่อมต่อล่าสุด: {formatThaiDateTime(sheetSyncedAt)}
-              </span>
-            )}
+            <div>
+              <h3 className="font-mitr font-medium text-sm text-[#1C2B4F]">
+                นำเข้าข้อมูลสถานะโครงการจากไฟล์ CSV
+              </h3>
+              <p className="text-[11px] text-[#515D7D]">
+                นำเข้าข้อมูลโครงการและรายกิจกรรมย่อยจากไฟล์ CSV เข้าสู่ฐานข้อมูลระบบโดยตรง
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
-            <div className="relative flex-1 min-w-0">
-              <Link2 className="w-4 h-4 text-[#515D7D] absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={sheetFiscalYear}
+              onChange={(e) => setSheetFiscalYear(e.target.value)}
+              aria-label="ปีงบประมาณสำหรับนำเข้าจากไฟล์ CSV"
+              className="px-2.5 py-2 rounded-xl border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
+            >
+              {Array.from(new Set(['2568', '2569', '2570', sheetFiscalYear])).map((fy) => (
+                <option key={fy} value={fy}>
+                  ปี {fy}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sheetImportMode}
+              onChange={(e) => setSheetImportMode(e.target.value as 'merge' | 'replace')}
+              aria-label="รูปแบบการนำเข้าข้อมูล"
+              className="px-2.5 py-2 rounded-xl border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
+            >
+              <option value="merge">เพิ่มใหม่ / อัปเดตที่ชื่อตรงกัน</option>
+              <option value="replace">แทนที่รายการทั้งหมด</option>
+            </select>
+
+            <label
+              className={`btn-pastel btn-primary px-3.5 py-2 text-xs sm:text-sm cursor-pointer ${
+                importingCsv ? 'opacity-60 pointer-events-none' : ''
+              }`}
+              title="เลือกไฟล์ CSV เพื่อนำเข้าข้อมูลสถานะโครงการ"
+            >
+              <Upload className="w-4 h-4 btn-icon" />
+              <span>{importingCsv ? 'กำลังนำเข้า...' : 'เลือกไฟล์ CSV นำเข้า'}</span>
               <input
-                type="url"
-                value={sheetLinkInput}
-                onChange={(e) => setSheetLinkInput(e.target.value)}
-                placeholder="วางลิงก์ Google Sheet เช่น https://docs.google.com/spreadsheets/d/.../edit#gid=..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DFD9C8] bg-[#FAF8F2] text-xs sm:text-sm text-[#1C2B4F] focus:outline-none focus:border-[#1E7E62]"
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleUploadCsvFile}
+                className="hidden"
               />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={sheetFiscalYear}
-                onChange={(e) => setSheetFiscalYear(e.target.value)}
-                aria-label="ปีงบประมาณสำหรับนำเข้าจาก Google Sheet"
-                className="px-2.5 py-2 rounded-xl border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
-              >
-                {Array.from(new Set(['2568', '2569', '2570', sheetFiscalYear])).map((fy) => (
-                  <option key={fy} value={fy}>
-                    ปี {fy}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={sheetImportMode}
-                onChange={(e) => setSheetImportMode(e.target.value as 'merge' | 'replace')}
-                aria-label="รูปแบบการนำเข้าข้อมูล"
-                className="px-2.5 py-2 rounded-xl border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
-              >
-                <option value="merge">เพิ่มใหม่ / อัปเดตที่ชื่อตรงกัน</option>
-                <option value="replace">แทนที่รายการด้วยข้อมูลจากชีต</option>
-              </select>
-
-              <button
-                type="button"
-                onClick={() => handleConnectSheet()}
-                disabled={connectingSheet}
-                className="btn-pastel btn-primary px-3.5 py-2 text-xs sm:text-sm"
-              >
-                <FolderSync className={`w-4 h-4 btn-icon ${connectingSheet ? 'animate-spin' : ''}`} />
-                <span>{connectingSheet ? 'กำลังดึงข้อมูล...' : 'เชื่อมต่อและดึงข้อมูล'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleConnectSheet({ saveOnly: true })}
-                disabled={connectingSheet}
-                className="btn-pastel btn-secondary px-3 py-2 text-xs"
-                title="บันทึกลิงก์ Google Sheet เก็บไว้โดยยังไม่นำเข้าข้อมูล"
-              >
-                บันทึกลิงก์
-              </button>
-
-              <label
-                className={`btn-pastel btn-secondary px-3 py-2 text-xs cursor-pointer ${
-                  connectingSheet ? 'opacity-60 pointer-events-none' : ''
-                }`}
-                title="อัปโหลดไฟล์ CSV ที่ส่งออกจาก Google Sheet โดยตรง"
-              >
-                <Upload className="w-3.5 h-3.5 btn-icon" />
-                <span>นำเข้าไฟล์ CSV</span>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={handleUploadCsvFile}
-                  className="hidden"
-                />
-              </label>
-
-              {sheetLinkInput.trim().startsWith('https://') && (
-                <a
-                  href={sheetLinkInput.trim()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-pastel btn-secondary px-3 py-2 text-xs"
-                  title="เปิดไฟล์ Google Sheet ในแท็บใหม่"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 btn-icon" />
-                  <span>เปิดชีต</span>
-                </a>
-              )}
-            </div>
+            </label>
           </div>
         </div>
 
@@ -2593,7 +2489,6 @@ export function ProjectStatusView({
         onClose={() => setExternalModalOpen(false)}
         items={items}
         initialTarget={externalTarget}
-        settings={settings}
         notify={notify}
         onUpdated={async (updatedItem) => {
           setItems((prev) => {

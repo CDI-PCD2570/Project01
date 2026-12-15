@@ -14,7 +14,7 @@ import {
   sanitizeUser,
   toPublicSettings,
 } from '../domain.ts';
-import { saveDb } from '../googleSync.ts';
+import { saveDb } from '../persistence.ts';
 import { optionalAuth, requireAdmin } from '../middleware.ts';
 import { broadcastRealtimeUpdate, sendCachedJson, warmStartupCache } from '../realtime.ts';
 import type { AuthenticatedRequest, InternalUser } from '../types.ts';
@@ -384,24 +384,6 @@ coreRouter.put('/settings', requireAdmin, async (req: AuthenticatedRequest, res:
   db.settings.executiveName = String(b.executiveName || '').trim();
   db.settings.defaultFiscalYear = String(b.defaultFiscalYear || db.settings.defaultFiscalYear).trim();
   db.settings.footerText = String(b.footerText || '').trim();
-  if (b.externalUpdateWebAppUrl !== undefined) {
-    const rawWebAppUrl = String(b.externalUpdateWebAppUrl || '').trim();
-    if (!rawWebAppUrl) {
-      db.settings.externalUpdateWebAppUrl = '';
-    } else {
-      try {
-        const parsedUrl = new URL(rawWebAppUrl);
-        if (
-          parsedUrl.protocol === 'https:' &&
-          (parsedUrl.hostname === 'script.google.com' || parsedUrl.hostname === 'script.googleusercontent.com')
-        ) {
-          db.settings.externalUpdateWebAppUrl = rawWebAppUrl;
-        }
-      } catch {
-        // ignore invalid external web app url
-      }
-    }
-  }
 
   if (Array.isArray(b.fiscalYears)) {
     db.settings.fiscalYears = b.fiscalYears.map((v: unknown) => String(v).trim()).filter(Boolean);

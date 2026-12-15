@@ -29,17 +29,6 @@ export interface PublicSettings {
   hasAdminPassword: boolean;
   needsAdminSetup: boolean;
   isEphemeralServerless?: boolean;
-  googleSheetId?: string;
-  googleSheetUrl?: string;
-  googleDriveFolderId?: string;
-  googleDriveFolderUrl?: string;
-  googleLastSyncedAt?: string;
-  googleSyncMode?: 'apps-script' | 'service-account' | 'unconfigured';
-  googleConfigured?: boolean;
-  googleDisconnected?: boolean;
-  projectStatusSheetUrl?: string;
-  projectStatusSheetSyncedAt?: string;
-  externalUpdateWebAppUrl?: string;
   updatedAt: string;
 }
 
@@ -207,9 +196,6 @@ export interface FileRecord {
   category: 'document' | 'image' | 'expense' | 'progress' | 'report' | 'branding';
   uploadedBy: string;
   uploadedByName: string;
-  driveFileId?: string;
-  driveWebViewLink?: string;
-  driveFolderId?: string;
   createdAt: string;
 }
 

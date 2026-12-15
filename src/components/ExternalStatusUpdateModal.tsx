@@ -10,7 +10,6 @@ import {
   EyeOff,
   FileText,
   KeyRound,
-  Link2,
   Loader2,
   ShieldCheck,
   X,
@@ -20,7 +19,6 @@ import type {
   ProjectStatusApproval,
   ProjectStatusRecord,
   ProjectStatusSubActivity,
-  PublicSettings,
 } from '../types';
 
 export type ExternalApprovalOption =
@@ -64,8 +62,6 @@ const CHECKLIST_ITEMS: {
     description: 'บันทึกผลและหลักฐานลงระบบ BPM เรียบร้อยแล้ว',
   },
 ];
-
-const WEB_APP_URL_STORAGE_KEY = 'pms:external-gas-webapp-url';
 
 function mapInternalApprovalToExternal(status?: ProjectStatusApproval): ExternalApprovalOption {
   if (status === 'อนุมัติแล้ว') return 'อนุมัติดำเนินงานแล้ว';
@@ -120,20 +116,6 @@ function isValidThaiShortDateInput(raw: string): boolean {
   return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
 }
 
-function isValidGoogleWebAppUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'script.google.com' || parsed.hostname === 'script.googleusercontent.com')
-    );
-  } catch {
-    return false;
-  }
-}
-
 export interface ExternalUpdateTargetSelection {
   statusId: string;
   subActivityId?: string;
@@ -144,7 +126,6 @@ interface ExternalStatusUpdateModalProps {
   onClose: () => void;
   items: ProjectStatusRecord[];
   initialTarget: ExternalUpdateTargetSelection | null;
-  settings: PublicSettings;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
   onUpdated: (updatedItem: ProjectStatusRecord) => Promise<void> | void;
 }
@@ -154,7 +135,6 @@ export function ExternalStatusUpdateModal({
   onClose,
   items,
   initialTarget,
-  settings,
   notify,
   onUpdated,
 }: ExternalStatusUpdateModalProps) {
@@ -207,8 +187,6 @@ export function ExternalStatusUpdateModal({
   const [recordedInBpm, setRecordedInBpm] = useState(false);
   const [notes, setNotes] = useState('');
 
-  const [showWebAppConfig, setShowWebAppConfig] = useState(false);
-  const [webAppUrl, setWebAppUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -216,16 +194,6 @@ export function ExternalStatusUpdateModal({
     if (!open) return;
     setErrorMsg('');
     setPasscode('');
-
-    let savedUrl = settings.externalUpdateWebAppUrl || '';
-    if (!savedUrl && typeof window !== 'undefined') {
-      try {
-        savedUrl = window.localStorage.getItem(WEB_APP_URL_STORAGE_KEY) || '';
-      } catch {
-        savedUrl = '';
-      }
-    }
-    setWebAppUrl(savedUrl);
 
     if (initialTarget?.statusId) {
       const key = initialTarget.subActivityId
@@ -242,7 +210,7 @@ export function ExternalStatusUpdateModal({
     } else {
       setSelectedValue('');
     }
-  }, [open, initialTarget, targetOptions, settings.externalUpdateWebAppUrl]);
+  }, [open, initialTarget, targetOptions]);
 
   const activeTarget = useMemo(
     () => targetOptions.find((o) => o.value === selectedValue) || null,
@@ -376,24 +344,6 @@ export function ExternalStatusUpdateModal({
       return;
     }
 
-    const trimmedWebAppUrl = webAppUrl.trim();
-    if (trimmedWebAppUrl && !isValidGoogleWebAppUrl(trimmedWebAppUrl)) {
-      setErrorMsg('Web App URL ต้องขึ้นต้นด้วย https://script.google.com/ เท่านั้น');
-      return;
-    }
-
-    if (typeof window !== 'undefined') {
-      try {
-        if (trimmedWebAppUrl) {
-          window.localStorage.setItem(WEB_APP_URL_STORAGE_KEY, trimmedWebAppUrl);
-        } else {
-          window.localStorage.removeItem(WEB_APP_URL_STORAGE_KEY);
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-
     const payload = {
       action: 'externalStatusUpdate',
       statusId: activeTarget.statusId,
@@ -418,7 +368,6 @@ export function ExternalStatusUpdateModal({
 
     setSubmitting(true);
     try {
-      // Primary POST using Content-Type: text/plain;charset=utf-8 to avoid CORS preflight
       const resp = await fetch('/api/project-statuses/external-update', {
         method: 'POST',
         headers: {
@@ -430,7 +379,7 @@ export function ExternalStatusUpdateModal({
       const json = (await resp.json().catch(() => null)) as {
         success?: boolean;
         message?: string;
-        data?: { item?: ProjectStatusRecord; googleSynced?: boolean };
+        data?: { item?: ProjectStatusRecord };
       } | null;
 
       if (!resp.ok || !json?.success || !json.data?.item) {
@@ -440,38 +389,11 @@ export function ExternalStatusUpdateModal({
         return;
       }
 
-      // Optional external Google Apps Script Web App POST (text/plain avoids CORS OPTIONS preflight)
-      let externalGasNote = '';
-      if (trimmedWebAppUrl) {
-        try {
-          const gasResp = await fetch(trimmedWebAppUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'text/plain;charset=utf-8',
-            },
-            body: JSON.stringify(payload),
-          });
-          const gasJson = (await gasResp.json().catch(() => null)) as {
-            success?: boolean;
-            message?: string;
-          } | null;
-          if (gasJson && gasJson.success === false) {
-            externalGasNote = gasJson.message
-              ? ` (หมายเหตุ Web App ภายนอก: ${gasJson.message})`
-              : ' (บันทึกในระบบหลักแล้ว แต่ Web App ภายนอกไม่พบแถวที่ตรงกัน)';
-          } else {
-            externalGasNote = ' และส่งข้อมูลไปยัง Web App URL ภายนอกแล้ว';
-          }
-        } catch {
-          externalGasNote = ' (บันทึกในระบบหลักแล้ว แต่ไม่สามารถติดต่อ Web App URL ภายนอกได้)';
-        }
-      }
-
       await onUpdated(json.data.item);
       notify(
         'success',
         'อัปเดตสถานะโครงการสำเร็จ',
-        `${json.message || 'บันทึกข้อมูลคอลัมน์ X–AG เรียบร้อยแล้ว'}${externalGasNote}`
+        json.message || 'บันทึกข้อมูลสถานะโครงการเรียบร้อยแล้ว'
       );
       onClose();
     } catch {
@@ -513,7 +435,7 @@ export function ExternalStatusUpdateModal({
                   </span>
                 </div>
                 <p className="text-xs text-blue-100 mt-1">
-                  บันทึกข้อมูลความคืบหน้าและสถานะการเบิกจ่าย (Google Sheets คอลัมน์ X – AG) พร้อมอัปเดตตารางทันที
+                  บันทึกข้อมูลความคืบหน้าและสถานะการเบิกจ่าย พร้อมอัปเดตตารางทันที
                 </p>
               </div>
             </div>
@@ -835,37 +757,6 @@ export function ExternalStatusUpdateModal({
               placeholder="บันทึกรายละเอียดความคืบหน้า เอกสารอ้างอิง การส่งคืนเงิน หรือปัญหาอุปสรรค..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-[#1E3A8A]/20 bg-[#FAF8F5] text-sm text-[#1E3A8A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
             />
-          </div>
-
-          {/* Optional External Google Apps Script Web App URL */}
-          <div className="rounded-2xl bg-white/75 border border-[#1E3A8A]/12 px-4 py-3">
-            <button
-              type="button"
-              onClick={() => setShowWebAppConfig((prev) => !prev)}
-              className="w-full flex items-center justify-between gap-2 text-xs font-medium text-[#475569] hover:text-[#1E3A8A] cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>ตั้งค่า Google Apps Script Web App URL เพิ่มเติม (ถ้ามี)</span>
-              </span>
-              <span className="text-[11px] text-[#2563EB]">
-                {showWebAppConfig ? 'ซ่อน' : webAppUrl ? 'ตั้งค่าไว้แล้ว' : 'ใช้ระบบหลักอัตโนมัติ'}
-              </span>
-            </button>
-            {showWebAppConfig && (
-              <div className="mt-2.5 space-y-1.5">
-                <input
-                  type="url"
-                  value={webAppUrl}
-                  onChange={(e) => setWebAppUrl(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec (เว้นว่างเพื่อใช้ฐานข้อมูลและชีตหลักของระบบ)"
-                  className="w-full px-3 py-2 rounded-xl border border-[#1E3A8A]/20 bg-[#FAF8F5] text-xs text-[#1E3A8A] focus:outline-none focus:border-[#2563EB]"
-                />
-                <p className="text-[11px] text-[#64748B]">
-                  ระบบจะส่งคำขอแบบ POST (Content-Type: text/plain;charset=utf-8) ไปยังฐานข้อมูลและ Google Sheet หลักทันที และหากระบุ Web App URL ด้านบน ระบบจะส่งต่อไปยังลิงก์ดังกล่าวด้วยโดยไม่ติด CORS Preflight
-                </p>
-              </div>
-            )}
           </div>
 
           {/* Action Footer */}

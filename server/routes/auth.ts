@@ -8,7 +8,7 @@ import {
 } from '../config.ts';
 import { loadDb, persistSessions, revokedTokens, sessionStore } from '../db.ts';
 import { addAuditLog, getDbRevision, sanitizeUser, toPublicSettings, verifyAdminPasswordAsync } from '../domain.ts';
-import { resolveFileBuffer, saveDb } from '../googleSync.ts';
+import { resolveFileBuffer, saveDb } from '../persistence.ts';
 import { optionalAuth, requireAuth, unlockAttemptTracker } from '../middleware.ts';
 import { sendCachedJson } from '../realtime.ts';
 import type { AuthenticatedRequest } from '../types.ts';
