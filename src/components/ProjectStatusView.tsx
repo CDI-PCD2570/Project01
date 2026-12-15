@@ -404,6 +404,8 @@ export function ProjectStatusView({
     let refundRemainingCount = 0;
     let refundBudgetCount = 0;
     let bpmCount = 0;
+    let totalSubActivities = 0;
+    let completedSubActivities = 0;
 
     for (const r of filteredItems) {
       totalBudget += Number(r.budget || 0);
@@ -423,6 +425,13 @@ export function ProjectStatusView({
       if (r.refundRemaining) refundRemainingCount += 1;
       if (r.refundBudget) refundBudgetCount += 1;
       if (r.recordedInBpm) bpmCount += 1;
+
+      if (Array.isArray(r.subActivities)) {
+        totalSubActivities += r.subActivities.length;
+        for (const sub of r.subActivities) {
+          if (sub.isCompleted) completedSubActivities += 1;
+        }
+      }
     }
 
     return {
@@ -443,6 +452,8 @@ export function ProjectStatusView({
       refundRemainingCount,
       refundBudgetCount,
       bpmCount,
+      totalSubActivities,
+      completedSubActivities,
     };
   }, [filteredItems]);
 
@@ -2471,9 +2482,9 @@ export function ProjectStatusView({
 
       {/* Official Government A4 Summary Print Sheet */}
       <div className="hidden print:block">
-        <div className="print-only-sheet font-sarabun text-[11.5px] leading-[1.45] text-[#111]">
+        <div className="print-only-sheet font-sarabun text-[12px] leading-[1.5] text-[#111]">
           {/* Letterhead */}
-          <div className="print-keep-together flex items-start gap-3 border-b-2 border-[#1C2B4F] pb-3 mb-4">
+          <div className="print-keep-together flex items-start gap-3 border-b-2 border-[#1C2B4F] pb-3 mb-3.5">
             {settings.logoUrl && (
               <TransparentLogo
                 src={settings.logoUrl}
@@ -2495,9 +2506,9 @@ export function ProjectStatusView({
             </div>
           </div>
 
-          <div className="print-keep-together text-center mb-4">
+          <div className="print-keep-together text-center mb-3.5">
             <h3 className="font-mitr font-semibold text-[15px] text-[#111]">
-              รายงานสรุปสถานะการดำเนินงานโครงการ แผนงานงบประมาณ และระบบ BPM
+              รายงานสรุปสถานะการดำเนินงานโครงการ กิจกรรมย่อย และระบบ BPM
             </h3>
             <p className="text-[11px] text-[#333] mt-0.5">
               ไตรมาส: {filterQuarter ? `ไตรมาสที่ ${filterQuarter.slice(1)}` : 'ทั้งหมด (Q1–Q4)'} ·
@@ -2507,46 +2518,49 @@ export function ProjectStatusView({
           </div>
 
           {/* Section 1: Summary Metrics */}
-          <div className="mb-4 print-keep-together">
+          <div className="mb-3.5 print-keep-together">
             <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
               1. สรุปภาพรวมสถานะโครงการและงบประมาณ
             </h4>
-            <table className="w-full print-table-fixed border-collapse border border-[#777] text-[11px] tabular-nums">
+            <table className="w-full print-table-comfortable border-collapse border border-[#777] tabular-nums">
               <colgroup>
-                <col style={{ width: '24%' }} />
-                <col style={{ width: '26%' }} />
-                <col style={{ width: '24%' }} />
-                <col style={{ width: '26%' }} />
+                <col style={{ width: '23%' }} />
+                <col style={{ width: '27%' }} />
+                <col style={{ width: '23%' }} />
+                <col style={{ width: '27%' }} />
               </colgroup>
               <tbody>
                 <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">จำนวนโครงการ / กิจกรรม</td>
-                  <td className="border border-[#777] print-nowrap">{formatNumber(metrics.totalItems)} รายการ</td>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">งบประมาณรวมทั้งหมด</td>
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">จำนวนโครงการ / กิจกรรมย่อย</td>
+                  <td className="border border-[#777]">
+                    {formatNumber(metrics.totalItems)} โครงการ ({formatNumber(metrics.totalSubActivities)} กิจกรรมย่อย)
+                  </td>
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">งบประมาณรวมทั้งหมด</td>
                   <td className="border border-[#777] text-right font-semibold print-nowrap">
                     {formatCurrency(metrics.totalBudget)} บาท
                   </td>
                 </tr>
                 <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">สถานะอนุมัติดำเนินงาน</td>
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">สถานะอนุมัติดำเนินงาน</td>
                   <td className="border border-[#777]">
                     อนุมัติแล้ว {metrics.approvedCount} · รออนุมัติ {metrics.pendingApprovalCount} · ยังไม่ขอ{' '}
                     {metrics.notRequestedCount}
                   </td>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">ขั้นตอนการดำเนินงาน</td>
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">ความคืบหน้าการดำเนินงาน</td>
                   <td className="border border-[#777]">
-                    ยืมเงิน {metrics.loanCount} · จัดซื้อ/จ้าง {metrics.procurementCount} · จ้างฯ {metrics.hiredCount} ·
-                    ทำแล้ว {metrics.completedCount}
+                    โครงการทำแล้ว {metrics.completedCount}/{metrics.totalItems} · กิจกรรมย่อย{' '}
+                    {metrics.completedSubActivities}/{metrics.totalSubActivities}
                   </td>
                 </tr>
                 <tr>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">การคืนเงิน</td>
-                  <td className="border border-[#777] print-nowrap">
-                    เหลือจ่าย {metrics.refundRemainingCount} · งบประมาณ {metrics.refundBudgetCount} รายการ
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">การเงิน / พัสดุ / คืนเงิน</td>
+                  <td className="border border-[#777]">
+                    ยืมเงิน {metrics.loanCount} · จัดซื้อ/จ้าง {metrics.procurementCount} · จ้างฯ {metrics.hiredCount} · คืนเงิน{' '}
+                    {metrics.refundRemainingCount + metrics.refundBudgetCount}
                   </td>
-                  <td className="border border-[#777] bg-[#F6F6F4] font-semibold">บันทึกผลในระบบ BPM</td>
+                  <td className="border border-[#777] bg-[#F4F5F8] font-semibold">บันทึกผลในระบบ BPM</td>
                   <td className="border border-[#777] print-nowrap">
-                    บันทึกแล้ว {metrics.bpmCount} / {metrics.totalItems} รายการ
+                    บันทึกแล้ว {metrics.bpmCount} / {metrics.totalItems} โครงการ
                   </td>
                 </tr>
               </tbody>
@@ -2554,39 +2568,53 @@ export function ProjectStatusView({
           </div>
 
           {/* Section 2: Breakdown by Quarter & Implementing Unit */}
-          <div className="mb-4 print-keep-together">
+          <div className="mb-3.5 print-keep-together">
             <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
               2. สรุปจำนวนรายการตามไตรมาสและหน่วยดำเนินการ
             </h4>
-            <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums mb-2">
+            <table className="w-full print-table-comfortable border-collapse border border-[#777] tabular-nums mb-2">
+              <colgroup>
+                <col style={{ width: '25%' }} />
+                <col style={{ width: '25%' }} />
+                <col style={{ width: '25%' }} />
+                <col style={{ width: '25%' }} />
+              </colgroup>
               <thead>
                 <tr className="bg-[#EFEFEA]">
-                  <th className="border border-[#777] text-center">ไตรมาสที่ 1</th>
-                  <th className="border border-[#777] text-center">ไตรมาสที่ 2</th>
-                  <th className="border border-[#777] text-center">ไตรมาสที่ 3</th>
-                  <th className="border border-[#777] text-center">ไตรมาสที่ 4</th>
+                  <th className="border border-[#777] text-center">ไตรมาสที่ 1 (ต.ค.–ธ.ค.)</th>
+                  <th className="border border-[#777] text-center">ไตรมาสที่ 2 (ม.ค.–มี.ค.)</th>
+                  <th className="border border-[#777] text-center">ไตรมาสที่ 3 (เม.ย.–มิ.ย.)</th>
+                  <th className="border border-[#777] text-center">ไตรมาสที่ 4 (ก.ค.–ก.ย.)</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td className="border border-[#777] text-center print-nowrap">{metrics.q1Count} รายการ</td>
-                  <td className="border border-[#777] text-center print-nowrap">{metrics.q2Count} รายการ</td>
-                  <td className="border border-[#777] text-center print-nowrap">{metrics.q3Count} รายการ</td>
-                  <td className="border border-[#777] text-center print-nowrap">{metrics.q4Count} รายการ</td>
+                  <td className="border border-[#777] text-center print-nowrap">{metrics.q1Count} โครงการ</td>
+                  <td className="border border-[#777] text-center print-nowrap">{metrics.q2Count} โครงการ</td>
+                  <td className="border border-[#777] text-center print-nowrap">{metrics.q3Count} โครงการ</td>
+                  <td className="border border-[#777] text-center print-nowrap">{metrics.q4Count} โครงการ</td>
                 </tr>
               </tbody>
             </table>
 
             {unitSummaryRows.length > 0 && (
-              <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
+              <table className="w-full print-table-comfortable border-collapse border border-[#777] tabular-nums">
+                <colgroup>
+                  <col style={{ width: '38%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '18%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '11%' }} />
+                </colgroup>
                 <thead>
                   <tr className="bg-[#EFEFEA]">
                     <th className="border border-[#777] text-left">หน่วยดำเนินการ</th>
-                    <th className="border border-[#777] text-center print-nowrap">จำนวนรายการ</th>
+                    <th className="border border-[#777] text-center print-nowrap">โครงการ</th>
                     <th className="border border-[#777] text-right print-nowrap">งบประมาณ (บาท)</th>
                     <th className="border border-[#777] text-center print-nowrap">อนุมัติแล้ว</th>
-                    <th className="border border-[#777] text-center print-nowrap">ดำเนินกิจกรรมแล้ว</th>
-                    <th className="border border-[#777] text-center print-nowrap">บันทึกผล BPM</th>
+                    <th className="border border-[#777] text-center print-nowrap">ทำแล้ว</th>
+                    <th className="border border-[#777] text-center print-nowrap">BPM</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2605,111 +2633,194 @@ export function ProjectStatusView({
             )}
           </div>
 
-          {/* Section 3: Complete Project Status Table formatted cleanly for A4 */}
+          {/* Section 3: Complete Project Status & Sub-Activity Notes Table formatted cleanly for A4 */}
           <div className="mb-5">
             <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
-              3. ตารางรายละเอียดสถานะโครงการ ({formatNumber(filteredItems.length)} รายการ)
+              3. ตารางรายละเอียดสถานะโครงการและกิจกรรมย่อย ({formatNumber(filteredItems.length)} โครงการ
+              {metrics.totalSubActivities > 0 ? ` · ${formatNumber(metrics.totalSubActivities)} กิจกรรมย่อย` : ''})
             </h4>
             {filteredItems.length === 0 ? (
               <p className="text-[11px] text-[#444]">- ไม่มีรายการตามเงื่อนไขที่เลือก -</p>
             ) : (
-              <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
+              <table className="w-full print-table-fixed print-table-comfortable border-collapse border border-[#64748B] tabular-nums">
+                <colgroup>
+                  <col style={{ width: '31%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '9%' }} />
+                  <col style={{ width: '20%' }} />
+                  <col style={{ width: '19%' }} />
+                </colgroup>
                 <thead>
-                  <tr className="bg-[#EFEFEA]">
-                    <th className="border border-[#777] text-left">
-                      แผนงานงบประมาณ / ผลผลิต / โครงการ / กิจกรรม
-                      <span className="block text-[7.5pt] font-normal">(หน่วยดำเนินการ)</span>
+                  <tr className="bg-[#E8EBF0] text-[#111]">
+                    <th className="border border-[#64748B] text-left">
+                      ลำดับ / โครงการ / กิจกรรมย่อย
+                      <span className="block text-[8pt] font-normal text-[#334155]">(หน่วยดำเนินการ)</span>
                     </th>
-                    <th className="border border-[#777] text-center print-nowrap">
+                    <th className="border border-[#64748B] text-center">
                       หน่วยนับ
-                      <span className="block text-[7.5pt] font-normal">/ เป้าหมาย</span>
+                      <span className="block text-[8pt] font-normal text-[#334155]">/ เป้าหมาย</span>
                     </th>
-                    <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
-                    <th className="border border-[#777] text-center print-nowrap">ไตรมาส 1–4</th>
-                    <th className="border border-[#777] text-center print-nowrap">อนุมัติดำเนินงาน</th>
-                    <th className="border border-[#777] text-left print-nowrap">สถานะดำเนินงาน</th>
-                    <th className="border border-[#777] text-left print-nowrap">คืนเงิน / BPM</th>
-                    <th className="border border-[#777] text-left">หมายเหตุ</th>
+                    <th className="border border-[#64748B] text-right">
+                      งบประมาณ
+                      <span className="block text-[8pt] font-normal text-[#334155]">(บาท)</span>
+                    </th>
+                    <th className="border border-[#64748B] text-center">ไตรมาส</th>
+                    <th className="border border-[#64748B] text-left">สถานะอนุมัติ / ดำเนินงาน / BPM</th>
+                    <th className="border border-[#64748B] text-left">หมายเหตุ</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredItems.map((row, idx) => (
-                    <tr key={row.statusId}>
-                      <td className="border border-[#777]">
-                        <span className="block font-semibold">
-                          {row.itemOrder || idx + 1}. {row.planProjectActivity}
-                        </span>
-                        <span className="block text-[7.5pt] text-[#444]">
-                          หน่วยดำเนินการ: {row.implementingUnit || '-'}
-                        </span>
-                        {Array.isArray(row.subActivities) && row.subActivities.length > 0 && (
-                          <div className="mt-1 pl-2 border-l border-[#999] space-y-0.5">
-                            {row.subActivities.map((sub, subIdx) => (
-                              <span key={sub.subActivityId} className="block text-[7pt] text-[#333]">
-                                {row.itemOrder || idx + 1}.{subIdx + 1} {sub.name} ({formatBudgetDisplay(sub.budget)} บ. ·{' '}
-                                {sub.isCompleted ? 'ดำเนินการแล้ว' : 'รอดำเนินการ'})
+                  {filteredItems.map((row, idx) => {
+                    const orderNum = row.itemOrder || idx + 1;
+                    const subs = Array.isArray(row.subActivities) ? row.subActivities : [];
+                    const processTags = [
+                      row.isLoan ? 'ยืมเงิน' : '',
+                      row.isProcurement ? 'จัดซื้อ/จัดจ้าง' : '',
+                      row.isHiredOperation ? 'จ้างดำเนินงาน' : '',
+                    ].filter(Boolean);
+                    const refundTags = [
+                      row.refundRemaining ? 'คืนเหลือจ่าย' : '',
+                      row.refundBudget ? 'คืนงบประมาณ' : '',
+                    ].filter(Boolean);
+
+                    return (
+                      <React.Fragment key={row.statusId}>
+                        <tr className={subs.length > 0 ? 'print-parent-row print-parent-has-subs' : 'print-parent-row'}>
+                          <td className="border border-[#64748B]">
+                            <span className="block font-semibold text-[#111]">
+                              {orderNum}. {row.planProjectActivity}
+                            </span>
+                            <span className="block text-[8.2pt] text-[#334155] mt-0.5">
+                              หน่วยดำเนินการ: {row.implementingUnit || '-'}
+                              {subs.length > 0 ? ` · ${subs.length} กิจกรรมย่อย` : ''}
+                            </span>
+                          </td>
+                          <td className="border border-[#64748B] text-center">
+                            <span className="block">{row.unit || '-'}</span>
+                            {row.target && (
+                              <span className="block text-[8pt] text-[#334155]">เป้า: {row.target}</span>
+                            )}
+                          </td>
+                          <td className="border border-[#64748B] text-right font-semibold print-nowrap">
+                            {formatBudgetDisplay(row.budget)}
+                          </td>
+                          <td className="border border-[#64748B] text-center text-[8.2pt] leading-[1.4]">
+                            <span className="block print-nowrap">
+                              {row.q1 ? '☑' : '☐'} Q1 &nbsp;{row.q2 ? '☑' : '☐'} Q2
+                            </span>
+                            <span className="block print-nowrap">
+                              {row.q3 ? '☑' : '☐'} Q3 &nbsp;{row.q4 ? '☑' : '☐'} Q4
+                            </span>
+                          </td>
+                          <td className="border border-[#64748B] text-[8.2pt] leading-[1.45]">
+                            <span className="block">
+                              อนุมัติ: <strong>{row.approvalStatus}</strong>
+                              {row.approvalDate ? ` (${formatThaiDate(row.approvalDate)})` : ''}
+                            </span>
+                            <span className="block">
+                              {row.isActivityCompleted ? '☑ ดำเนินกิจกรรมแล้ว' : '☐ รอดำเนินการ'} ·{' '}
+                              <span className="font-semibold">{row.recordedInBpm ? '☑ BPM' : '☐ BPM'}</span>
+                            </span>
+                            {processTags.length > 0 && (
+                              <span className="block text-[#334155]">ขั้น: {processTags.join(', ')}</span>
+                            )}
+                            {refundTags.length > 0 && (
+                              <span className="block text-[#334155]">{refundTags.join(', ')}</span>
+                            )}
+                          </td>
+                          <td className="border border-[#64748B] text-[8.5pt] leading-[1.5] text-[#111]">
+                            {row.notes?.trim() ? (
+                              <span className="block whitespace-pre-line">{row.notes.trim()}</span>
+                            ) : (
+                              <span className="text-[#64748B]">-</span>
+                            )}
+                          </td>
+                        </tr>
+
+                        {subs.map((sub, subIdx) => (
+                          <tr key={sub.subActivityId} className="print-sub-row">
+                            <td className="border border-[#94A3B8]">
+                              <div className="pl-3 border-l-2 border-[#64748B]">
+                                <span className="block text-[#111]">
+                                  <span className="font-semibold text-[#1C2B4F]">
+                                    {orderNum}.{subIdx + 1}
+                                  </span>{' '}
+                                  {sub.name}
+                                </span>
+                                {sub.implementingUnit &&
+                                  sub.implementingUnit.trim() !== (row.implementingUnit || '').trim() && (
+                                    <span className="block text-[8pt] text-[#475569]">
+                                      หน่วย: {sub.implementingUnit}
+                                    </span>
+                                  )}
+                              </div>
+                            </td>
+                            <td className="border border-[#94A3B8] text-center">
+                              <span className="block">{sub.unit || row.unit || '-'}</span>
+                              {(sub.target || '') && (
+                                <span className="block text-[8pt] text-[#475569]">เป้า: {sub.target}</span>
+                              )}
+                            </td>
+                            <td className="border border-[#94A3B8] text-right print-nowrap">
+                              {formatBudgetDisplay(sub.budget)}
+                            </td>
+                            <td className="border border-[#94A3B8] text-center text-[8pt] leading-[1.4]">
+                              <span className="block print-nowrap">
+                                {sub.q1 ? '☑' : '☐'} Q1 &nbsp;{sub.q2 ? '☑' : '☐'} Q2
                               </span>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                      <td className="border border-[#777] text-center">
-                        <span className="block print-nowrap">{row.unit || '-'}</span>
-                        <span className="block text-[7.5pt] text-[#333] print-nowrap">{row.target || '-'}</span>
-                      </td>
-                      <td className="border border-[#777] text-right font-semibold print-nowrap">
-                        {formatBudgetDisplay(row.budget)}
-                      </td>
-                      <td className="border border-[#777] text-center text-[7.5pt] leading-[1.35]">
-                        <span className="block print-nowrap">
-                          {row.q1 ? '☑' : '☐'} Q1 &nbsp;{row.q2 ? '☑' : '☐'} Q2
-                        </span>
-                        <span className="block print-nowrap">
-                          {row.q3 ? '☑' : '☐'} Q3 &nbsp;{row.q4 ? '☑' : '☐'} Q4
-                        </span>
-                      </td>
-                      <td className="border border-[#777] text-center">
-                        <span className="block font-semibold print-nowrap">{row.approvalStatus}</span>
-                        <span className="block text-[7.5pt] text-[#444] print-nowrap">
-                          {row.approvalDate ? formatThaiDate(row.approvalDate) : 'ยังไม่ระบุวันที่'}
-                        </span>
-                      </td>
-                      <td className="border border-[#777] text-[7.5pt] leading-[1.35]">
-                        <span className="block print-nowrap">{row.isLoan ? '☑' : '☐'} ยืมเงิน</span>
-                        <span className="block print-nowrap">{row.isProcurement ? '☑' : '☐'} จัดซื้อ/จัดจ้าง</span>
-                        <span className="block print-nowrap">{row.isHiredOperation ? '☑' : '☐'} จ้างดำเนินงาน</span>
-                        <span className="block print-nowrap">{row.isActivityCompleted ? '☑' : '☐'} ดำเนินกิจกรรมแล้ว</span>
-                      </td>
-                      <td className="border border-[#777] text-[7.5pt] leading-[1.35]">
-                        <span className="block print-nowrap">{row.refundRemaining ? '☑' : '☐'} คืน: เหลือจ่าย</span>
-                        <span className="block print-nowrap">{row.refundBudget ? '☑' : '☐'} คืน: งบประมาณ</span>
-                        <span className="block print-nowrap font-semibold">
-                          {row.recordedInBpm ? '☑' : '☐'} บันทึก BPM
-                        </span>
-                      </td>
-                      <td className="border border-[#777] text-[7.5pt] text-[#333]">{row.notes || '-'}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-[#F6F6F4] font-semibold">
-                    <td colSpan={2} className="border border-[#777] text-right">
-                      รวมทั้งหมด ({formatNumber(metrics.totalItems)} รายการ)
+                              <span className="block print-nowrap">
+                                {sub.q3 ? '☑' : '☐'} Q3 &nbsp;{sub.q4 ? '☑' : '☐'} Q4
+                              </span>
+                            </td>
+                            <td className="border border-[#94A3B8] text-[8pt] leading-[1.45]">
+                              <span className="block">
+                                อนุมัติ: {sub.approvalStatus || row.approvalStatus}
+                              </span>
+                              <span className="block">
+                                {sub.isCompleted ? '☑ ดำเนินกิจกรรมแล้ว' : '☐ รอดำเนินการ'} ·{' '}
+                                {sub.recordedInBpm ? '☑ BPM' : '☐ BPM'}
+                              </span>
+                            </td>
+                            <td className="border border-[#94A3B8] text-[8.4pt] leading-[1.5] text-[#111]">
+                              {sub.notes?.trim() ? (
+                                <span className="block whitespace-pre-line">{sub.notes.trim()}</span>
+                              ) : (
+                                <span className="text-[#64748B]">-</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
+                  <tr className="bg-[#E8EBF0] font-semibold">
+                    <td colSpan={2} className="border border-[#64748B] text-right">
+                      รวมทั้งหมด ({formatNumber(metrics.totalItems)} โครงการ · {formatNumber(metrics.totalSubActivities)}{' '}
+                      กิจกรรมย่อย)
                     </td>
-                    <td className="border border-[#777] text-right print-nowrap">
+                    <td className="border border-[#64748B] text-right print-nowrap">
                       {formatBudgetDisplay(metrics.totalBudget)}
                     </td>
-                    <td className="border border-[#777] text-center text-[7.5pt] print-nowrap">
-                      Q1:{metrics.q1Count} Q2:{metrics.q2Count} Q3:{metrics.q3Count} Q4:{metrics.q4Count}
+                    <td className="border border-[#64748B] text-center text-[8pt] leading-[1.4]">
+                      <span className="block print-nowrap">
+                        Q1:{metrics.q1Count} Q2:{metrics.q2Count}
+                      </span>
+                      <span className="block print-nowrap">
+                        Q3:{metrics.q3Count} Q4:{metrics.q4Count}
+                      </span>
                     </td>
-                    <td className="border border-[#777] text-center text-[7.5pt] print-nowrap">
-                      อนุมัติ {metrics.approvedCount}/{metrics.totalItems}
+                    <td className="border border-[#64748B] text-[8.2pt] leading-[1.45]">
+                      <span className="block">
+                        อนุมัติ {metrics.approvedCount}/{metrics.totalItems} · ทำแล้ว {metrics.completedCount}/
+                        {metrics.totalItems}
+                      </span>
+                      <span className="block">
+                        BPM {metrics.bpmCount}/{metrics.totalItems} · กิจกรรมย่อย {metrics.completedSubActivities}/
+                        {metrics.totalSubActivities}
+                      </span>
                     </td>
-                    <td className="border border-[#777] text-[7.5pt] print-nowrap">
-                      ดำเนินแล้ว {metrics.completedCount}/{metrics.totalItems}
-                    </td>
-                    <td className="border border-[#777] text-[7.5pt] print-nowrap">
-                      BPM {metrics.bpmCount}/{metrics.totalItems}
-                    </td>
-                    <td className="border border-[#777]" />
+                    <td className="border border-[#64748B] text-center text-[#475569]">-</td>
                   </tr>
                 </tbody>
               </table>
@@ -2717,7 +2828,7 @@ export function ProjectStatusView({
           </div>
 
           {/* Signature Block */}
-          <div className="print-keep-together grid grid-cols-2 gap-8 pt-4 text-center text-[11.5px]">
+          <div className="print-keep-together grid grid-cols-2 gap-8 pt-5 text-center text-[11.5px]">
             <div className="space-y-6">
               <p>ลงชื่อ ............................................... ผู้รายงาน</p>
               <div>
