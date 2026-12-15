@@ -10,6 +10,7 @@ import type {
   ProjectRecord,
   ProjectStatusApproval,
   ProjectStatusRecord,
+  ProjectStatusSubActivity,
   ReportRecord,
   UserRecord,
 } from '../src/types.ts';
@@ -968,6 +969,9 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
       'updatedAt',
       'createdBy',
       'updatedBy',
+      'linkedActivityId',
+      'subActivityName',
+      'subActivitiesJson',
     ],
     ...(db.projectStatuses || []).map((ps) => [
       cell(ps.statusId),
@@ -997,6 +1001,13 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
       cell(ps.updatedAt),
       cell(ps.createdBy),
       cell(ps.updatedBy),
+      cell(ps.linkedActivityId),
+      cell(ps.subActivityName),
+      cell(
+        Array.isArray(ps.subActivities) && ps.subActivities.length > 0
+          ? JSON.stringify(ps.subActivities)
+          : ''
+      ),
     ]),
   ];
 
@@ -1467,39 +1478,53 @@ export function parseTablesToDatabase(
     const rows = rowsToObjects(byTab.get('ProjectStatuses')).filter(
       (r) => (r.statusId || '').trim() || (r.planProjectActivity || '').trim()
     );
-    out.projectStatuses = rows.map((r, idx) => ({
-      statusId: (r.statusId || '').trim() || `PST-SHEET-${idx + 1}`,
-      itemOrder: Number(r.itemOrder || idx + 1) || idx + 1,
-      fiscalYear: r.fiscalYear || '2569',
-      linkedProjectId: r.linkedProjectId || '',
-      planProjectActivity: r.planProjectActivity || '',
-      unit: r.unit || '',
-      target: r.target || '',
-      budget: Number(r.budget || 0) || 0,
-      implementingUnit: r.implementingUnit || '',
-      q1: toBool(r.q1),
-      q2: toBool(r.q2),
-      q3: toBool(r.q3),
-      q4: toBool(r.q4),
-      approvalDate: normalizeSheetDate(r.approvalDate),
-      approvalStatus: (
-        ['ยังไม่ขออนุมัติ', 'รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'].includes(r.approvalStatus)
-          ? r.approvalStatus
-          : 'ยังไม่ขออนุมัติ'
-      ) as ProjectStatusApproval,
-      isLoan: toBool(r.isLoan),
-      isProcurement: toBool(r.isProcurement),
-      isHiredOperation: toBool(r.isHiredOperation),
-      isActivityCompleted: toBool(r.isActivityCompleted),
-      refundRemaining: toBool(r.refundRemaining),
-      refundBudget: toBool(r.refundBudget),
-      recordedInBpm: toBool(r.recordedInBpm),
-      notes: r.notes || '',
-      createdAt: r.createdAt || new Date().toISOString(),
-      updatedAt: r.updatedAt || new Date().toISOString(),
-      createdBy: r.createdBy || '',
-      updatedBy: r.updatedBy || '',
-    }));
+    out.projectStatuses = rows.map((r, idx) => {
+      let parsedSubs: ProjectStatusSubActivity[] = [];
+      if (r.subActivitiesJson) {
+        try {
+          const parsed = JSON.parse(r.subActivitiesJson);
+          if (Array.isArray(parsed)) parsedSubs = parsed as ProjectStatusSubActivity[];
+        } catch {
+          parsedSubs = [];
+        }
+      }
+      return {
+        statusId: (r.statusId || '').trim() || `PST-SHEET-${idx + 1}`,
+        itemOrder: Number(r.itemOrder || idx + 1) || idx + 1,
+        fiscalYear: r.fiscalYear || '2569',
+        linkedProjectId: r.linkedProjectId || '',
+        linkedActivityId: r.linkedActivityId || '',
+        subActivityName: r.subActivityName || '',
+        subActivities: parsedSubs,
+        planProjectActivity: r.planProjectActivity || '',
+        unit: r.unit || '',
+        target: r.target || '',
+        budget: Number(r.budget || 0) || 0,
+        implementingUnit: r.implementingUnit || '',
+        q1: toBool(r.q1),
+        q2: toBool(r.q2),
+        q3: toBool(r.q3),
+        q4: toBool(r.q4),
+        approvalDate: normalizeSheetDate(r.approvalDate),
+        approvalStatus: (
+          ['ยังไม่ขออนุมัติ', 'รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'].includes(r.approvalStatus)
+            ? r.approvalStatus
+            : 'ยังไม่ขออนุมัติ'
+        ) as ProjectStatusApproval,
+        isLoan: toBool(r.isLoan),
+        isProcurement: toBool(r.isProcurement),
+        isHiredOperation: toBool(r.isHiredOperation),
+        isActivityCompleted: toBool(r.isActivityCompleted),
+        refundRemaining: toBool(r.refundRemaining),
+        refundBudget: toBool(r.refundBudget),
+        recordedInBpm: toBool(r.recordedInBpm),
+        notes: r.notes || '',
+        createdAt: r.createdAt || new Date().toISOString(),
+        updatedAt: r.updatedAt || new Date().toISOString(),
+        createdBy: r.createdBy || '',
+        updatedBy: r.updatedBy || '',
+      };
+    });
   }
 
   if (byTab.has('Settings')) {

@@ -54,6 +54,9 @@ var PROJECT_STATUSES_HEADERS = [
   'updatedAt',
   'createdBy',
   'updatedBy',
+  'linkedActivityId',
+  'subActivityName',
+  'subActivitiesJson',
 ];
 
 function setupAutoSheetAndDrive(overrideSheetId, overrideFolderId) {

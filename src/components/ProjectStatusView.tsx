@@ -2,10 +2,12 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   Download,
   Edit3,
   FolderSync,
+  ListTree,
   Plus,
   Printer,
   RotateCcw,
@@ -26,9 +28,12 @@ import {
 import { useRealtimeRefresh } from '../lib/realtime';
 import { RESPONSIBLE_GROUPS } from '../types';
 import type {
+  ActivityRecord,
   DepartmentRecord,
+  ProjectRecord,
   ProjectStatusApproval,
   ProjectStatusRecord,
+  ProjectStatusSubActivity,
   PublicSettings,
 } from '../types';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, TransparentLogo } from './UiKit';
@@ -73,9 +78,101 @@ function sanitizeCsvCell(val: unknown): string {
   return str;
 }
 
+interface SubActivityFormRow {
+  subActivityId: string;
+  linkedActivityId: string;
+  name: string;
+  unit: string;
+  target: string;
+  budget: string;
+  implementingUnit: string;
+  q1: boolean;
+  q2: boolean;
+  q3: boolean;
+  q4: boolean;
+  approvalStatus: ProjectStatusApproval;
+  isCompleted: boolean;
+  recordedInBpm: boolean;
+  notes: string;
+}
+
+function getQuarterCoverageFromDatesClient(startDate: string, endDate: string): {
+  q1: boolean;
+  q2: boolean;
+  q3: boolean;
+  q4: boolean;
+} {
+  if (!startDate && !endDate) return { q1: false, q2: false, q3: false, q4: false };
+  const s = new Date(startDate || endDate);
+  const e = new Date(endDate || startDate);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
+    return { q1: false, q2: false, q3: false, q4: false };
+  }
+  const startMs = Math.min(s.getTime(), e.getTime()) + 7 * 3600 * 1000;
+  const endMs = Math.max(s.getTime(), e.getTime()) + 7 * 3600 * 1000;
+  const startBkk = new Date(startMs);
+  const endBkk = new Date(endMs);
+  const res = { q1: false, q2: false, q3: false, q4: false };
+  const cursor = new Date(Date.UTC(startBkk.getUTCFullYear(), startBkk.getUTCMonth(), 1));
+  const limit = new Date(Date.UTC(endBkk.getUTCFullYear(), endBkk.getUTCMonth(), 1));
+  let guard = 0;
+  while (cursor.getTime() <= limit.getTime() && guard < 48) {
+    const m = cursor.getUTCMonth();
+    if (m >= 9) res.q1 = true;
+    else if (m <= 2) res.q2 = true;
+    else if (m <= 5) res.q3 = true;
+    else res.q4 = true;
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    guard += 1;
+  }
+  return res;
+}
+
+function mapSubActivityToFormRow(sub: ProjectStatusSubActivity): SubActivityFormRow {
+  return {
+    subActivityId: sub.subActivityId || `SUB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    linkedActivityId: sub.linkedActivityId || '',
+    name: sub.name || '',
+    unit: sub.unit || 'กิจกรรม',
+    target: sub.target || '1',
+    budget: String(sub.budget ?? 0),
+    implementingUnit: sub.implementingUnit || '',
+    q1: Boolean(sub.q1),
+    q2: Boolean(sub.q2),
+    q3: Boolean(sub.q3),
+    q4: Boolean(sub.q4),
+    approvalStatus: sub.approvalStatus || 'ยังไม่ขออนุมัติ',
+    isCompleted: Boolean(sub.isCompleted),
+    recordedInBpm: Boolean(sub.recordedInBpm),
+    notes: sub.notes || '',
+  };
+}
+
+function mapRegistryActivityToFormRow(act: ActivityRecord): SubActivityFormRow {
+  const q = getQuarterCoverageFromDatesClient(act.startDate, act.endDate);
+  return {
+    subActivityId: `SUB-${act.activityId}`,
+    linkedActivityId: act.activityId,
+    name: act.name || '',
+    unit: 'กิจกรรม',
+    target: '1',
+    budget: String(Number(act.budget || 0)),
+    implementingUnit: act.responsibleName || '',
+    q1: q.q1,
+    q2: q.q2,
+    q3: q.q3,
+    q4: q.q4,
+    approvalStatus: 'ยังไม่ขออนุมัติ',
+    isCompleted: act.status === 'เสร็จสิ้น' || Number(act.progressPercent || 0) >= 100,
+    recordedInBpm: false,
+    notes: act.notes || act.description || '',
+  };
+}
+
 interface StatusFormState {
   itemOrder: string;
   fiscalYear: string;
+  linkedProjectId: string;
   planProjectActivity: string;
   unit: string;
   target: string;
@@ -95,6 +192,7 @@ interface StatusFormState {
   refundBudget: boolean;
   recordedInBpm: boolean;
   notes: string;
+  subActivities: SubActivityFormRow[];
 }
 
 export function ProjectStatusView({
@@ -141,6 +239,13 @@ export function ProjectStatusView({
   const [deleteTarget, setDeleteTarget] = useState<ProjectStatusRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
+  const [showSubActivities, setShowSubActivities] = useState(true);
+  const [collapsedSubIds, setCollapsedSubIds] = useState<Record<string, boolean>>({});
+
+  const cachedProjects = getCachedApiData<ProjectRecord[]>('/api/projects');
+  const cachedActivities = getCachedApiData<ActivityRecord[]>('/api/activities');
+  const [registryProjects, setRegistryProjects] = useState<ProjectRecord[]>(() => cachedProjects ?? []);
+  const [registryActivities, setRegistryActivities] = useState<ActivityRecord[]>(() => cachedActivities ?? []);
 
   const unitSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -166,6 +271,7 @@ export function ProjectStatusView({
   const buildInitialForm = (): StatusFormState => ({
     itemOrder: String(items.reduce((m, r) => Math.max(m, Number(r.itemOrder || 0)), 0) + 1),
     fiscalYear: filterFiscalYear || settings.defaultFiscalYear || '2569',
+    linkedProjectId: '',
     planProjectActivity: '',
     unit: 'รุ่น/คน/วัน',
     target: '',
@@ -185,9 +291,29 @@ export function ProjectStatusView({
     refundBudget: false,
     recordedInBpm: false,
     notes: '',
+    subActivities: [],
   });
 
   const [form, setForm] = useState<StatusFormState>(buildInitialForm);
+
+  const loadRegistryData = async () => {
+    try {
+      const [pRes, aRes] = await Promise.all([
+        apiFetch<ProjectRecord[]>('/api/projects'),
+        apiFetch<ActivityRecord[]>('/api/activities'),
+      ]);
+      if (pRes.success && pRes.data) {
+        setRegistryProjects(pRes.data);
+        setCachedApiData('/api/projects', pRes.data);
+      }
+      if (aRes.success && aRes.data) {
+        setRegistryActivities(aRes.data);
+        setCachedApiData('/api/activities', aRes.data);
+      }
+    } catch {
+      // non-fatal helper data
+    }
+  };
 
   const loadStatuses = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -208,11 +334,13 @@ export function ProjectStatusView({
   useEffect(() => {
     const cached = getCachedApiData<ProjectStatusRecord[]>('/api/project-statuses');
     void loadStatuses(Boolean(cached));
+    void loadRegistryData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useRealtimeRefresh(() => {
     void loadStatuses(true);
+    void loadRegistryData();
   });
 
   const filteredItems = useMemo(() => {
@@ -228,7 +356,10 @@ export function ProjectStatusView({
       if (filterBpm === 'recorded' && !item.recordedInBpm) return false;
       if (filterBpm === 'pending' && item.recordedInBpm) return false;
       if (q) {
-        const hay = `${item.planProjectActivity} ${item.unit} ${item.target} ${item.implementingUnit} ${item.notes}`.toLowerCase();
+        const subText = (item.subActivities || [])
+          .map((s) => `${s.name} ${s.implementingUnit || ''} ${s.notes || ''}`)
+          .join(' ');
+        const hay = `${item.planProjectActivity} ${item.unit} ${item.target} ${item.implementingUnit} ${item.notes} ${subText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -353,6 +484,7 @@ export function ProjectStatusView({
       setForm({
         itemOrder: String(item.itemOrder ?? 1),
         fiscalYear: item.fiscalYear || settings.defaultFiscalYear || '2569',
+        linkedProjectId: item.linkedProjectId || '',
         planProjectActivity: item.planProjectActivity,
         unit: item.unit,
         target: item.target,
@@ -372,9 +504,124 @@ export function ProjectStatusView({
         refundBudget: Boolean(item.refundBudget),
         recordedInBpm: Boolean(item.recordedInBpm),
         notes: item.notes || '',
+        subActivities: Array.isArray(item.subActivities)
+          ? item.subActivities.map(mapSubActivityToFormRow)
+          : [],
       });
       setFormOpen(true);
     });
+  };
+
+  const handleSelectRegistryProject = (projectId: string) => {
+    if (!projectId) {
+      setForm((f) => ({ ...f, linkedProjectId: '' }));
+      return;
+    }
+    const proj = registryProjects.find((p) => p.projectId === projectId);
+    if (!proj) return;
+    const quarters = getQuarterCoverageFromDatesClient(proj.startDate, proj.endDate);
+    const mappedApproval: ProjectStatusApproval =
+      proj.approvalStatus === 'ผ่านการตรวจสอบ'
+        ? 'อนุมัติแล้ว'
+        : proj.approvalStatus === 'ขอให้แก้ไข'
+          ? 'ไม่อนุมัติ'
+          : proj.approvalStatus === 'รอตรวจสอบ'
+            ? 'รออนุมัติ'
+            : 'ยังไม่ขออนุมัติ';
+    const matchingActs = registryActivities
+      .filter((a) => a.projectId === proj.projectId)
+      .sort((a, b) => (a.startDate || a.createdAt || '').localeCompare(b.startDate || b.createdAt || ''));
+
+    setForm((f) => ({
+      ...f,
+      linkedProjectId: proj.projectId,
+      fiscalYear: proj.fiscalYear || f.fiscalYear,
+      planProjectActivity: proj.planName ? `${proj.planName} / ${proj.name}` : proj.name,
+      unit: proj.targetGroup ? 'คน/โครงการ' : 'โครงการ',
+      target: proj.quantitativeTarget || f.target || '1',
+      budget: String(Number(proj.budget || 0)),
+      implementingUnit: proj.responsibleName || proj.departmentName || f.implementingUnit,
+      q1: quarters.q1,
+      q2: quarters.q2,
+      q3: quarters.q3,
+      q4: quarters.q4,
+      approvalDate: proj.reviewedAt ? proj.reviewedAt.slice(0, 10) : f.approvalDate,
+      approvalStatus: mappedApproval,
+      isActivityCompleted: proj.status === 'เสร็จสิ้น' || Number(proj.progressPercent || 0) >= 100,
+      notes: proj.notes || f.notes,
+      subActivities: matchingActs.length > 0 ? matchingActs.map(mapRegistryActivityToFormRow) : f.subActivities,
+    }));
+  };
+
+  const handlePullSubActivitiesFromRegistry = () => {
+    if (!form.linkedProjectId) return;
+    const matchingActs = registryActivities
+      .filter((a) => a.projectId === form.linkedProjectId)
+      .sort((a, b) => (a.startDate || a.createdAt || '').localeCompare(b.startDate || b.createdAt || ''));
+    if (matchingActs.length === 0) {
+      notify('info', 'ไม่พบกิจกรรมย่อย', 'โครงการนี้ยังไม่มีรายกิจกรรมย่อยในทะเบียนโครงการ');
+      return;
+    }
+    setForm((f) => {
+      const existingLinkedIds = new Set(
+        f.subActivities.map((s) => s.linkedActivityId).filter(Boolean)
+      );
+      const existingNames = new Set(f.subActivities.map((s) => s.name.trim()));
+      const additions = matchingActs
+        .filter((a) => !existingLinkedIds.has(a.activityId) && !existingNames.has((a.name || '').trim()))
+        .map(mapRegistryActivityToFormRow);
+      if (additions.length === 0) {
+        notify('info', 'กิจกรรมย่อยครบแล้ว', 'ดึงรายกิจกรรมย่อยทั้งหมดของโครงการนี้เข้ามาแล้ว');
+        return f;
+      }
+      notify('success', 'ดึงรายกิจกรรมย่อยสำเร็จ', `เพิ่ม ${additions.length} กิจกรรมย่อยในแบบฟอร์มแล้ว`);
+      return { ...f, subActivities: [...f.subActivities, ...additions] };
+    });
+  };
+
+  const handleAddBlankSubActivity = () => {
+    setForm((f) => ({
+      ...f,
+      subActivities: [
+        ...f.subActivities,
+        {
+          subActivityId: `SUB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          linkedActivityId: '',
+          name: '',
+          unit: f.unit || 'กิจกรรม',
+          target: '1',
+          budget: '0',
+          implementingUnit: f.implementingUnit || '',
+          q1: f.q1,
+          q2: f.q2,
+          q3: f.q3,
+          q4: f.q4,
+          approvalStatus: f.approvalStatus,
+          isCompleted: false,
+          recordedInBpm: false,
+          notes: '',
+        },
+      ],
+    }));
+  };
+
+  const handleUpdateSubActivityForm = (
+    subActivityId: string,
+    patch: Partial<SubActivityFormRow>
+  ) => {
+    setForm((f) => ({
+      ...f,
+      subActivities: f.subActivities.map((s) =>
+        s.subActivityId === subActivityId ? { ...s, ...patch } : s
+      ),
+    }));
+  };
+
+  const handleRemoveSubActivityForm = (subActivityId: string) => {
+    setForm((f) => ({
+      ...f,
+      subActivities: f.subActivities.filter((s) => s.subActivityId !== subActivityId),
+    }));
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -394,14 +641,49 @@ export function ProjectStatusView({
       return;
     }
 
+    const sanitizedSubActivities: ProjectStatusSubActivity[] = [];
+    for (const sub of form.subActivities) {
+      const subName = sub.name.trim();
+      const subBudget = Number(sub.budget || 0);
+      if (!subName) {
+        if (subBudget > 0 || sub.notes.trim()) {
+          notify('warning', 'กรุณากรอกชื่อกิจกรรมย่อย', 'มีรายการกิจกรรมย่อยที่ยังไม่ได้ระบุชื่อ');
+          return;
+        }
+        continue;
+      }
+      if (Number.isNaN(subBudget) || subBudget < 0) {
+        notify('warning', 'งบประมาณกิจกรรมย่อยไม่ถูกต้อง', `งบประมาณของ "${subName}" ต้องไม่ติดลบ`);
+        return;
+      }
+      sanitizedSubActivities.push({
+        subActivityId: sub.subActivityId,
+        linkedActivityId: sub.linkedActivityId || '',
+        name: subName,
+        unit: sub.unit.trim(),
+        target: sub.target.trim(),
+        budget: subBudget,
+        implementingUnit: sub.implementingUnit.trim(),
+        q1: sub.q1,
+        q2: sub.q2,
+        q3: sub.q3,
+        q4: sub.q4,
+        approvalStatus: sub.approvalStatus,
+        isCompleted: sub.isCompleted,
+        recordedInBpm: sub.recordedInBpm,
+        notes: sub.notes.trim(),
+      });
+    }
+
     setSaving(true);
     try {
       const payload = {
         ...form,
-        linkedProjectId: editingItem?.linkedProjectId || '',
+        linkedProjectId: form.linkedProjectId || editingItem?.linkedProjectId || '',
         createdAt: editingItem?.createdAt || undefined,
         itemOrder: Math.floor(orderNum),
         budget: budgetNum,
+        subActivities: sanitizedSubActivities,
       };
       const res = editingItem
         ? await apiFetch<ProjectStatusRecord>(`/api/project-statuses/${editingItem.statusId}`, {
@@ -426,7 +708,13 @@ export function ProjectStatusView({
         patchStartupSnapshot({ projectStatuses: next });
         return next;
       });
-      notify('success', editingItem ? 'อัปเดตสถานะโครงการสำเร็จ' : 'เพิ่มรายการสถานะโครงการสำเร็จ');
+      notify(
+        'success',
+        editingItem ? 'อัปเดตสถานะโครงการสำเร็จ' : 'เพิ่มรายการสถานะโครงการสำเร็จ',
+        sanitizedSubActivities.length > 0
+          ? `บันทึกรวมรายกิจกรรมย่อย ${sanitizedSubActivities.length} รายการ และซิงก์ Google Sheet แล้ว`
+          : undefined
+      );
       setFormOpen(false);
       await loadStatuses(true);
     } finally {
@@ -453,6 +741,9 @@ export function ProjectStatusView({
                 itemOrder: merged.itemOrder,
                 fiscalYear: merged.fiscalYear,
                 linkedProjectId: merged.linkedProjectId || '',
+                linkedActivityId: merged.linkedActivityId || '',
+                subActivityName: merged.subActivityName || '',
+                subActivities: merged.subActivities || [],
                 planProjectActivity: merged.planProjectActivity,
                 unit: merged.unit,
                 target: merged.target,
@@ -506,10 +797,26 @@ export function ProjectStatusView({
     });
   };
 
+  const handleQuickPatchSubActivity = (
+    item: ProjectStatusRecord,
+    subActivityId: string,
+    patch: Partial<ProjectStatusSubActivity>
+  ) => {
+    const nextSubs = (item.subActivities || []).map((s) =>
+      s.subActivityId === subActivityId ? { ...s, ...patch } : s
+    );
+    handleQuickPatch(item, { subActivities: nextSubs });
+  };
+
   const handleImportFromProjects = () => {
     runProtected(() => {
       setImporting(true);
-      void apiFetch<{ addedCount: number; items: ProjectStatusRecord[]; googleSynced?: boolean }>(
+      void apiFetch<{
+        addedCount: number;
+        updatedSubCount?: number;
+        items: ProjectStatusRecord[];
+        googleSynced?: boolean;
+      }>(
         '/api/project-statuses/import-projects',
         {
           method: 'POST',
@@ -524,19 +831,11 @@ export function ProjectStatusView({
           setItems(res.data.items);
           setCachedApiData('/api/project-statuses', res.data.items);
           patchStartupSnapshot({ projectStatuses: res.data.items });
-          if (res.data.addedCount > 0) {
+          if (res.data.addedCount > 0 || (res.data.updatedSubCount || 0) > 0) {
             if (res.data.googleSynced === false) {
-              notify(
-                'warning',
-                'ดึงข้อมูลสำเร็จ (รอซิงก์ Google Sheet)',
-                `เพิ่ม ${res.data.addedCount} รายการในระบบแล้ว แต่การซิงก์ Google Sheet ล้มเหลวชั่วคราว`
-              );
+              notify('warning', 'ดึงข้อมูลสำเร็จ (รอซิงก์ Google Sheet)', res.message);
             } else {
-              notify(
-                'success',
-                'ดึงข้อมูลและบันทึกลง Google Sheet สำเร็จ',
-                `เพิ่ม ${res.data.addedCount} รายการเรียบร้อยแล้ว`
-              );
+              notify('success', 'ดึงข้อมูลและบันทึกลง Google Sheet สำเร็จ', res.message);
             }
           } else if (res.data.googleSynced === false) {
             notify('warning', 'ซิงก์ Google Sheet ไม่สำเร็จ', res.message);
@@ -597,29 +896,58 @@ export function ProjectStatusView({
       'บันทึกผลการดำเนินงานในระบบ BPM',
       'หมายเหตุ',
     ];
-    const rows = filteredItems.map((r, idx) => [
-      r.itemOrder || idx + 1,
-      r.fiscalYear,
-      r.planProjectActivity,
-      r.unit,
-      r.target,
-      r.budget,
-      r.q1 ? 'ใช่' : 'ไม่',
-      r.q2 ? 'ใช่' : 'ไม่',
-      r.q3 ? 'ใช่' : 'ไม่',
-      r.q4 ? 'ใช่' : 'ไม่',
-      r.implementingUnit,
-      r.approvalDate ? formatThaiDate(r.approvalDate) : '',
-      r.approvalStatus,
-      r.isLoan ? 'ใช่' : 'ไม่',
-      r.isProcurement ? 'ใช่' : 'ไม่',
-      r.isHiredOperation ? 'ใช่' : 'ไม่',
-      r.isActivityCompleted ? 'ใช่' : 'ไม่',
-      r.refundRemaining ? 'ใช่' : 'ไม่',
-      r.refundBudget ? 'ใช่' : 'ไม่',
-      r.recordedInBpm ? 'ใช่' : 'ไม่',
-      r.notes,
-    ]);
+    const rows: unknown[][] = [];
+    filteredItems.forEach((r, idx) => {
+      const orderNum = r.itemOrder || idx + 1;
+      rows.push([
+        orderNum,
+        r.fiscalYear,
+        r.planProjectActivity,
+        r.unit,
+        r.target,
+        r.budget,
+        r.q1 ? 'ใช่' : 'ไม่',
+        r.q2 ? 'ใช่' : 'ไม่',
+        r.q3 ? 'ใช่' : 'ไม่',
+        r.q4 ? 'ใช่' : 'ไม่',
+        r.implementingUnit,
+        r.approvalDate ? formatThaiDate(r.approvalDate) : '',
+        r.approvalStatus,
+        r.isLoan ? 'ใช่' : 'ไม่',
+        r.isProcurement ? 'ใช่' : 'ไม่',
+        r.isHiredOperation ? 'ใช่' : 'ไม่',
+        r.isActivityCompleted ? 'ใช่' : 'ไม่',
+        r.refundRemaining ? 'ใช่' : 'ไม่',
+        r.refundBudget ? 'ใช่' : 'ไม่',
+        r.recordedInBpm ? 'ใช่' : 'ไม่',
+        r.notes,
+      ]);
+      (r.subActivities || []).forEach((sub, subIdx) => {
+        rows.push([
+          `${orderNum}.${subIdx + 1}`,
+          r.fiscalYear,
+          `↳ [กิจกรรมย่อย] ${sub.name}`,
+          sub.unit || '',
+          sub.target || '',
+          sub.budget,
+          sub.q1 ? 'ใช่' : 'ไม่',
+          sub.q2 ? 'ใช่' : 'ไม่',
+          sub.q3 ? 'ใช่' : 'ไม่',
+          sub.q4 ? 'ใช่' : 'ไม่',
+          sub.implementingUnit || '',
+          '',
+          sub.approvalStatus || r.approvalStatus,
+          '-',
+          '-',
+          '-',
+          sub.isCompleted ? 'ใช่' : 'ไม่',
+          '-',
+          '-',
+          sub.recordedInBpm ? 'ใช่' : 'ไม่',
+          sub.notes || '',
+        ]);
+      });
+    });
     const csvContent =
       '\uFEFF' + [headers, ...rows].map((row) => row.map(sanitizeCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -829,6 +1157,17 @@ export function ProjectStatusView({
               <span className="tabular-nums">
                 แสดง {formatNumber(filteredItems.length)} จาก {formatNumber(items.length)} รายการ
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSubActivities((prev) => !prev);
+                  setCollapsedSubIds({});
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#DFD9C8] bg-white text-xs text-[#1C2B4F] hover:bg-[#FAF8F2] cursor-pointer"
+              >
+                <ListTree className="w-3.5 h-3.5 text-[#F26B1D]" />
+                <span>{showSubActivities ? 'ซ่อนรายกิจกรรมย่อย' : 'แสดงรายกิจกรรมย่อย'}</span>
+              </button>
             </div>
 
             {hasActiveFilters && (
@@ -1055,153 +1394,307 @@ export function ProjectStatusView({
                   {filteredItems.map((row, idx) => {
                     const isRowSaving = Boolean(savingIds[row.statusId]);
                     const approvalClass = getApprovalStyle(row.approvalStatus);
+                    const subList = Array.isArray(row.subActivities) ? row.subActivities : [];
+                    const isExpanded =
+                      subList.length > 0 &&
+                      (collapsedSubIds[row.statusId] !== undefined
+                        ? !collapsedSubIds[row.statusId]
+                        : showSubActivities);
+                    const completedSubCount = subList.filter((s) => s.isCompleted).length;
+                    const rowNumber = row.itemOrder || idx + 1;
+
                     return (
-                      <tr
-                        key={row.statusId}
-                        className={`transition-colors hover:bg-[#FAF8F2] ${
-                          isRowSaving ? 'opacity-70' : 'bg-white'
-                        }`}
-                      >
-                        {/* Plan / Project / Activity */}
-                        <td className="border border-[#C9C2B2] px-3 py-2.5 align-top">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(row)}
-                            className="text-left font-medium text-[#1C2B4F] hover:text-[#F26B1D] transition-colors cursor-pointer leading-snug break-words"
-                            title="คลิกเพื่อแก้ไขรายละเอียด"
-                          >
-                            {row.itemOrder || idx + 1}. {row.planProjectActivity}
-                          </button>
-                          {row.fiscalYear && (
-                            <span className="block text-[11px] text-[#515D7D] mt-0.5">
-                              ปีงบประมาณ {row.fiscalYear}
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Unit */}
-                        <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle">
-                          {row.unit || '-'}
-                        </td>
-
-                        {/* Target */}
-                        <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle">
-                          {row.target || '-'}
-                        </td>
-
-                        {/* Budget */}
-                        <td className="border border-[#C9C2B2] px-2.5 py-2.5 text-right align-middle font-medium">
-                          {formatBudgetDisplay(row.budget)}
-                        </td>
-
-                        {/* Quarters Q1 - Q4 */}
-                        {(['q1', 'q2', 'q3', 'q4'] as const).map((qKey) => (
-                          <td
-                            key={qKey}
-                            className="border border-[#C9C2B2] px-1 py-2.5 text-center align-middle"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={Boolean(row[qKey])}
-                              onChange={(e) => handleQuickPatch(row, { [qKey]: e.target.checked })}
-                              aria-label={`${row.planProjectActivity} ${qKey.toUpperCase()}`}
-                              className="w-4 h-4 accent-[#1C2B4F] cursor-pointer rounded"
-                            />
-                          </td>
-                        ))}
-
-                        {/* Implementing Unit */}
-                        <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle text-xs">
-                          {row.implementingUnit || '-'}
-                        </td>
-
-                        {/* Approval Date */}
-                        <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
-                          <input
-                            type="date"
-                            value={row.approvalDate || ''}
-                            onChange={(e) => handleQuickPatch(row, { approvalDate: e.target.value })}
-                            aria-label="วัน เดือน ปี อนุมัติดำเนินงาน"
-                            className="w-full max-w-[116px] px-1.5 py-1 rounded-lg border border-[#DFD9C8] bg-white text-[11px] text-[#1C2B4F] focus:outline-none focus:border-[#1C2B4F]"
-                          />
-                        </td>
-
-                        {/* Approval Status Dropdown */}
-                        <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle">
-                          <div className="relative inline-flex items-center w-full max-w-[122px]">
-                            <select
-                              value={row.approvalStatus}
-                              onChange={(e) =>
-                                handleQuickPatch(row, {
-                                  approvalStatus: e.target.value as ProjectStatusApproval,
-                                })
-                              }
-                              aria-label="สถานะอนุมัติ/ยังไม่อนุมัติ"
-                              className={`w-full appearance-none rounded-full border pl-2.5 pr-6 py-1 text-[11px] font-mitr font-medium text-center cursor-pointer focus:outline-none ${approvalClass}`}
-                            >
-                              {APPROVAL_OPTIONS.map((opt) => (
-                                <option key={opt} value={opt} className="bg-white text-[#1C2B4F]">
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
-                            <ChevronDown className="w-3.5 h-3.5 text-white pointer-events-none absolute right-2 shrink-0" />
-                          </div>
-                        </td>
-
-                        {/* Operational Checkboxes */}
-                        {(
-                          [
-                            ['isLoan', 'ยืมเงิน'],
-                            ['isProcurement', 'จัดซื้อ/จัดจ้าง'],
-                            ['isHiredOperation', 'จ้างดำเนินงาน'],
-                            ['isActivityCompleted', 'ดำเนินกิจกรรมแล้ว'],
-                            ['refundRemaining', 'คืนเงิน เหลือจ่าย'],
-                            ['refundBudget', 'คืนเงิน งบประมาณ'],
-                            ['recordedInBpm', 'บันทึกผลในระบบ BPM'],
-                          ] as const
-                        ).map(([field, label]) => (
-                          <td
-                            key={field}
-                            className="border border-[#C9C2B2] px-1.5 py-2.5 text-center align-middle"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={Boolean(row[field])}
-                              onChange={(e) => handleQuickPatch(row, { [field]: e.target.checked })}
-                              aria-label={`${row.planProjectActivity} - ${label}`}
-                              className="w-4 h-4 accent-[#1C2B4F] cursor-pointer rounded"
-                            />
-                          </td>
-                        ))}
-
-                        {/* Notes */}
-                        <td className="border border-[#C9C2B2] px-2.5 py-2.5 align-top text-xs text-[#515D7D] break-words">
-                          {row.notes || ''}
-                        </td>
-
-                        {/* Actions */}
-                        <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle no-print">
-                          <div className="inline-flex items-center gap-1">
+                      <React.Fragment key={row.statusId}>
+                        <tr
+                          className={`transition-colors hover:bg-[#FAF8F2] ${
+                            isRowSaving ? 'opacity-70' : 'bg-white'
+                          }`}
+                        >
+                          {/* Plan / Project / Activity */}
+                          <td className="border border-[#C9C2B2] px-3 py-2.5 align-top">
                             <button
                               type="button"
                               onClick={() => openEditModal(row)}
-                              className="p-1.5 rounded-lg text-[#1C2B4F] hover:bg-[#F3F0E6] transition-colors cursor-pointer"
-                              title="แก้ไขรายการ"
+                              className="text-left font-medium text-[#1C2B4F] hover:text-[#F26B1D] transition-colors cursor-pointer leading-snug break-words"
+                              title="คลิกเพื่อแก้ไขรายละเอียดและรายกิจกรรมย่อย"
                             >
-                              <Edit3 className="w-4 h-4" />
+                              {rowNumber}. {row.planProjectActivity}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => runProtected(() => setDeleteTarget(row))}
-                              className="p-1.5 rounded-lg text-[#C83E2B] hover:bg-[#FDECE9] transition-colors cursor-pointer"
-                              title="ลบรายการ"
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              {row.fiscalYear && (
+                                <span className="text-[11px] text-[#515D7D]">
+                                  ปีงบประมาณ {row.fiscalYear}
+                                </span>
+                              )}
+                              {subList.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedSubIds((prev) => ({
+                                      ...prev,
+                                      [row.statusId]: isExpanded,
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FAF8F2] border border-[#DFD9C8] text-[11px] font-medium text-[#1C2B4F] hover:border-[#F26B1D] hover:text-[#F26B1D] transition-colors cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronRight className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    กิจกรรมย่อย {subList.length} รายการ (เสร็จ {completedSubCount}/{subList.length})
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Unit */}
+                          <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle">
+                            {row.unit || '-'}
+                          </td>
+
+                          {/* Target */}
+                          <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle">
+                            {row.target || '-'}
+                          </td>
+
+                          {/* Budget */}
+                          <td className="border border-[#C9C2B2] px-2.5 py-2.5 text-right align-middle font-medium">
+                            {formatBudgetDisplay(row.budget)}
+                          </td>
+
+                          {/* Quarters Q1 - Q4 */}
+                          {(['q1', 'q2', 'q3', 'q4'] as const).map((qKey) => (
+                            <td
+                              key={qKey}
+                              className="border border-[#C9C2B2] px-1 py-2.5 text-center align-middle"
                             >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(row[qKey])}
+                                onChange={(e) => handleQuickPatch(row, { [qKey]: e.target.checked })}
+                                aria-label={`${row.planProjectActivity} ${qKey.toUpperCase()}`}
+                                className="w-4 h-4 accent-[#1C2B4F] cursor-pointer rounded"
+                              />
+                            </td>
+                          ))}
+
+                          {/* Implementing Unit */}
+                          <td className="border border-[#C9C2B2] px-2 py-2.5 text-center align-middle text-xs">
+                            {row.implementingUnit || '-'}
+                          </td>
+
+                          {/* Approval Date */}
+                          <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
+                            <input
+                              type="date"
+                              value={row.approvalDate || ''}
+                              onChange={(e) => handleQuickPatch(row, { approvalDate: e.target.value })}
+                              aria-label="วัน เดือน ปี อนุมัติดำเนินงาน"
+                              className="w-full max-w-[116px] px-1.5 py-1 rounded-lg border border-[#DFD9C8] bg-white text-[11px] text-[#1C2B4F] focus:outline-none focus:border-[#1C2B4F]"
+                            />
+                          </td>
+
+                          {/* Approval Status Dropdown */}
+                          <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle">
+                            <div className="relative inline-flex items-center w-full max-w-[122px]">
+                              <select
+                                value={row.approvalStatus}
+                                onChange={(e) =>
+                                  handleQuickPatch(row, {
+                                    approvalStatus: e.target.value as ProjectStatusApproval,
+                                  })
+                                }
+                                aria-label="สถานะอนุมัติ/ยังไม่อนุมัติ"
+                                className={`w-full appearance-none rounded-full border pl-2.5 pr-6 py-1 text-[11px] font-mitr font-medium text-center cursor-pointer focus:outline-none ${approvalClass}`}
+                              >
+                                {APPROVAL_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt} className="bg-white text-[#1C2B4F]">
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="w-3.5 h-3.5 text-white pointer-events-none absolute right-2 shrink-0" />
+                            </div>
+                          </td>
+
+                          {/* Operational Checkboxes */}
+                          {(
+                            [
+                              ['isLoan', 'ยืมเงิน'],
+                              ['isProcurement', 'จัดซื้อ/จัดจ้าง'],
+                              ['isHiredOperation', 'จ้างดำเนินงาน'],
+                              ['isActivityCompleted', 'ดำเนินกิจกรรมแล้ว'],
+                              ['refundRemaining', 'คืนเงิน เหลือจ่าย'],
+                              ['refundBudget', 'คืนเงิน งบประมาณ'],
+                              ['recordedInBpm', 'บันทึกผลในระบบ BPM'],
+                            ] as const
+                          ).map(([field, label]) => (
+                            <td
+                              key={field}
+                              className="border border-[#C9C2B2] px-1.5 py-2.5 text-center align-middle"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(row[field])}
+                                onChange={(e) => handleQuickPatch(row, { [field]: e.target.checked })}
+                                aria-label={`${row.planProjectActivity} - ${label}`}
+                                className="w-4 h-4 accent-[#1C2B4F] cursor-pointer rounded"
+                              />
+                            </td>
+                          ))}
+
+                          {/* Notes */}
+                          <td className="border border-[#C9C2B2] px-2.5 py-2.5 align-top text-xs text-[#515D7D] break-words">
+                            {row.notes || ''}
+                          </td>
+
+                          {/* Actions */}
+                          <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle no-print">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(row)}
+                                className="p-1.5 rounded-lg text-[#1C2B4F] hover:bg-[#F3F0E6] transition-colors cursor-pointer"
+                                title="แก้ไขรายการ"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => runProtected(() => setDeleteTarget(row))}
+                                className="p-1.5 rounded-lg text-[#C83E2B] hover:bg-[#FDECE9] transition-colors cursor-pointer"
+                                title="ลบรายการ"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+
+                        {/* Nested Sub-Activity Rows */}
+                        {isExpanded &&
+                          subList.map((sub, subIdx) => (
+                            <tr
+                              key={`${row.statusId}-${sub.subActivityId}`}
+                              className={`bg-[#FCFBF8] hover:bg-[#F7F4EA] text-xs ${
+                                isRowSaving ? 'opacity-70' : ''
+                              }`}
+                            >
+                              <td className="border border-[#C9C2B2] pl-7 pr-3 py-2 align-top">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(row)}
+                                  className="text-left text-[#243866] hover:text-[#F26B1D] transition-colors cursor-pointer leading-snug break-words"
+                                  title="คลิกเพื่อแก้ไขกิจกรรมย่อย"
+                                >
+                                  <span className="text-[#F26B1D] font-semibold mr-1">↳</span>
+                                  <span className="font-medium">
+                                    {rowNumber}.{subIdx + 1}
+                                  </span>{' '}
+                                  {sub.name}
+                                </button>
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle text-[#515D7D]">
+                                {sub.unit || '-'}
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle text-[#515D7D]">
+                                {sub.target || '-'}
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2.5 py-2 text-right align-middle text-[#243866]">
+                                {formatBudgetDisplay(sub.budget)}
+                              </td>
+                              {(['q1', 'q2', 'q3', 'q4'] as const).map((qKey) => (
+                                <td
+                                  key={qKey}
+                                  className="border border-[#C9C2B2] px-1 py-2 text-center align-middle"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(sub[qKey])}
+                                    onChange={(e) =>
+                                      handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                        [qKey]: e.target.checked,
+                                      })
+                                    }
+                                    aria-label={`${sub.name} ${qKey.toUpperCase()}`}
+                                    className="w-3.5 h-3.5 accent-[#1C2B4F] cursor-pointer rounded"
+                                  />
+                                </td>
+                              ))}
+                              <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle text-[11px] text-[#515D7D]">
+                                {sub.implementingUnit || '-'}
+                              </td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle text-[11px] text-[#94A3B8]">
+                                กิจกรรมย่อย
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2 py-1.5 text-center align-middle">
+                                <select
+                                  value={sub.approvalStatus || 'ยังไม่ขออนุมัติ'}
+                                  onChange={(e) =>
+                                    handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                      approvalStatus: e.target.value as ProjectStatusApproval,
+                                    })
+                                  }
+                                  aria-label={`สถานะอนุมัติ ${sub.name}`}
+                                  className="w-full max-w-[116px] px-2 py-1 rounded-lg border border-[#DFD9C8] bg-white text-[11px] text-[#1C2B4F] focus:outline-none"
+                                >
+                                  {APPROVAL_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(sub.isCompleted)}
+                                  onChange={(e) =>
+                                    handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                      isCompleted: e.target.checked,
+                                    })
+                                  }
+                                  aria-label={`${sub.name} ดำเนินกิจกรรมแล้ว`}
+                                  className="w-3.5 h-3.5 accent-[#1E7E62] cursor-pointer rounded"
+                                />
+                              </td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(sub.recordedInBpm)}
+                                  onChange={(e) =>
+                                    handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                      recordedInBpm: e.target.checked,
+                                    })
+                                  }
+                                  aria-label={`${sub.name} บันทึกผลในระบบ BPM`}
+                                  className="w-3.5 h-3.5 accent-[#243866] cursor-pointer rounded"
+                                />
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2.5 py-2 align-top text-[11px] text-[#515D7D] break-words">
+                                {sub.notes || ''}
+                              </td>
+                              <td className="border border-[#C9C2B2] px-2 py-1.5 text-center align-middle no-print">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(row)}
+                                  className="p-1 rounded-lg text-[#515D7D] hover:text-[#1C2B4F] hover:bg-[#EFECE2] transition-colors cursor-pointer"
+                                  title="แก้ไขกิจกรรมย่อยในแบบฟอร์ม"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -1254,6 +1747,32 @@ export function ProjectStatusView({
         subtitle="บันทึกข้อมูลแผนงานงบประมาณ เป้าหมาย ไตรมาส อนุมัติดำเนินงาน คืนเงิน และระบบ BPM"
       >
         <form onSubmit={(e) => void handleSaveForm(e)} className="space-y-5">
+          {registryProjects.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-[#FAF8F2] border border-[#DFD9C8] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-mitr font-medium text-[#1C2B4F]">
+                  อ้างอิงโครงการจากทะเบียน (ไม่บังคับ — เลือกเพื่อเติมข้อมูลและรายกิจกรรมย่อยอัตโนมัติ)
+                </label>
+              </div>
+              <select
+                value={form.linkedProjectId}
+                onChange={(e) => handleSelectRegistryProject(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#DFD9C8] bg-white text-xs sm:text-sm text-[#1C2B4F] focus:outline-none focus:border-[#1C2B4F]"
+              >
+                <option value="">-- กำหนดรายการเอง / ไม่ผูกทะเบียนโครงการ --</option>
+                {registryProjects.map((proj) => {
+                  const actCount = registryActivities.filter((a) => a.projectId === proj.projectId).length;
+                  return (
+                    <option key={proj.projectId} value={proj.projectId}>
+                      [{proj.fiscalYear}] {proj.name}
+                      {actCount > 0 ? ` (${actCount} กิจกรรมย่อย)` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-mitr font-medium text-[#1C2B4F] mb-1.5">
@@ -1462,6 +1981,237 @@ export function ProjectStatusView({
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Sub-activities Section */}
+          <div className="p-4 rounded-2xl bg-[#FAF8F2] border border-[#DFD9C8] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-mitr font-medium text-[#1C2B4F] flex items-center gap-1.5">
+                  <ListTree className="w-4 h-4 text-[#F26B1D]" />
+                  <span>รายกิจกรรมย่อย ({form.subActivities.length} รายการ)</span>
+                </p>
+                <p className="text-[11px] text-[#515D7D]">
+                  เพิ่มหรือปรับปรุงรายกิจกรรมย่อยภายใต้โครงการนี้เพื่อติดตามไตรมาส งบประมาณ และความก้าวหน้ารายกิจกรรม
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {form.linkedProjectId &&
+                  registryActivities.some((a) => a.projectId === form.linkedProjectId) && (
+                    <button
+                      type="button"
+                      onClick={handlePullSubActivitiesFromRegistry}
+                      className="btn-pastel btn-secondary px-3 py-1.5 text-xs"
+                    >
+                      <FolderSync className="w-3.5 h-3.5 btn-icon" />
+                      <span>
+                        ดึงกิจกรรมย่อยจากทะเบียน (
+                        {registryActivities.filter((a) => a.projectId === form.linkedProjectId).length})
+                      </span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={handleAddBlankSubActivity}
+                  className="btn-pastel btn-primary px-3 py-1.5 text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5 btn-icon" />
+                  <span>เพิ่มกิจกรรมย่อย</span>
+                </button>
+              </div>
+            </div>
+
+            {form.subActivities.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#DFD9C8] bg-white px-4 py-4 text-center text-xs text-[#515D7D]">
+                ยังไม่มีรายกิจกรรมย่อย — กดปุ่ม &ldquo;เพิ่มกิจกรรมย่อย&rdquo; เพื่อบันทึกรายการย่อยในโครงการนี้
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                {form.subActivities.map((sub, sIdx) => (
+                  <div
+                    key={sub.subActivityId}
+                    className="rounded-xl border border-[#DFD9C8] bg-white p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mitr font-semibold text-[#1C2B4F]">
+                        กิจกรรมย่อยที่ {sIdx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSubActivityForm(sub.subActivityId)}
+                        className="inline-flex items-center gap-1 text-xs text-[#C83E2B] hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ลบ</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <input
+                        type="text"
+                        value={sub.name}
+                        onChange={(e) =>
+                          handleUpdateSubActivityForm(sub.subActivityId, { name: e.target.value })
+                        }
+                        placeholder="ชื่อกิจกรรมย่อย *"
+                        className="w-full px-3 py-2 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs sm:text-sm text-[#1C2B4F] focus:outline-none focus:border-[#1C2B4F]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-[#515D7D] mb-1">หน่วยนับ</label>
+                        <input
+                          type="text"
+                          value={sub.unit}
+                          onChange={(e) =>
+                            handleUpdateSubActivityForm(sub.subActivityId, { unit: e.target.value })
+                          }
+                          placeholder="กิจกรรม"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[#515D7D] mb-1">เป้าหมาย</label>
+                        <input
+                          type="text"
+                          value={sub.target}
+                          onChange={(e) =>
+                            handleUpdateSubActivityForm(sub.subActivityId, { target: e.target.value })
+                          }
+                          placeholder="1"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] tabular-nums focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[#515D7D] mb-1">งบประมาณ (บาท)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={sub.budget}
+                          onChange={(e) =>
+                            handleUpdateSubActivityForm(sub.subActivityId, { budget: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] tabular-nums focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[#515D7D] mb-1">หน่วยดำเนินการ</label>
+                        <input
+                          type="text"
+                          list="project-status-unit-list"
+                          value={sub.implementingUnit}
+                          onChange={(e) =>
+                            handleUpdateSubActivityForm(sub.subActivityId, {
+                              implementingUnit: e.target.value,
+                            })
+                          }
+                          placeholder="กลุ่มงาน"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-[#1C2B4F]">
+                        {(['q1', 'q2', 'q3', 'q4'] as const).map((qKey, qIndex) => (
+                          <label key={qKey} className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={sub[qKey]}
+                              onChange={(e) =>
+                                handleUpdateSubActivityForm(sub.subActivityId, {
+                                  [qKey]: e.target.checked,
+                                })
+                              }
+                              className="w-3.5 h-3.5 accent-[#1C2B4F] rounded cursor-pointer"
+                            />
+                            <span>Q{qIndex + 1}</span>
+                          </label>
+                        ))}
+                        <label className="inline-flex items-center gap-1 cursor-pointer text-[#1E7E62] font-medium">
+                          <input
+                            type="checkbox"
+                            checked={sub.isCompleted}
+                            onChange={(e) =>
+                              handleUpdateSubActivityForm(sub.subActivityId, {
+                                isCompleted: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#1E7E62] rounded cursor-pointer"
+                          />
+                          <span>ดำเนินกิจกรรมแล้ว</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer text-[#243866]">
+                          <input
+                            type="checkbox"
+                            checked={sub.recordedInBpm}
+                            onChange={(e) =>
+                              handleUpdateSubActivityForm(sub.subActivityId, {
+                                recordedInBpm: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#243866] rounded cursor-pointer"
+                          />
+                          <span>บันทึก BPM</span>
+                        </label>
+                      </div>
+
+                      <select
+                        value={sub.approvalStatus}
+                        onChange={(e) =>
+                          handleUpdateSubActivityForm(sub.subActivityId, {
+                            approvalStatus: e.target.value as ProjectStatusApproval,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#1C2B4F] focus:outline-none"
+                      >
+                        {APPROVAL_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={sub.notes}
+                      onChange={(e) =>
+                        handleUpdateSubActivityForm(sub.subActivityId, { notes: e.target.value })
+                      }
+                      placeholder="หมายเหตุกิจกรรมย่อย (ถ้ามี)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#DFD9C8] bg-[#FAF8F2] text-xs text-[#515D7D] focus:outline-none"
+                    />
+                  </div>
+                ))}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1C2B4F] pt-1 px-1">
+                  <span>
+                    รวมงบประมาณกิจกรรมย่อย:{' '}
+                    <strong className="text-[#F26B1D] tabular-nums">
+                      {formatCurrency(
+                        form.subActivities.reduce((sum, s) => sum + (Number(s.budget) || 0), 0)
+                      )}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sumBudget = form.subActivities.reduce(
+                        (sum, s) => sum + (Number(s.budget) || 0),
+                        0
+                      );
+                      setForm((f) => ({ ...f, budget: String(sumBudget) }));
+                    }}
+                    className="text-xs font-medium text-[#243866] hover:text-[#F26B1D] hover:underline cursor-pointer"
+                  >
+                    ใช้ยอดรวมนี้เป็นงบประมาณโครงการ
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -1676,6 +2426,16 @@ export function ProjectStatusView({
                         <span className="block text-[7.5pt] text-[#444]">
                           หน่วยดำเนินการ: {row.implementingUnit || '-'}
                         </span>
+                        {Array.isArray(row.subActivities) && row.subActivities.length > 0 && (
+                          <div className="mt-1 pl-2 border-l border-[#999] space-y-0.5">
+                            {row.subActivities.map((sub, subIdx) => (
+                              <span key={sub.subActivityId} className="block text-[7pt] text-[#333]">
+                                {row.itemOrder || idx + 1}.{subIdx + 1} {sub.name} ({formatBudgetDisplay(sub.budget)} บ. ·{' '}
+                                {sub.isCompleted ? 'ดำเนินการแล้ว' : 'รอดำเนินการ'})
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                       <td className="border border-[#777] text-center">
                         <span className="block print-nowrap">{row.unit || '-'}</span>

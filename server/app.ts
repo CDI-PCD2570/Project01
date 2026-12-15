@@ -20,6 +20,7 @@ import type {
   ProjectRecord,
   ProjectStatusApproval,
   ProjectStatusRecord,
+  ProjectStatusSubActivity,
   PublicSettings,
   ReportRecord,
   UserRecord,
@@ -5552,6 +5553,69 @@ const ALLOWED_PROJECT_STATUS_APPROVALS: ProjectStatusApproval[] = [
   'ไม่อนุมัติ',
 ];
 
+function sanitizeProjectStatusSubActivities(raw: unknown): ProjectStatusSubActivity[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProjectStatusSubActivity[] = [];
+  for (let i = 0; i < raw.length && out.length < 200; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const name = String(obj.name || '').trim().slice(0, 500);
+    if (!name) continue;
+    const rawBudget = Number(obj.budget || 0);
+    const approvalCandidate = String(obj.approvalStatus || '').trim() as ProjectStatusApproval;
+    const approvalStatus = ALLOWED_PROJECT_STATUS_APPROVALS.includes(approvalCandidate)
+      ? approvalCandidate
+      : 'ยังไม่ขออนุมัติ';
+    const rawId = String(obj.subActivityId || '').trim().slice(0, 60);
+    out.push({
+      subActivityId: rawId || generateId('SUB'),
+      linkedActivityId: String(obj.linkedActivityId || '').trim().slice(0, 60),
+      name,
+      unit: String(obj.unit || '').trim().slice(0, 120),
+      target: String(obj.target || '').trim().slice(0, 120),
+      budget: Number.isFinite(rawBudget) && rawBudget >= 0 ? rawBudget : 0,
+      implementingUnit: String(obj.implementingUnit || '').trim().slice(0, 200),
+      q1: Boolean(obj.q1),
+      q2: Boolean(obj.q2),
+      q3: Boolean(obj.q3),
+      q4: Boolean(obj.q4),
+      approvalStatus,
+      isCompleted: Boolean(obj.isCompleted),
+      recordedInBpm: Boolean(obj.recordedInBpm),
+      notes: String(obj.notes || '').trim().slice(0, 1000),
+    });
+  }
+  return out;
+}
+
+function buildSubActivitiesFromProject(db: DatabaseSchema, projectId: string): ProjectStatusSubActivity[] {
+  if (!projectId) return [];
+  const list = (db.activities || [])
+    .filter((a) => a.projectId === projectId)
+    .sort((a, b) => (a.startDate || a.createdAt || '').localeCompare(b.startDate || b.createdAt || ''));
+  return list.map((a) => {
+    const q = getQuarterCoverageFromDates(a.startDate, a.endDate);
+    return {
+      subActivityId: `SUB-${a.activityId}`,
+      linkedActivityId: a.activityId,
+      name: a.name || '',
+      unit: 'กิจกรรม',
+      target: '1',
+      budget: Number(a.budget || 0),
+      implementingUnit: a.responsibleName || '',
+      q1: q.q1,
+      q2: q.q2,
+      q3: q.q3,
+      q4: q.q4,
+      approvalStatus: 'ยังไม่ขออนุมัติ',
+      isCompleted: a.status === 'เสร็จสิ้น' || Number(a.progressPercent || 0) >= 100,
+      recordedInBpm: false,
+      notes: a.notes || a.description || '',
+    };
+  });
+}
+
 function sanitizeProjectStatusFields(
   b: Record<string, unknown>,
   existing?: ProjectStatusRecord
@@ -5611,6 +5675,18 @@ function sanitizeProjectStatusFields(
         b.linkedProjectId !== undefined
           ? String(b.linkedProjectId || '').trim().slice(0, 60)
           : existing?.linkedProjectId || '',
+      linkedActivityId:
+        b.linkedActivityId !== undefined
+          ? String(b.linkedActivityId || '').trim().slice(0, 60)
+          : existing?.linkedActivityId || '',
+      subActivityName:
+        b.subActivityName !== undefined
+          ? String(b.subActivityName || '').trim().slice(0, 500)
+          : existing?.subActivityName || '',
+      subActivities:
+        b.subActivities !== undefined
+          ? sanitizeProjectStatusSubActivities(b.subActivities)
+          : existing?.subActivities || [],
       planProjectActivity,
       unit: b.unit !== undefined ? String(b.unit || '').trim().slice(0, 120) : existing?.unit || '',
       target: b.target !== undefined ? String(b.target || '').trim().slice(0, 120) : existing?.target || '',
@@ -5697,6 +5773,9 @@ app.post('/api/project-statuses', requireAdmin, async (req: AuthenticatedRequest
     itemOrder: body.itemOrder !== undefined ? Number(values.itemOrder) : maxOrder + 1,
     fiscalYear: values.fiscalYear || db.settings.defaultFiscalYear || '2569',
     linkedProjectId: values.linkedProjectId || '',
+    linkedActivityId: values.linkedActivityId || '',
+    subActivityName: values.subActivityName || '',
+    subActivities: values.subActivities || [],
     planProjectActivity: values.planProjectActivity || '',
     unit: values.unit || '',
     target: values.target || '',
@@ -5748,6 +5827,21 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
   const existingLinked = new Set(
     db.projectStatuses.map((s) => s.linkedProjectId).filter((id): id is string => Boolean(id))
   );
+
+  // Backfill sub-activities for already-imported project status rows that do not have sub-activities yet
+  let updatedSubCount = 0;
+  for (const row of db.projectStatuses) {
+    if (row.linkedProjectId && (!Array.isArray(row.subActivities) || row.subActivities.length === 0)) {
+      const subs = buildSubActivitiesFromProject(db, row.linkedProjectId);
+      if (subs.length > 0) {
+        row.subActivities = subs;
+        row.updatedAt = nowIso();
+        row.updatedBy = user.userId;
+        updatedSubCount += 1;
+      }
+    }
+  }
+
   const enrichedProjects = getMemoizedEnrichedProjects(db).list;
   const candidates = enrichedProjects.filter((p) => {
     if (existingLinked.has(p.projectId)) return false;
@@ -5762,7 +5856,16 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
 
   if (candidates.length === 0) {
     let googleSynced = true;
-    if (
+    if (updatedSubCount > 0) {
+      addAuditLog(
+        db,
+        user,
+        'อัปเดตกิจกรรมย่อยสถานะโครงการ',
+        `ดึงรายกิจกรรมย่อยจากทะเบียนโครงการเพิ่มเติมให้สถานะโครงการจำนวน ${updatedSubCount} โครงการ`,
+        'PROJECT_STATUS_IMPORT_SUB'
+      );
+      googleSynced = await saveDb(db);
+    } else if (
       db.projectStatuses.length > 0 &&
       !db.settings.googleDisconnected &&
       getServerGoogleSyncMode() !== 'unconfigured'
@@ -5772,12 +5875,16 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
     res.json({
       success: true,
       message:
-        db.projectStatuses.length > 0
+        updatedSubCount > 0
           ? googleSynced
-            ? 'ข้อมูลเป็นปัจจุบันแล้ว และบันทึกลง Google Sheet เรียบร้อย'
-            : 'ข้อมูลเป็นปัจจุบันแล้ว (ไม่สามารถซิงก์ Google Sheet ชั่วคราว)'
-          : 'ไม่พบโครงการในทะเบียนโครงการสำหรับนำเข้า',
-      data: { addedCount: 0, items: sortStatuses(db.projectStatuses), googleSynced },
+            ? `อัปเดตรายกิจกรรมย่อยเพิ่ม ${updatedSubCount} โครงการ และบันทึกลง Google Sheet สำเร็จ`
+            : `อัปเดตรายกิจกรรมย่อยเพิ่ม ${updatedSubCount} โครงการ (ซิงก์ Google Sheet ล้มเหลวชั่วคราว)`
+          : db.projectStatuses.length > 0
+            ? googleSynced
+              ? 'ข้อมูลเป็นปัจจุบันแล้ว และบันทึกลง Google Sheet เรียบร้อย'
+              : 'ข้อมูลเป็นปัจจุบันแล้ว (ไม่สามารถซิงก์ Google Sheet ชั่วคราว)'
+            : 'ไม่พบโครงการในทะเบียนโครงการสำหรับนำเข้า',
+      data: { addedCount: 0, updatedSubCount, items: sortStatuses(db.projectStatuses), googleSynced },
     });
     return;
   }
@@ -5803,6 +5910,9 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
       itemOrder: nextOrder,
       fiscalYear: p.fiscalYear || db.settings.defaultFiscalYear || '2569',
       linkedProjectId: p.projectId,
+      linkedActivityId: '',
+      subActivityName: '',
+      subActivities: buildSubActivitiesFromProject(db, p.projectId),
       planProjectActivity: p.planName ? `${p.planName} / ${p.name}` : p.name,
       unit: p.targetGroup ? 'คน/โครงการ' : 'โครงการ',
       target: p.quantitativeTarget || '1',
@@ -5846,6 +5956,7 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
       : `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ) แต่การซิงก์ Google Sheet ล้มเหลวชั่วคราว`,
     data: {
       addedCount: added.length,
+      updatedSubCount,
       items: sortStatuses(db.projectStatuses),
       googleSynced,
     },
@@ -5881,6 +5992,9 @@ app.put('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequ
       itemOrder: body.itemOrder !== undefined ? Number(values.itemOrder) : maxOrder + 1,
       fiscalYear: values.fiscalYear || db.settings.defaultFiscalYear || '2569',
       linkedProjectId: values.linkedProjectId || '',
+      linkedActivityId: values.linkedActivityId || '',
+      subActivityName: values.subActivityName || '',
+      subActivities: values.subActivities || [],
       planProjectActivity: values.planProjectActivity || '',
       unit: values.unit || '',
       target: values.target || '',

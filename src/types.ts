@@ -278,11 +278,32 @@ export interface DashboardData {
 
 export type ProjectStatusApproval = 'ยังไม่ขออนุมัติ' | 'รออนุมัติ' | 'อนุมัติแล้ว' | 'ไม่อนุมัติ';
 
+export interface ProjectStatusSubActivity {
+  subActivityId: string;
+  linkedActivityId?: string;
+  name: string;
+  unit?: string;
+  target?: string;
+  budget: number;
+  implementingUnit?: string;
+  q1: boolean;
+  q2: boolean;
+  q3: boolean;
+  q4: boolean;
+  approvalStatus?: ProjectStatusApproval;
+  isCompleted: boolean;
+  recordedInBpm?: boolean;
+  notes?: string;
+}
+
 export interface ProjectStatusRecord {
   statusId: string;
   itemOrder: number;
   fiscalYear: string;
   linkedProjectId?: string;
+  linkedActivityId?: string;
+  subActivityName?: string;
+  subActivities?: ProjectStatusSubActivity[];
   planProjectActivity: string;
   unit: string;
   target: string;
