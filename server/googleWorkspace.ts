@@ -60,6 +60,8 @@ export const SHEET_TABS = [
 
 export type ServerGoogleSyncMode = 'apps-script' | 'service-account' | 'unconfigured';
 
+export const DEFAULT_GOOGLE_SHEET_ID = '1nhWxd5HF1lJZQgKjkdWD3_vBCQoaJ3XEDzZossSK-N8';
+
 const DEFAULT_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbzQuM6U2fb3fwMoDt_FM56LLnBuMpX3ICJoVc2x7jGAOu0aLoWHwvWhpGGFA3opDznB/exec';
 
@@ -1412,9 +1414,11 @@ export function parseTablesToDatabase(
       const normalized = String(val || '').trim().toLowerCase();
       return ['true', '1', 'yes', 'ใช่', '✓', '✔', 'x'].includes(normalized);
     };
-    const rows = rowsToObjects(byTab.get('ProjectStatuses')).filter((r) => r.statusId);
+    const rows = rowsToObjects(byTab.get('ProjectStatuses')).filter(
+      (r) => (r.statusId || '').trim() || (r.planProjectActivity || '').trim()
+    );
     out.projectStatuses = rows.map((r, idx) => ({
-      statusId: r.statusId,
+      statusId: (r.statusId || '').trim() || `PST-SHEET-${idx + 1}`,
       itemOrder: Number(r.itemOrder || idx + 1) || idx + 1,
       fiscalYear: r.fiscalYear || '2569',
       linkedProjectId: r.linkedProjectId || '',
@@ -1514,16 +1518,21 @@ async function callAppsScript<T extends Record<string, unknown>>(
   return json as T & { success: boolean; message?: string };
 }
 
-export async function gasProvision(): Promise<{
+export async function gasProvision(targetSheetId?: string, targetFolderId?: string): Promise<{
   sheetId: string;
   sheetUrl: string;
   folderId: string;
   folderUrl: string;
 }> {
-  return callAppsScript('provision');
+  const sheetId = (targetSheetId || process.env.SHEET_ID || DEFAULT_GOOGLE_SHEET_ID).trim();
+  const folderId = (targetFolderId || process.env.FOLDER_ID || '').trim();
+  return callAppsScript('provision', {
+    ...(sheetId ? { sheetId } : {}),
+    ...(folderId ? { folderId } : {}),
+  });
 }
 
-export async function gasInspect(): Promise<{
+export async function gasInspect(targetSheetId?: string, targetFolderId?: string): Promise<{
   sheetId: string;
   sheetUrl: string;
   folderId: string;
@@ -1535,7 +1544,10 @@ export async function gasInspect(): Promise<{
   hasCustomSettings: boolean;
   sheetSchoolName: string;
   remoteUpdatedAt: string;
+  appsScriptSupportsProjectStatuses: boolean;
 }> {
+  const sheetId = (targetSheetId || process.env.SHEET_ID || DEFAULT_GOOGLE_SHEET_ID).trim();
+  const folderId = (targetFolderId || process.env.FOLDER_ID || '').trim();
   const res = await callAppsScript<{
     sheetId: string;
     sheetUrl: string;
@@ -1544,13 +1556,17 @@ export async function gasInspect(): Promise<{
     settingsRows?: (string | number | boolean)[][];
     projectsRows?: (string | number | boolean)[][];
     projectStatusesRows?: (string | number | boolean)[][];
-  }>('inspect');
+  }>('inspect', {
+    ...(sheetId ? { sheetId } : {}),
+    ...(folderId ? { folderId } : {}),
+  });
   const parsed = parseSheetInspectRows(res.settingsRows, res.projectsRows, res.projectStatusesRows);
   return {
     sheetId: res.sheetId,
     sheetUrl: res.sheetUrl,
     folderId: res.folderId,
     folderUrl: res.folderUrl,
+    appsScriptSupportsProjectStatuses: Array.isArray(res.projectStatusesRows),
     ...parsed,
   };
 }
@@ -1561,23 +1577,34 @@ export async function gasSync(db: SyncableDbView): Promise<{
   folderId: string;
   folderUrl: string;
 }> {
-  return callAppsScript('sync', { tables: buildSyncableTables(db) });
+  const sheetId = (db.settings.googleSheetId || process.env.SHEET_ID || DEFAULT_GOOGLE_SHEET_ID).trim();
+  const folderId = (db.settings.googleDriveFolderId || process.env.FOLDER_ID || '').trim();
+  return callAppsScript('sync', {
+    ...(sheetId ? { sheetId } : {}),
+    ...(folderId ? { folderId } : {}),
+    tables: buildSyncableTables(db),
+  });
 }
 
-export async function gasImport(): Promise<{
+export async function gasImport(targetSheetId?: string, targetFolderId?: string): Promise<{
   sheetId: string;
   sheetUrl: string;
   folderId: string;
   folderUrl: string;
   data: Partial<SyncableDbView>;
 }> {
+  const sheetId = (targetSheetId || process.env.SHEET_ID || DEFAULT_GOOGLE_SHEET_ID).trim();
+  const folderId = (targetFolderId || process.env.FOLDER_ID || '').trim();
   const res = await callAppsScript<{
     sheetId: string;
     sheetUrl: string;
     folderId: string;
     folderUrl: string;
     tables: Record<string, (string | number | boolean)[][]>;
-  }>('import');
+  }>('import', {
+    ...(sheetId ? { sheetId } : {}),
+    ...(folderId ? { folderId } : {}),
+  });
   const byTab = new Map<string, (string | number | boolean)[][]>(Object.entries(res.tables || {}));
   return {
     sheetId: res.sheetId,

@@ -1,16 +1,16 @@
 export const APPS_SCRIPT_TEMPLATE = `/**
  * Google Apps Script — ระบบบริหารจัดการโครงการ (เชื่อมต่อ Google Sheets & Google Drive อัตโนมัติ ไม่ต้องล็อกอิน Google Account)
  *
- * วิธีใช้งานครั้งแรก (ทำครั้งเดียว):
- * 1. เปิด https://script.google.com แล้วสร้าง New Project
+ * วิธีใช้งานครั้งแรก / อัปเดตสคริปต์:
+ * 1. เปิด https://script.google.com แล้วเปิดโปรเจกต์ Apps Script เดิม (หรือสร้าง New Project)
  * 2. วางโค้ดนี้ทั้งหมดลงในไฟล์ Code.gs แล้วกด Save
  * 3. เลือกฟังก์ชัน "setupAutoSheetAndDrive" ด้านบน แล้วกด Run (อนุญาตสิทธิ์ครั้งเดียว)
- *    -> ระบบจะสร้างไฟล์ Google Sheets (11 แท็บ รวมสถานะโครงการ) และโฟลเดอร์ Google Drive ให้อัตโนมัติ
- * 4. กด Deploy > New deployment > เลือกประเภท "Web app"
- *    - Execute as: Me (บัญชีของท่าน)
- *    - Who has access: Anyone
- * 5. คัดลอก Web App URL (.../exec) ไปใส่ในตัวแปร GOOGLE_APPS_SCRIPT_URL ของเว็บแอป / Vercel
+ *    -> ระบบจะผูกกับ Google Sheet ID: 1nhWxd5HF1lJZQgKjkdWD3_vBCQoaJ3XEDzZossSK-N8 และสร้างแท็บ ProjectStatuses ให้อัตโนมัติ (11 แท็บ)
+ * 4. กด Deploy > Manage deployments > แก้ไข (ไอคอนดินสอ) > เลือก New version > Deploy
+ *    (หรือ Deploy > New deployment > Web app, Execute as: Me, Who has access: Anyone)
  */
+
+var DEFAULT_SHEET_ID = '1nhWxd5HF1lJZQgKjkdWD3_vBCQoaJ3XEDzZossSK-N8';
 
 var SHEET_TABS = [
   'Settings',
@@ -26,10 +26,40 @@ var SHEET_TABS = [
   'ProjectStatuses',
 ];
 
-function setupAutoSheetAndDrive() {
+var PROJECT_STATUSES_HEADERS = [
+  'statusId',
+  'itemOrder',
+  'fiscalYear',
+  'linkedProjectId',
+  'planProjectActivity',
+  'unit',
+  'target',
+  'budget',
+  'implementingUnit',
+  'q1',
+  'q2',
+  'q3',
+  'q4',
+  'approvalDate',
+  'approvalStatus',
+  'isLoan',
+  'isProcurement',
+  'isHiredOperation',
+  'isActivityCompleted',
+  'refundRemaining',
+  'refundBudget',
+  'recordedInBpm',
+  'notes',
+  'createdAt',
+  'updatedAt',
+  'createdBy',
+  'updatedBy',
+];
+
+function setupAutoSheetAndDrive(overrideSheetId, overrideFolderId) {
   var props = PropertiesService.getScriptProperties();
-  var folderId = props.getProperty('FOLDER_ID') || '';
-  var sheetId = props.getProperty('SHEET_ID') || '';
+  var folderId = String(overrideFolderId || '').trim() || props.getProperty('FOLDER_ID') || '';
+  var sheetId = String(overrideSheetId || '').trim() || props.getProperty('SHEET_ID') || DEFAULT_SHEET_ID;
 
   var folder = null;
   if (folderId) {
@@ -43,8 +73,8 @@ function setupAutoSheetAndDrive() {
   if (!folder) {
     folder = DriveApp.createFolder('ระบบบริหารจัดการโครงการ - คลังเอกสาร');
     folderId = folder.getId();
-    props.setProperty('FOLDER_ID', folderId);
   }
+  props.setProperty('FOLDER_ID', folderId);
 
   var ss = null;
   if (sheetId) {
@@ -57,13 +87,13 @@ function setupAutoSheetAndDrive() {
   if (!ss) {
     ss = SpreadsheetApp.create('ฐานข้อมูล_ระบบบริหารจัดการโครงการ');
     sheetId = ss.getId();
-    props.setProperty('SHEET_ID', sheetId);
     try {
       var ssFile = DriveApp.getFileById(sheetId);
       folder.addFile(ssFile);
       DriveApp.getRootFolder().removeFile(ssFile);
     } catch (e) {}
   }
+  props.setProperty('SHEET_ID', sheetId);
 
   ensureAllTabs_(ss);
 
@@ -89,6 +119,11 @@ function ensureAllTabs_(ss) {
       tab = ss.insertSheet(name);
     }
     tab.setFrozenRows(1);
+    if (name === 'ProjectStatuses' && tab.getLastRow() === 0) {
+      var headerRange = tab.getRange(1, 1, 1, PROJECT_STATUSES_HEADERS.length);
+      headerRange.setValues([PROJECT_STATUSES_HEADERS]);
+      headerRange.setFontWeight('bold');
+    }
   }
   if (defaultSheet && ss.getSheets().length > SHEET_TABS.length) {
     try {
@@ -124,11 +159,21 @@ function jsonOut_(obj) {
 
 function doGet() {
   var props = PropertiesService.getScriptProperties();
+  var sheetId = props.getProperty('SHEET_ID') || DEFAULT_SHEET_ID;
+  var hasProjectStatusesTab = false;
+  try {
+    if (sheetId) {
+      var ss = SpreadsheetApp.openById(sheetId);
+      hasProjectStatusesTab = Boolean(ss.getSheetByName('ProjectStatuses'));
+    }
+  } catch (e) {}
   return jsonOut_({
     success: true,
     message: 'Google Apps Script Bridge พร้อมใช้งาน',
-    sheetId: props.getProperty('SHEET_ID') || '',
+    version: '11-tabs-project-statuses',
+    sheetId: sheetId,
     folderId: props.getProperty('FOLDER_ID') || '',
+    hasProjectStatusesTab: hasProjectStatusesTab,
   });
 }
 
@@ -141,7 +186,7 @@ function doPost(e) {
     }
 
     var action = body.action || '';
-    var info = setupAutoSheetAndDrive();
+    var info = setupAutoSheetAndDrive(body.sheetId, body.folderId);
     var ss = SpreadsheetApp.openById(info.sheetId);
 
     if (action === 'provision') {
@@ -151,6 +196,7 @@ function doPost(e) {
         sheetUrl: info.sheetUrl,
         folderId: info.folderId,
         folderUrl: info.folderUrl,
+        hasProjectStatusesTab: Boolean(ss.getSheetByName('ProjectStatuses')),
       });
     }
 
@@ -167,6 +213,7 @@ function doPost(e) {
         settingsRows: settingsSheet ? settingsSheet.getDataRange().getValues() : [],
         projectsRows: projectsSheet ? projectsSheet.getDataRange().getValues() : [],
         projectStatusesRows: projectStatusesSheet ? projectStatusesSheet.getDataRange().getValues() : [],
+        hasProjectStatusesTab: Boolean(projectStatusesSheet),
       });
     }
 
@@ -177,7 +224,13 @@ function doPost(e) {
         var tabName = SHEET_TABS[i];
         syncedMap[tabName] = true;
         var rows = tables[tabName];
-        if (!rows || !rows.length) continue;
+        if (!rows || !rows.length) {
+          if (tabName === 'ProjectStatuses') {
+            rows = [PROJECT_STATUSES_HEADERS];
+          } else {
+            continue;
+          }
+        }
         var sheet = ss.getSheetByName(tabName);
         if (!sheet) {
           sheet = ss.insertSheet(tabName);
@@ -204,6 +257,7 @@ function doPost(e) {
         sheetUrl: info.sheetUrl,
         folderId: info.folderId,
         folderUrl: info.folderUrl,
+        hasProjectStatusesTab: Boolean(ss.getSheetByName('ProjectStatuses')),
       });
     }
 

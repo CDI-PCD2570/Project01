@@ -40,6 +40,7 @@ export function GoogleWorkspacePanel({
   const [appsScriptCode, setAppsScriptCode] = useState('');
   const [loadingScript, setLoadingScript] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [needsScriptUpdate, setNeedsScriptUpdate] = useState(false);
 
   const [confirmMode, setConfirmMode] = useState<
     null | 'provision' | 'sync' | 'import' | 'manualImport' | 'manualOverwrite' | 'disconnect'
@@ -76,6 +77,19 @@ export function GoogleWorkspacePanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.role, showScriptGuide]);
+
+  useEffect(() => {
+    if (user.role !== 'admin' || syncMode !== 'apps-script') return;
+    let cancelled = false;
+    void apiFetch<{ appsScriptSupportsProjectStatuses?: boolean }>('/api/google/status?check=1').then((res) => {
+      if (!cancelled && res.success && res.data?.appsScriptSupportsProjectStatuses === false) {
+        setNeedsScriptUpdate(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user.role, syncMode]);
 
   const handleCopyScript = async () => {
     const code = await loadAppsScript();
@@ -336,6 +350,34 @@ export function GoogleWorkspacePanel({
           )}
         </div>
       </div>
+
+      {/* Notice if deployed Google Apps Script has not been updated to 11-tab ProjectStatuses version */}
+      {user.role === 'admin' && needsScriptUpdate && (
+        <div className="rounded-[16px] bg-amber-50 border border-amber-200 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-amber-950 space-y-1 max-w-3xl">
+            <p className="font-mitr font-medium">
+              Google Apps Script ที่ติดตั้งไว้อยู่ในเวอร์ชันเดิม (ยังไม่มีแท็บสถานะโครงการ ProjectStatuses)
+            </p>
+            <p className="text-amber-900/90 leading-relaxed">
+              กรุณาคัดลอกโค้ด <strong>Code.gs</strong> เวอร์ชันใหม่ไปวางทับใน{' '}
+              <strong>script.google.com</strong> แล้วกด <strong>Run &rarr; setupAutoSheetAndDrive</strong> และ{' '}
+              <strong>Deploy &rarr; Manage deployments &rarr; Edit &rarr; New version</strong> เพื่อให้เพิ่มแท็บ{' '}
+              <strong>ProjectStatuses</strong> ใน Google Sheet ID:{' '}
+              <code className="px-1 py-0.5 rounded bg-white border border-amber-200">
+                {settings.googleSheetId || '1nhWxd5HF1lJZQgKjkdWD3_vBCQoaJ3XEDzZossSK-N8'}
+              </code>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowScriptGuide(true)}
+            className="btn-pastel btn-warning px-3.5 py-2 text-xs shrink-0"
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            เปิดโค้ด Code.gs เพื่ออัปเดต
+          </button>
+        </div>
+      )}
 
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -27,6 +27,7 @@ import type {
 } from '../src/types.ts';
 import { APPS_SCRIPT_TEMPLATE } from './googleAppsScriptTemplate.ts';
 import {
+  DEFAULT_GOOGLE_SHEET_ID,
   createDatabaseSpreadsheet,
   downloadFileFromDrive,
   ensureDriveFolder,
@@ -405,10 +406,12 @@ function createDefaultDb(): DatabaseSchema {
       expenseCategories: ['ค่าตอบแทน', 'ค่าใช้สอย', 'ค่าวัสดุ', 'ค่าครุภัณฑ์', 'ค่าสาธารณูปโภค', 'อื่น ๆ'],
       projectStatuses: ['ยังไม่เริ่ม', 'กำลังดำเนินงาน', 'เสร็จสิ้น', 'ระงับ/ชะลอ'],
       adminPasswordHash: envAdminPass ? hashPassword(envAdminPass) : '',
-      googleSheetId: isLikelyGoogleId(process.env.SHEET_ID) ? (process.env.SHEET_ID || '').trim() : '',
+      googleSheetId: isLikelyGoogleId(process.env.SHEET_ID)
+        ? (process.env.SHEET_ID || '').trim()
+        : DEFAULT_GOOGLE_SHEET_ID,
       googleSheetUrl: isLikelyGoogleId(process.env.SHEET_ID)
         ? `https://docs.google.com/spreadsheets/d/${(process.env.SHEET_ID || '').trim()}/edit`
-        : '',
+        : `https://docs.google.com/spreadsheets/d/${DEFAULT_GOOGLE_SHEET_ID}/edit`,
       googleDriveFolderId: isLikelyGoogleId(process.env.FOLDER_ID) ? (process.env.FOLDER_ID || '').trim() : '',
       googleDriveFolderUrl: isLikelyGoogleId(process.env.FOLDER_ID)
         ? `https://drive.google.com/drive/folders/${(process.env.FOLDER_ID || '').trim()}`
@@ -684,7 +687,8 @@ function getEffectiveGoogleSheetId(settings: InternalSettings): string {
   const stored = (settings.googleSheetId || '').trim();
   if (isLikelyGoogleId(stored)) return stored;
   const envVal = (process.env.SHEET_ID || '').trim();
-  return isLikelyGoogleId(envVal) ? envVal : '';
+  if (isLikelyGoogleId(envVal)) return envVal;
+  return DEFAULT_GOOGLE_SHEET_ID;
 }
 
 function getEffectiveGoogleFolderId(settings: InternalSettings): string {
@@ -1056,7 +1060,9 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
       const localUpdatedMs = Date.parse(db.settings.updatedAt || '');
 
       if (mode === 'apps-script') {
-        const info = await gasInspect();
+        const targetSheetId = getEffectiveGoogleSheetId(db.settings);
+        const targetFolderId = getEffectiveGoogleFolderId(db.settings);
+        const info = await gasInspect(targetSheetId, targetFolderId);
         const remoteMs = Date.parse(info.remoteUpdatedAt || '');
         const remoteIsNewer =
           Boolean(info.remoteUpdatedAt) &&
@@ -1064,14 +1070,15 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
           (Number.isNaN(localUpdatedMs) || remoteMs > localUpdatedMs + 50);
 
         if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasProjectStatuses || info.hasCustomSettings))) {
-          const imported = await gasImport();
+          const imported = await gasImport(targetSheetId, targetFolderId);
           applyImportedSheetToDb(
             db,
             imported.data,
             imported.sheetId,
             imported.sheetUrl,
             imported.folderId,
-            imported.folderUrl
+            imported.folderUrl,
+            { preserveNonEmptyProjectStatuses: true }
           );
           if (info.remoteUpdatedAt) {
             db.settings.updatedAt = info.remoteUpdatedAt;
@@ -4967,7 +4974,8 @@ function applyImportedSheetToDb(
   sheetId: string,
   sheetUrl: string,
   folderId: string,
-  folderUrl: string
+  folderUrl: string,
+  options?: { preserveNonEmptyProjectStatuses?: boolean }
 ): void {
   const now = nowIso();
   if (imported.settings) {
@@ -5021,7 +5029,18 @@ function applyImportedSheetToDb(
   if (imported.reports) db.reports = imported.reports;
   if (imported.files) db.files = imported.files;
   if (imported.logs && imported.logs.length > 0) db.logs = imported.logs;
-  if (imported.projectStatuses) db.projectStatuses = imported.projectStatuses;
+  if (imported.projectStatuses) {
+    if (
+      options?.preserveNonEmptyProjectStatuses &&
+      imported.projectStatuses.length === 0 &&
+      Array.isArray(db.projectStatuses) &&
+      db.projectStatuses.length > 0
+    ) {
+      // Keep local projectStatuses if remote ProjectStatuses sheet is still empty
+    } else {
+      db.projectStatuses = imported.projectStatuses;
+    }
+  }
   if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
 
   db.settings.googleDisconnected = false;
@@ -5038,14 +5057,31 @@ function applyImportedSheetToDb(
 const UNCONFIGURED_GOOGLE_MESSAGE =
   'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าการเชื่อม Google Sheets อัตโนมัติ (กรุณาตั้งค่า GOOGLE_APPS_SCRIPT_URL หรือ Google Service Account ในตัวแปรสภาพแวดล้อมของเซิร์ฟเวอร์)';
 
-app.get('/api/google/status', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+app.get('/api/google/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const mode = getServerGoogleSyncMode();
+  let appsScriptSupportsProjectStatuses: boolean | undefined;
+  let sheetId = '';
+  if (req.query.check === '1' && mode === 'apps-script') {
+    try {
+      const db = loadDb();
+      const targetSheetId = getEffectiveGoogleSheetId(db.settings);
+      const targetFolderId = getEffectiveGoogleFolderId(db.settings);
+      const info = await gasInspect(targetSheetId, targetFolderId);
+      appsScriptSupportsProjectStatuses = info.appsScriptSupportsProjectStatuses;
+      sheetId = info.sheetId || targetSheetId;
+    } catch {
+      appsScriptSupportsProjectStatuses = undefined;
+    }
+  }
   res.json({
     success: true,
     message: 'สำเร็จ',
     data: {
       googleSyncMode: mode,
       googleConfigured: mode !== 'unconfigured',
+      defaultSheetId: DEFAULT_GOOGLE_SHEET_ID,
+      ...(sheetId ? { sheetId } : {}),
+      ...(appsScriptSupportsProjectStatuses !== undefined ? { appsScriptSupportsProjectStatuses } : {}),
     },
   });
 });
@@ -5072,7 +5108,9 @@ app.post('/api/google/import', requireAdmin, async (req: AuthenticatedRequest, r
 
   try {
     if (mode === 'apps-script') {
-      const imported = await gasImport();
+      const targetSheetId = String(b.sheetId || '').trim() || getEffectiveGoogleSheetId(db.settings);
+      const targetFolderId = String(b.folderId || '').trim() || getEffectiveGoogleFolderId(db.settings);
+      const imported = await gasImport(targetSheetId, targetFolderId);
       applyImportedSheetToDb(
         db,
         imported.data,
@@ -5184,15 +5222,17 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
 
   try {
     if (mode === 'apps-script') {
-      const provisioned = await gasProvision();
+      const targetSheetId = String(b.sheetId || '').trim() || getEffectiveGoogleSheetId(db.settings);
+      const targetFolderId = String(b.folderId || '').trim() || getEffectiveGoogleFolderId(db.settings);
+      const provisioned = await gasProvision(targetSheetId, targetFolderId);
       const { sheetId, sheetUrl, folderId, folderUrl } = provisioned;
       let importedFromSheet = false;
       let syncedFilesCount = 0;
 
       if (b.mode !== 'overwrite') {
-        const sheetInfo = await gasInspect();
+        const sheetInfo = await gasInspect(sheetId, folderId);
         if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings))) {
-          const imported = await gasImport();
+          const imported = await gasImport(sheetId, folderId);
           applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
           importedFromSheet = true;
         }
@@ -5316,13 +5356,15 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
 
   try {
     if (mode === 'apps-script') {
-      const sheetInfo = await gasInspect();
+      const targetSheetId = getEffectiveGoogleSheetId(db.settings);
+      const targetFolderId = getEffectiveGoogleFolderId(db.settings);
+      const sheetInfo = await gasInspect(targetSheetId, targetFolderId);
       const { sheetId, sheetUrl, folderId, folderUrl } = sheetInfo;
       let importedFromSheet = false;
       let syncedFilesCount = 0;
 
       if (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings)) {
-        const imported = await gasImport();
+        const imported = await gasImport(sheetId || targetSheetId, folderId || targetFolderId);
         applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
         importedFromSheet = true;
       } else {
@@ -5779,13 +5821,68 @@ app.put('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequ
   const db = loadDb();
   if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
-  const item = db.projectStatuses.find((s) => s.statusId === req.params.id);
+  const body = (req.body || {}) as Record<string, unknown>;
+  const reqId = String(req.params.id || '').trim();
+  const linkedProjectId = String(body.linkedProjectId || '').trim();
+
+  let item = db.projectStatuses.find((s) => s.statusId === reqId);
+  if (!item && linkedProjectId) {
+    item = db.projectStatuses.find((s) => s.linkedProjectId === linkedProjectId);
+  }
+
   if (!item) {
-    res.status(404).json({ success: false, message: 'ไม่พบรายการสถานะโครงการ' });
+    const { error, values } = sanitizeProjectStatusFields(body);
+    if (error || !values) {
+      res.status(404).json({ success: false, message: 'ไม่พบรายการสถานะโครงการ' });
+      return;
+    }
+    const now = nowIso();
+    const maxOrder = db.projectStatuses.reduce((max, row) => Math.max(max, Number(row.itemOrder || 0)), 0);
+    const validStatusId =
+      reqId && reqId !== 'undefined' && reqId !== 'null' ? reqId : generateId('PST');
+    const createdAtRaw = String(body.createdAt || '').trim();
+    const record: ProjectStatusRecord = {
+      statusId: validStatusId,
+      itemOrder: body.itemOrder !== undefined ? Number(values.itemOrder) : maxOrder + 1,
+      fiscalYear: values.fiscalYear || db.settings.defaultFiscalYear || '2569',
+      linkedProjectId: values.linkedProjectId || '',
+      planProjectActivity: values.planProjectActivity || '',
+      unit: values.unit || '',
+      target: values.target || '',
+      budget: Number(values.budget || 0),
+      implementingUnit: values.implementingUnit || '',
+      q1: Boolean(values.q1),
+      q2: Boolean(values.q2),
+      q3: Boolean(values.q3),
+      q4: Boolean(values.q4),
+      approvalDate: values.approvalDate || '',
+      approvalStatus: values.approvalStatus || 'ยังไม่ขออนุมัติ',
+      isLoan: Boolean(values.isLoan),
+      isProcurement: Boolean(values.isProcurement),
+      isHiredOperation: Boolean(values.isHiredOperation),
+      isActivityCompleted: Boolean(values.isActivityCompleted),
+      refundRemaining: Boolean(values.refundRemaining),
+      refundBudget: Boolean(values.refundBudget),
+      recordedInBpm: Boolean(values.recordedInBpm),
+      notes: values.notes || '',
+      createdAt: createdAtRaw || now,
+      updatedAt: now,
+      createdBy: user.userId,
+      updatedBy: user.userId,
+    };
+    db.projectStatuses.push(record);
+    addAuditLog(
+      db,
+      user,
+      'แก้ไขสถานะโครงการ',
+      `บันทึกสถานะโครงการ "${record.planProjectActivity.slice(0, 80)}"`,
+      record.statusId
+    );
+    await saveDb(db);
+    res.json({ success: true, message: 'อัปเดตสถานะโครงการสำเร็จ', data: record });
     return;
   }
 
-  const body = (req.body || {}) as Record<string, unknown>;
   const { error, values } = sanitizeProjectStatusFields(body, item);
   if (error || !values) {
     res.status(400).json({ success: false, message: error || 'ข้อมูลไม่ถูกต้อง' });
@@ -5812,7 +5909,12 @@ app.delete('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedR
   const db = loadDb();
   if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
   const user = req.authUser || PUBLIC_GUEST_ACTOR;
-  const idx = db.projectStatuses.findIndex((s) => s.statusId === req.params.id);
+  const reqId = String(req.params.id || '').trim();
+  const linkedProjectId = String(req.query.linkedProjectId || '').trim();
+  let idx = db.projectStatuses.findIndex((s) => s.statusId === reqId);
+  if (idx === -1 && linkedProjectId) {
+    idx = db.projectStatuses.findIndex((s) => s.linkedProjectId === linkedProjectId);
+  }
   if (idx === -1) {
     res.status(404).json({ success: false, message: 'ไม่พบรายการสถานะโครงการ' });
     return;

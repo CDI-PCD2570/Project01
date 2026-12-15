@@ -19,7 +19,8 @@ import {
   formatThaiDate,
   formatThaiDateTime,
   getCachedApiData,
-  isApiCacheFresh,
+  patchStartupSnapshot,
+  setCachedApiData,
   triggerBlobDownload,
 } from '../lib/api';
 import { useRealtimeRefresh } from '../lib/realtime';
@@ -206,9 +207,6 @@ export function ProjectStatusView({
 
   useEffect(() => {
     const cached = getCachedApiData<ProjectStatusRecord[]>('/api/project-statuses');
-    if (cached && isApiCacheFresh('/api/project-statuses', 3500)) {
-      return;
-    }
     void loadStatuses(Boolean(cached));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -400,6 +398,8 @@ export function ProjectStatusView({
     try {
       const payload = {
         ...form,
+        linkedProjectId: editingItem?.linkedProjectId || '',
+        createdAt: editingItem?.createdAt || undefined,
         itemOrder: Math.floor(orderNum),
         budget: budgetNum,
       };
@@ -416,6 +416,16 @@ export function ProjectStatusView({
         notify('error', 'บันทึกไม่สำเร็จ', res.message);
         return;
       }
+      const savedRecord = res.data;
+      setItems((prev) => {
+        const exists = prev.some((r) => r.statusId === savedRecord.statusId);
+        const next = exists
+          ? prev.map((r) => (r.statusId === savedRecord.statusId ? savedRecord : r))
+          : [...prev, savedRecord];
+        setCachedApiData('/api/project-statuses', next);
+        patchStartupSnapshot({ projectStatuses: next });
+        return next;
+      });
       notify('success', editingItem ? 'อัปเดตสถานะโครงการสำเร็จ' : 'เพิ่มรายการสถานะโครงการสำเร็จ');
       setFormOpen(false);
       await loadStatuses(true);
@@ -427,20 +437,59 @@ export function ProjectStatusView({
   const handleQuickPatch = (item: ProjectStatusRecord, patch: Partial<ProjectStatusRecord>) => {
     runProtected(() => {
       const previous = item;
-      setItems((prev) => prev.map((r) => (r.statusId === item.statusId ? { ...r, ...patch } : r)));
+      const merged = { ...item, ...patch };
+      setItems((prev) => prev.map((r) => (r.statusId === item.statusId ? merged : r)));
       setSavingIds((prev) => ({ ...prev, [item.statusId]: true }));
 
       void apiFetch<ProjectStatusRecord>(`/api/project-statuses/${item.statusId}`, {
         method: 'PUT',
         body: JSON.stringify(patch),
       })
+        .then(async (res) => {
+          if (!res.success && res.message?.includes('ไม่พบรายการสถานะโครงการ')) {
+            return apiFetch<ProjectStatusRecord>(`/api/project-statuses/${item.statusId}`, {
+              method: 'PUT',
+              body: JSON.stringify({
+                itemOrder: merged.itemOrder,
+                fiscalYear: merged.fiscalYear,
+                linkedProjectId: merged.linkedProjectId || '',
+                planProjectActivity: merged.planProjectActivity,
+                unit: merged.unit,
+                target: merged.target,
+                budget: merged.budget,
+                implementingUnit: merged.implementingUnit,
+                q1: merged.q1,
+                q2: merged.q2,
+                q3: merged.q3,
+                q4: merged.q4,
+                approvalDate: merged.approvalDate || '',
+                approvalStatus: merged.approvalStatus,
+                isLoan: merged.isLoan,
+                isProcurement: merged.isProcurement,
+                isHiredOperation: merged.isHiredOperation,
+                isActivityCompleted: merged.isActivityCompleted,
+                refundRemaining: merged.refundRemaining,
+                refundBudget: merged.refundBudget,
+                recordedInBpm: merged.recordedInBpm,
+                notes: merged.notes || '',
+                createdAt: merged.createdAt,
+              }),
+            });
+          }
+          return res;
+        })
         .then((res) => {
           if (!res.success || !res.data) {
             setItems((prev) => prev.map((r) => (r.statusId === item.statusId ? previous : r)));
             notify('error', 'อัปเดตสถานะไม่สำเร็จ', res.message);
           } else {
             const updated = res.data;
-            setItems((prev) => prev.map((r) => (r.statusId === item.statusId ? updated : r)));
+            setItems((prev) => {
+              const next = prev.map((r) => (r.statusId === item.statusId ? updated : r));
+              setCachedApiData('/api/project-statuses', next);
+              patchStartupSnapshot({ projectStatuses: next });
+              return next;
+            });
           }
         })
         .catch(() => {
@@ -473,6 +522,8 @@ export function ProjectStatusView({
             return;
           }
           setItems(res.data.items);
+          setCachedApiData('/api/project-statuses', res.data.items);
+          patchStartupSnapshot({ projectStatuses: res.data.items });
           if (res.data.addedCount > 0) {
             notify('success', 'ดึงข้อมูลจากทะเบียนโครงการสำเร็จ', `เพิ่ม ${res.data.addedCount} รายการ`);
           } else {
@@ -487,10 +538,13 @@ export function ProjectStatusView({
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await apiFetch(`/api/project-statuses/${deleteTarget.statusId}`, {
+      const qs = deleteTarget.linkedProjectId
+        ? `?linkedProjectId=${encodeURIComponent(deleteTarget.linkedProjectId)}`
+        : '';
+      const res = await apiFetch(`/api/project-statuses/${deleteTarget.statusId}${qs}`, {
         method: 'DELETE',
       });
-      if (!res.success) {
+      if (!res.success && !res.message?.includes('ไม่พบรายการสถานะโครงการ')) {
         notify('error', 'ลบรายการไม่สำเร็จ', res.message);
         return;
       }
