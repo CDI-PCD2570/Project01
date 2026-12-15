@@ -1,4 +1,4 @@
-/**
+export const APPS_SCRIPT_TEMPLATE = `/**
  * Google Apps Script — ระบบบริหารจัดการโครงการ (เชื่อมต่อ Google Sheets & Google Drive อัตโนมัติ ไม่ต้องล็อกอิน Google Account)
  *
  * วิธีใช้งานครั้งแรก / อัปเดตสคริปต์:
@@ -380,7 +380,6 @@ function doPost(e) {
         }
       }
 
-      // Also update raw 33-col Sheet tab (Cols X - AG = cols 24..33) if targetTitle matches
       var targetMatchName = String(body.subActivityName || body.projectName || '').trim();
       if (targetMatchName) {
         var allSheets = ss.getSheets();
@@ -431,3 +430,4 @@ function doPost(e) {
     });
   }
 }
+`;
