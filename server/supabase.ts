@@ -3,12 +3,17 @@ import type { DatabaseSchema, SessionEntry } from './types.ts';
 const supabaseUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const FILES_BUCKET = 'pms-files';
+const IS_PRODUCTION = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NODE_ENV === 'production');
 
 export const HAS_SUPABASE = Boolean(supabaseUrl && serviceRoleKey);
 
 export function validateSupabaseConfig(): void {
-  if ((supabaseUrl || serviceRoleKey) && !HAS_SUPABASE) {
-    throw new Error('Configure both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
+  const missing = [
+    !supabaseUrl && 'SUPABASE_URL',
+    !serviceRoleKey && 'SUPABASE_SERVICE_ROLE_KEY',
+  ].filter(Boolean);
+  if (missing.length > 0 && (IS_PRODUCTION || supabaseUrl || serviceRoleKey)) {
+    throw new Error(`Missing Supabase environment variables: ${missing.join(', ')}`);
   }
 }
 
