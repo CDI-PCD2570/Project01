@@ -54,6 +54,11 @@ import {
   verifySpreadsheet,
 } from './googleWorkspace.ts';
 import type { SyncableDbView } from './googleWorkspace.ts';
+import {
+  fetchCsvFromGoogleSheetUrl,
+  parseGoogleSheetLocation,
+  parseProjectStatusCsv,
+} from './projectStatusSheet.ts';
 
 dotenv.config();
 
@@ -113,6 +118,8 @@ interface InternalSettings {
   googleDriveFolderUrl?: string;
   googleLastSyncedAt?: string;
   googleDisconnected?: boolean;
+  projectStatusSheetUrl?: string;
+  projectStatusSheetSyncedAt?: string;
   updatedAt: string;
 }
 
@@ -419,6 +426,8 @@ function createDefaultDb(): DatabaseSchema {
         : '',
       googleLastSyncedAt: '',
       googleDisconnected: false,
+      projectStatusSheetUrl: '',
+      projectStatusSheetSyncedAt: '',
       updatedAt: createdAt,
     },
     users: [defaultAdmin],
@@ -737,6 +746,8 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
       projectStatuses: db.settings.projectStatuses,
       googleSheetId: getEffectiveGoogleSheetId(db.settings),
       googleDriveFolderId: getEffectiveGoogleFolderId(db.settings),
+      projectStatusSheetUrl: db.settings.projectStatusSheetUrl || '',
+      projectStatusSheetSyncedAt: db.settings.projectStatusSheetSyncedAt || '',
       updatedAt: db.settings.updatedAt,
     },
     users: db.users.map((u) => sanitizeUser(u, db.departments)),
@@ -1514,6 +1525,8 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     googleLastSyncedAt: s.googleLastSyncedAt || '',
     googleSyncMode: syncMode,
     googleConfigured: syncMode !== 'unconfigured',
+    projectStatusSheetUrl: s.projectStatusSheetUrl || '',
+    projectStatusSheetSyncedAt: s.projectStatusSheetSyncedAt || '',
     updatedAt: s.updatedAt,
   };
 }
@@ -5005,6 +5018,8 @@ function applyImportedSheetToDb(
     if (s.budgetTypes.length > 0) db.settings.budgetTypes = s.budgetTypes;
     if (s.expenseCategories.length > 0) db.settings.expenseCategories = s.expenseCategories;
     if (s.projectStatuses.length > 0) db.settings.projectStatuses = s.projectStatuses;
+    if (s.projectStatusSheetUrl !== undefined) db.settings.projectStatusSheetUrl = s.projectStatusSheetUrl;
+    if (s.projectStatusSheetSyncedAt !== undefined) db.settings.projectStatusSheetSyncedAt = s.projectStatusSheetSyncedAt;
   }
 
   if (imported.departments && imported.departments.length > 0) {
@@ -5961,6 +5976,211 @@ app.post('/api/project-statuses/import-projects', requireAdmin, async (req: Auth
       googleSynced,
     },
   });
+});
+
+app.post('/api/project-statuses/connect-sheet', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+  const user = req.authUser || PUBLIC_GUEST_ACTOR;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const rawSheetUrl = String(body.sheetUrl ?? '').trim();
+  const rawCsvText = typeof body.csvText === 'string' ? body.csvText : '';
+  const saveOnly = Boolean(body.saveOnly);
+  const mode = body.mode === 'replace' ? 'replace' : 'merge';
+  const fiscalYear =
+    String(body.fiscalYear || db.settings.defaultFiscalYear || '2570')
+      .replace(/^พ\.ศ\.\s*/i, '')
+      .trim() || '2570';
+
+  const sortStatuses = (items: ProjectStatusRecord[]) =>
+    [...items].sort(
+      (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
+    );
+
+  if (saveOnly) {
+    try {
+      if (!rawSheetUrl) {
+        db.settings.projectStatusSheetUrl = '';
+      } else {
+        const loc = parseGoogleSheetLocation(rawSheetUrl);
+        db.settings.projectStatusSheetUrl = loc.canonicalUrl;
+      }
+      addAuditLog(
+        db,
+        user,
+        'บันทึกลิงก์ Google Sheet สถานะโครงการ',
+        db.settings.projectStatusSheetUrl
+          ? `บันทึกลิงก์ Google Sheet: ${db.settings.projectStatusSheetUrl}`
+          : 'ล้างลิงก์ Google Sheet สถานะโครงการ',
+        'PROJECT_STATUS_SHEET_LINK'
+      );
+      const googleSynced = await saveDb(db);
+      res.json({
+        success: true,
+        message: db.settings.projectStatusSheetUrl
+          ? 'บันทึกลิงก์ Google Sheet เรียบร้อยแล้ว'
+          : 'ล้างลิงก์ Google Sheet เรียบร้อยแล้ว',
+        data: {
+          sheetUrl: db.settings.projectStatusSheetUrl || '',
+          syncedAt: db.settings.projectStatusSheetSyncedAt || '',
+          items: sortStatuses(db.projectStatuses),
+          googleSynced,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        message: err instanceof Error ? err.message : 'รูปแบบลิงก์ Google Sheet ไม่ถูกต้อง',
+      });
+    }
+    return;
+  }
+
+  try {
+    let csvText = rawCsvText;
+    let canonicalUrl = db.settings.projectStatusSheetUrl || '';
+
+    if (!csvText.trim()) {
+      const targetUrl = rawSheetUrl || canonicalUrl;
+      if (!targetUrl) {
+        res.status(400).json({ success: false, message: 'กรุณาวางลิงก์ Google Sheet ก่อนเชื่อมต่อข้อมูล' });
+        return;
+      }
+      let saToken: string | undefined;
+      if (getServerGoogleSyncMode() === 'service-account') {
+        saToken = await getServiceAccountAccessToken().catch(() => undefined);
+      }
+      const fetched = await fetchCsvFromGoogleSheetUrl(targetUrl, saToken);
+      csvText = fetched.csvText;
+      canonicalUrl = fetched.location.canonicalUrl;
+    } else if (rawSheetUrl) {
+      canonicalUrl = parseGoogleSheetLocation(rawSheetUrl).canonicalUrl;
+    }
+
+    const parsed = parseProjectStatusCsv(csvText, {
+      fiscalYear,
+      actorUserId: user.userId,
+    });
+
+    const normalizeTitleKey = (t: string) =>
+      t
+        .replace(/^\[[^\]]+\]\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+    const now = nowIso();
+    let addedCount = 0;
+    let updatedCount = 0;
+
+    if (mode === 'replace') {
+      const existingByTitle = new Map<string, ProjectStatusRecord>();
+      for (const ex of db.projectStatuses) {
+        existingByTitle.set(normalizeTitleKey(ex.planProjectActivity), ex);
+      }
+      db.projectStatuses = parsed.records.map((rec) => {
+        const matched = existingByTitle.get(normalizeTitleKey(rec.planProjectActivity));
+        return {
+          ...rec,
+          statusId: matched?.statusId || rec.statusId,
+          linkedProjectId: matched?.linkedProjectId || rec.linkedProjectId || '',
+          createdAt: matched?.createdAt || now,
+          createdBy: matched?.createdBy || user.userId,
+        };
+      });
+      addedCount = db.projectStatuses.length;
+    } else {
+      const existingByTitle = new Map<string, ProjectStatusRecord>();
+      for (const ex of db.projectStatuses) {
+        existingByTitle.set(normalizeTitleKey(ex.planProjectActivity), ex);
+      }
+      let maxOrder = db.projectStatuses.reduce((m, r) => Math.max(m, Number(r.itemOrder || 0)), 0);
+
+      for (const rec of parsed.records) {
+        const key = normalizeTitleKey(rec.planProjectActivity);
+        const existing = existingByTitle.get(key);
+        if (existing) {
+          Object.assign(existing, {
+            fiscalYear: rec.fiscalYear || existing.fiscalYear,
+            unit: rec.unit || existing.unit,
+            target: rec.target || existing.target,
+            budget: rec.budget > 0 ? rec.budget : existing.budget,
+            implementingUnit: rec.implementingUnit || existing.implementingUnit,
+            q1: rec.q1,
+            q2: rec.q2,
+            q3: rec.q3,
+            q4: rec.q4,
+            approvalDate: rec.approvalDate || existing.approvalDate,
+            approvalStatus: rec.approvalStatus,
+            isLoan: rec.isLoan,
+            isProcurement: rec.isProcurement,
+            isHiredOperation: rec.isHiredOperation,
+            isActivityCompleted: rec.isActivityCompleted,
+            refundRemaining: rec.refundRemaining,
+            refundBudget: rec.refundBudget,
+            recordedInBpm: rec.recordedInBpm,
+            notes: rec.notes || existing.notes,
+            subActivities:
+              rec.subActivities && rec.subActivities.length > 0
+                ? rec.subActivities
+                : existing.subActivities || [],
+            updatedAt: now,
+            updatedBy: user.userId,
+          });
+          updatedCount += 1;
+        } else {
+          maxOrder += 1;
+          const nextRec: ProjectStatusRecord = {
+            ...rec,
+            itemOrder: maxOrder,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: user.userId,
+            updatedBy: user.userId,
+          };
+          db.projectStatuses.push(nextRec);
+          existingByTitle.set(key, nextRec);
+          addedCount += 1;
+        }
+      }
+    }
+
+    if (canonicalUrl) {
+      db.settings.projectStatusSheetUrl = canonicalUrl;
+    }
+    db.settings.projectStatusSheetSyncedAt = now;
+
+    addAuditLog(
+      db,
+      user,
+      'เชื่อมต่อข้อมูล Google Sheet สถานะโครงการ',
+      `นำเข้า/อัปเดตสถานะโครงการจากลิงก์ Google Sheet (เพิ่ม ${addedCount}, อัปเดต ${updatedCount}, กิจกรรมย่อย ${parsed.subActivityCount} รายการ)`,
+      'PROJECT_STATUS_SHEET_SYNC'
+    );
+    const googleSynced = await saveDb(db);
+
+    res.json({
+      success: true,
+      message: googleSynced
+        ? `เชื่อมต่อและนำเข้าข้อมูลสำเร็จ (${parsed.records.length} โครงการ / ${parsed.subActivityCount} กิจกรรมย่อย) และบันทึกลงระบบแล้ว`
+        : `นำเข้าข้อมูลสำเร็จ (${parsed.records.length} โครงการ / ${parsed.subActivityCount} กิจกรรมย่อย) แต่ซิงก์ฐานข้อมูล Google Sheet ชั่วคราวไม่สำเร็จ`,
+      data: {
+        addedCount,
+        updatedCount,
+        subActivityCount: parsed.subActivityCount,
+        totalImported: parsed.records.length,
+        sheetUrl: db.settings.projectStatusSheetUrl || '',
+        syncedAt: db.settings.projectStatusSheetSyncedAt || now,
+        items: sortStatuses(db.projectStatuses),
+        googleSynced,
+      },
+    });
+  } catch (err) {
+    res.status(400).json({
+      success: false,
+      message: err instanceof Error ? err.message : 'ไม่สามารถดึงข้อมูลจาก Google Sheet ได้',
+    });
+  }
 });
 
 app.put('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {

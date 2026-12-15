@@ -37,6 +37,8 @@ export interface PublicSettings {
   googleSyncMode?: 'apps-script' | 'service-account' | 'unconfigured';
   googleConfigured?: boolean;
   googleDisconnected?: boolean;
+  projectStatusSheetUrl?: string;
+  projectStatusSheetSyncedAt?: string;
   updatedAt: string;
 }
 

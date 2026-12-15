@@ -32,6 +32,8 @@ export interface SyncableDbView {
     projectStatuses: string[];
     googleSheetId: string;
     googleDriveFolderId: string;
+    projectStatusSheetUrl?: string;
+    projectStatusSheetSyncedAt?: string;
     updatedAt: string;
   };
   users: UserRecord[];
@@ -635,6 +637,8 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     ['projectStatuses', cell(db.settings.projectStatuses), cell(db.settings.updatedAt)],
     ['googleSheetId', cell(db.settings.googleSheetId), cell(db.settings.updatedAt)],
     ['googleDriveFolderId', cell(db.settings.googleDriveFolderId), cell(db.settings.updatedAt)],
+    ['projectStatusSheetUrl', cell(db.settings.projectStatusSheetUrl), cell(db.settings.updatedAt)],
+    ['projectStatusSheetSyncedAt', cell(db.settings.projectStatusSheetSyncedAt), cell(db.settings.updatedAt)],
     ['projectStatusesBackupCount', backup.count, cell(db.settings.updatedAt)],
     ['projectStatusesBackupChunks', backup.chunks.length, cell(db.settings.updatedAt)],
     ...backup.chunks.map((chunk, idx) => [`projectStatusesBackup_${idx}`, chunk, cell(db.settings.updatedAt)]),
@@ -1267,6 +1271,8 @@ export function parseTablesToDatabase(
         projectStatuses: splitCsvList(getVal('projectStatuses')),
         googleSheetId: getVal('googleSheetId', fallbackSheetId) || fallbackSheetId,
         googleDriveFolderId: getVal('googleDriveFolderId', ''),
+        projectStatusSheetUrl: getVal('projectStatusSheetUrl', ''),
+        projectStatusSheetSyncedAt: getVal('projectStatusSheetSyncedAt', ''),
         updatedAt,
       };
     }
