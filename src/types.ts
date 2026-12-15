@@ -276,6 +276,38 @@ export interface DashboardData {
   }[];
 }
 
+export type ProjectStatusApproval = 'ยังไม่ขออนุมัติ' | 'รออนุมัติ' | 'อนุมัติแล้ว' | 'ไม่อนุมัติ';
+
+export interface ProjectStatusRecord {
+  statusId: string;
+  itemOrder: number;
+  fiscalYear: string;
+  linkedProjectId?: string;
+  planProjectActivity: string;
+  unit: string;
+  target: string;
+  budget: number;
+  implementingUnit: string;
+  q1: boolean;
+  q2: boolean;
+  q3: boolean;
+  q4: boolean;
+  approvalDate: string;
+  approvalStatus: ProjectStatusApproval;
+  isLoan: boolean;
+  isProcurement: boolean;
+  isHiredOperation: boolean;
+  isActivityCompleted: boolean;
+  refundRemaining: boolean;
+  refundBudget: boolean;
+  recordedInBpm: boolean;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy: string;
+}
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   message: string;

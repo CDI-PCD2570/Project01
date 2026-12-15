@@ -18,6 +18,8 @@ import type {
   LogRecord,
   ProgressRecord,
   ProjectRecord,
+  ProjectStatusApproval,
+  ProjectStatusRecord,
   PublicSettings,
   ReportRecord,
   UserRecord,
@@ -123,6 +125,7 @@ interface DatabaseSchema {
   reports: ReportRecord[];
   files: FileRecord[];
   logs: LogRecord[];
+  projectStatuses: ProjectStatusRecord[];
 }
 
 interface SessionEntry {
@@ -423,6 +426,7 @@ function createDefaultDb(): DatabaseSchema {
     reports: [],
     files: [],
     logs: [],
+    projectStatuses: [],
   };
 }
 
@@ -629,6 +633,7 @@ export function loadDb(): DatabaseSchema {
       }
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as DatabaseSchema;
+      if (!Array.isArray(parsed.projectStatuses)) parsed.projectStatuses = [];
       cachedDb = parsed;
       cachedDbMtimeMs = stat.mtimeMs;
       bumpDbVersion();
@@ -654,6 +659,7 @@ export function loadDb(): DatabaseSchema {
     }
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as DatabaseSchema;
+    if (!Array.isArray(parsed.projectStatuses)) parsed.projectStatuses = [];
     cachedDb = parsed;
     cachedDbMtimeMs = stat.mtimeMs;
     bumpDbVersion();
@@ -737,6 +743,7 @@ function buildSyncableDbView(db: DatabaseSchema): SyncableDbView {
     reports: db.reports,
     files: db.files,
     logs: db.logs,
+    projectStatuses: db.projectStatuses || [],
   };
 }
 
@@ -998,6 +1005,7 @@ function getDbRevision(db: DatabaseSchema): string {
     db.departments.length,
     db.users.length,
     db.logs.length,
+    (db.projectStatuses || []).length,
   ].join('|');
 }
 
@@ -1242,6 +1250,7 @@ export async function syncDbFromKv(force = false): Promise<void> {
   if (remoteDbRaw) {
     try {
       const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
+      if (!Array.isArray(parsed.projectStatuses)) parsed.projectStatuses = [];
       cachedDb = parsed;
       bumpDbVersion();
       if (IS_VERCEL) {
@@ -1267,6 +1276,7 @@ export async function initStorage(): Promise<void> {
         if (remoteDbRaw) {
           try {
             const parsed = JSON.parse(remoteDbRaw) as DatabaseSchema;
+            if (!Array.isArray(parsed.projectStatuses)) parsed.projectStatuses = [];
             cachedDb = parsed;
             writeDbLocal(parsed);
             db = parsed;
@@ -2628,6 +2638,9 @@ function buildStartupPayload(
       dashboard,
       projects: getMemoizedEnrichedProjects(db).list,
       activities: buildEnrichedActivitiesList(db),
+      projectStatuses: [...(db.projectStatuses || [])].sort(
+        (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
+      ),
       authUser: isAdmin ? actor : null,
       isAdmin,
       revision: getDbRevision(db),
@@ -4610,6 +4623,7 @@ async function buildBackupZipToFile(
   zip.file('sheets/Reports.json', JSON.stringify(db.reports, null, 2), jsonZipOpts);
   zip.file('sheets/Files.json', JSON.stringify(db.files, null, 2), jsonZipOpts);
   zip.file('sheets/Logs.json', JSON.stringify(db.logs, null, 2), jsonZipOpts);
+  zip.file('sheets/ProjectStatuses.json', JSON.stringify(db.projectStatuses || [], null, 2), jsonZipOpts);
 
   zip.file(
     'sheets_csv/Projects.csv',
@@ -4975,6 +4989,8 @@ function applyImportedSheetToDb(
   if (imported.reports) db.reports = imported.reports;
   if (imported.files) db.files = imported.files;
   if (imported.logs && imported.logs.length > 0) db.logs = imported.logs;
+  if (imported.projectStatuses) db.projectStatuses = imported.projectStatuses;
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
 
   db.settings.googleDisconnected = false;
   db.settings.googleSheetId = sheetId;
@@ -5432,6 +5448,343 @@ app.get('/api/realtime/stream', optionalAuth, (req: AuthenticatedRequest, res: R
       realtimeWatcherTimer = null;
     }
   });
+});
+
+const ALLOWED_PROJECT_STATUS_APPROVALS: ProjectStatusApproval[] = [
+  'ยังไม่ขออนุมัติ',
+  'รออนุมัติ',
+  'อนุมัติแล้ว',
+  'ไม่อนุมัติ',
+];
+
+function sanitizeProjectStatusFields(
+  b: Record<string, unknown>,
+  existing?: ProjectStatusRecord
+): { error?: string; values?: Partial<ProjectStatusRecord> } {
+  const hasPlan = b.planProjectActivity !== undefined;
+  const planProjectActivity = hasPlan
+    ? String(b.planProjectActivity || '').trim().slice(0, 1000)
+    : existing?.planProjectActivity || '';
+  if (!existing && !planProjectActivity) {
+    return { error: 'กรุณาระบุชื่อแผนงานงบประมาณ / ผลผลิต / โครงการ / กิจกรรม' };
+  }
+  if (hasPlan && !planProjectActivity) {
+    return { error: 'ชื่อแผนงานงบประมาณ / ผลผลิต / โครงการ / กิจกรรม ต้องไม่เว้นว่าง' };
+  }
+
+  let budget = existing?.budget ?? 0;
+  if (b.budget !== undefined) {
+    const num = Number(b.budget);
+    if (!Number.isFinite(num) || num < 0) {
+      return { error: 'งบประมาณต้องเป็นตัวเลขที่ถูกต้องและไม่ติดลบ' };
+    }
+    budget = num;
+  }
+
+  let approvalStatus: ProjectStatusApproval = existing?.approvalStatus || 'ยังไม่ขออนุมัติ';
+  if (b.approvalStatus !== undefined) {
+    const candidate = String(b.approvalStatus || '').trim() as ProjectStatusApproval;
+    if (!ALLOWED_PROJECT_STATUS_APPROVALS.includes(candidate)) {
+      return { error: 'สถานะการอนุมัติดำเนินงานไม่ถูกต้อง' };
+    }
+    approvalStatus = candidate;
+  }
+
+  let approvalDate = existing?.approvalDate || '';
+  if (b.approvalDate !== undefined) {
+    const rawDate = String(b.approvalDate || '').trim().slice(0, 30);
+    if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      return { error: 'รูปแบบวัน เดือน ปี ไม่ถูกต้อง' };
+    }
+    approvalDate = rawDate;
+  }
+
+  let itemOrder = existing?.itemOrder ?? 1;
+  if (b.itemOrder !== undefined) {
+    const ord = Number(b.itemOrder);
+    if (!Number.isFinite(ord) || ord < 0) {
+      return { error: 'ลำดับรายการไม่ถูกต้อง' };
+    }
+    itemOrder = Math.floor(ord);
+  }
+
+  return {
+    values: {
+      itemOrder,
+      fiscalYear: b.fiscalYear !== undefined ? String(b.fiscalYear || '').trim().slice(0, 20) : existing?.fiscalYear || '2569',
+      linkedProjectId:
+        b.linkedProjectId !== undefined
+          ? String(b.linkedProjectId || '').trim().slice(0, 60)
+          : existing?.linkedProjectId || '',
+      planProjectActivity,
+      unit: b.unit !== undefined ? String(b.unit || '').trim().slice(0, 120) : existing?.unit || '',
+      target: b.target !== undefined ? String(b.target || '').trim().slice(0, 120) : existing?.target || '',
+      budget,
+      implementingUnit:
+        b.implementingUnit !== undefined
+          ? String(b.implementingUnit || '').trim().slice(0, 200)
+          : existing?.implementingUnit || '',
+      q1: b.q1 !== undefined ? Boolean(b.q1) : existing?.q1 ?? false,
+      q2: b.q2 !== undefined ? Boolean(b.q2) : existing?.q2 ?? false,
+      q3: b.q3 !== undefined ? Boolean(b.q3) : existing?.q3 ?? false,
+      q4: b.q4 !== undefined ? Boolean(b.q4) : existing?.q4 ?? false,
+      approvalDate,
+      approvalStatus,
+      isLoan: b.isLoan !== undefined ? Boolean(b.isLoan) : existing?.isLoan ?? false,
+      isProcurement: b.isProcurement !== undefined ? Boolean(b.isProcurement) : existing?.isProcurement ?? false,
+      isHiredOperation:
+        b.isHiredOperation !== undefined ? Boolean(b.isHiredOperation) : existing?.isHiredOperation ?? false,
+      isActivityCompleted:
+        b.isActivityCompleted !== undefined ? Boolean(b.isActivityCompleted) : existing?.isActivityCompleted ?? false,
+      refundRemaining:
+        b.refundRemaining !== undefined ? Boolean(b.refundRemaining) : existing?.refundRemaining ?? false,
+      refundBudget: b.refundBudget !== undefined ? Boolean(b.refundBudget) : existing?.refundBudget ?? false,
+      recordedInBpm: b.recordedInBpm !== undefined ? Boolean(b.recordedInBpm) : existing?.recordedInBpm ?? false,
+      notes: b.notes !== undefined ? String(b.notes || '').trim().slice(0, 2000) : existing?.notes || '',
+    },
+  };
+}
+
+function getQuarterCoverageFromDates(startDate: string, endDate: string): {
+  q1: boolean;
+  q2: boolean;
+  q3: boolean;
+  q4: boolean;
+} {
+  const sMs = parseLocalDateMs(startDate);
+  const eMs = parseLocalDateMs(endDate) ?? sMs;
+  if (sMs === null || eMs === null) {
+    return { q1: false, q2: false, q3: false, q4: false };
+  }
+  const start = new Date(Math.min(sMs, eMs) + BANGKOK_OFFSET_MS);
+  const end = new Date(Math.max(sMs, eMs) + BANGKOK_OFFSET_MS);
+  const res = { q1: false, q2: false, q3: false, q4: false };
+  const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  const limit = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+  let guard = 0;
+  while (cursor.getTime() <= limit.getTime() && guard < 48) {
+    const m = cursor.getUTCMonth();
+    if (m >= 9) res.q1 = true;
+    else if (m <= 2) res.q2 = true;
+    else if (m <= 5) res.q3 = true;
+    else res.q4 = true;
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    guard += 1;
+  }
+  return res;
+}
+
+app.get('/api/project-statuses', optionalAuth, (req: AuthenticatedRequest, res: Response) => {
+  sendCachedJson(req, res, 'project-statuses', () => {
+    const db = loadDb();
+    const list = [...(db.projectStatuses || [])].sort(
+      (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
+    );
+    return { success: true, message: 'สำเร็จ', data: list };
+  });
+});
+
+app.post('/api/project-statuses', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+  const user = req.authUser || PUBLIC_GUEST_ACTOR;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const { error, values } = sanitizeProjectStatusFields(body);
+  if (error || !values) {
+    res.status(400).json({ success: false, message: error || 'ข้อมูลไม่ถูกต้อง' });
+    return;
+  }
+
+  const maxOrder = db.projectStatuses.reduce((max, item) => Math.max(max, Number(item.itemOrder || 0)), 0);
+  const now = nowIso();
+  const record: ProjectStatusRecord = {
+    statusId: generateId('PST'),
+    itemOrder: body.itemOrder !== undefined ? Number(values.itemOrder) : maxOrder + 1,
+    fiscalYear: values.fiscalYear || db.settings.defaultFiscalYear || '2569',
+    linkedProjectId: values.linkedProjectId || '',
+    planProjectActivity: values.planProjectActivity || '',
+    unit: values.unit || '',
+    target: values.target || '',
+    budget: Number(values.budget || 0),
+    implementingUnit: values.implementingUnit || '',
+    q1: Boolean(values.q1),
+    q2: Boolean(values.q2),
+    q3: Boolean(values.q3),
+    q4: Boolean(values.q4),
+    approvalDate: values.approvalDate || '',
+    approvalStatus: values.approvalStatus || 'ยังไม่ขออนุมัติ',
+    isLoan: Boolean(values.isLoan),
+    isProcurement: Boolean(values.isProcurement),
+    isHiredOperation: Boolean(values.isHiredOperation),
+    isActivityCompleted: Boolean(values.isActivityCompleted),
+    refundRemaining: Boolean(values.refundRemaining),
+    refundBudget: Boolean(values.refundBudget),
+    recordedInBpm: Boolean(values.recordedInBpm),
+    notes: values.notes || '',
+    createdAt: now,
+    updatedAt: now,
+    createdBy: user.userId,
+    updatedBy: user.userId,
+  };
+
+  db.projectStatuses.push(record);
+  addAuditLog(
+    db,
+    user,
+    'เพิ่มสถานะโครงการ',
+    `เพิ่มรายการสถานะโครงการ "${record.planProjectActivity.slice(0, 80)}"`,
+    record.statusId
+  );
+  await saveDb(db);
+  res.json({ success: true, message: 'บันทึกรายการสถานะโครงการสำเร็จ', data: record });
+});
+
+app.post('/api/project-statuses/import-projects', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+  const user = req.authUser || PUBLIC_GUEST_ACTOR;
+  const fiscalYearFilter = String(req.body?.fiscalYear || '').trim();
+
+  const existingLinked = new Set(
+    db.projectStatuses.map((s) => s.linkedProjectId).filter((id): id is string => Boolean(id))
+  );
+  const enrichedProjects = getMemoizedEnrichedProjects(db).list;
+  const candidates = enrichedProjects.filter((p) => {
+    if (existingLinked.has(p.projectId)) return false;
+    if (fiscalYearFilter && p.fiscalYear !== fiscalYearFilter) return false;
+    return true;
+  });
+
+  if (candidates.length === 0) {
+    res.json({
+      success: true,
+      message: 'ไม่พบโครงการใหม่ที่ยังไม่ได้นำเข้าในตารางสถานะโครงการ',
+      data: { addedCount: 0, items: db.projectStatuses },
+    });
+    return;
+  }
+
+  let nextOrder = db.projectStatuses.reduce((max, item) => Math.max(max, Number(item.itemOrder || 0)), 0);
+  const now = nowIso();
+  const added: ProjectStatusRecord[] = [];
+
+  for (const p of candidates) {
+    nextOrder += 1;
+    const quarters = getQuarterCoverageFromDates(p.startDate, p.endDate);
+    const mappedApproval: ProjectStatusApproval =
+      p.approvalStatus === 'ผ่านการตรวจสอบ'
+        ? 'อนุมัติแล้ว'
+        : p.approvalStatus === 'ขอให้แก้ไข'
+          ? 'ไม่อนุมัติ'
+          : p.approvalStatus === 'รอตรวจสอบ'
+            ? 'รออนุมัติ'
+            : 'ยังไม่ขออนุมัติ';
+    const approvalDate = p.reviewedAt ? p.reviewedAt.slice(0, 10) : '';
+    const record: ProjectStatusRecord = {
+      statusId: generateId('PST'),
+      itemOrder: nextOrder,
+      fiscalYear: p.fiscalYear || db.settings.defaultFiscalYear || '2569',
+      linkedProjectId: p.projectId,
+      planProjectActivity: p.planName ? `${p.planName} / ${p.name}` : p.name,
+      unit: p.targetGroup ? 'คน/โครงการ' : 'โครงการ',
+      target: p.quantitativeTarget || '1',
+      budget: Number(p.budget || 0),
+      implementingUnit: p.responsibleName || p.departmentName || '',
+      q1: quarters.q1,
+      q2: quarters.q2,
+      q3: quarters.q3,
+      q4: quarters.q4,
+      approvalDate,
+      approvalStatus: mappedApproval,
+      isLoan: false,
+      isProcurement: false,
+      isHiredOperation: false,
+      isActivityCompleted: p.status === 'เสร็จสิ้น' || Number(p.progressPercent || 0) >= 100,
+      refundRemaining: false,
+      refundBudget: false,
+      recordedInBpm: false,
+      notes: p.notes || '',
+      createdAt: now,
+      updatedAt: now,
+      createdBy: user.userId,
+      updatedBy: user.userId,
+    };
+    db.projectStatuses.push(record);
+    added.push(record);
+  }
+
+  addAuditLog(
+    db,
+    user,
+    'นำเข้าสถานะโครงการ',
+    `นำเข้าสถานะโครงการจากทะเบียนโครงการจำนวน ${added.length} รายการ`,
+    'PROJECT_STATUS_IMPORT'
+  );
+  await saveDb(db);
+  res.json({
+    success: true,
+    message: `ดึงข้อมูลจากทะเบียนโครงการสำเร็จ (${added.length} รายการ)`,
+    data: {
+      addedCount: added.length,
+      items: [...db.projectStatuses].sort(
+        (a, b) => Number(a.itemOrder || 0) - Number(b.itemOrder || 0) || a.createdAt.localeCompare(b.createdAt)
+      ),
+    },
+  });
+});
+
+app.put('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+  const user = req.authUser || PUBLIC_GUEST_ACTOR;
+  const item = db.projectStatuses.find((s) => s.statusId === req.params.id);
+  if (!item) {
+    res.status(404).json({ success: false, message: 'ไม่พบรายการสถานะโครงการ' });
+    return;
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const { error, values } = sanitizeProjectStatusFields(body, item);
+  if (error || !values) {
+    res.status(400).json({ success: false, message: error || 'ข้อมูลไม่ถูกต้อง' });
+    return;
+  }
+
+  Object.assign(item, values, {
+    updatedAt: nowIso(),
+    updatedBy: user.userId,
+  });
+
+  addAuditLog(
+    db,
+    user,
+    'แก้ไขสถานะโครงการ',
+    `ปรับปรุงสถานะโครงการ "${item.planProjectActivity.slice(0, 80)}"`,
+    item.statusId
+  );
+  await saveDb(db);
+  res.json({ success: true, message: 'อัปเดตสถานะโครงการสำเร็จ', data: item });
+});
+
+app.delete('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const db = loadDb();
+  if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+  const user = req.authUser || PUBLIC_GUEST_ACTOR;
+  const idx = db.projectStatuses.findIndex((s) => s.statusId === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ success: false, message: 'ไม่พบรายการสถานะโครงการ' });
+    return;
+  }
+  const [removed] = db.projectStatuses.splice(idx, 1);
+  addAuditLog(
+    db,
+    user,
+    'ลบสถานะโครงการ',
+    `ลบรายการสถานะโครงการ "${removed.planProjectActivity.slice(0, 80)}"`,
+    removed.statusId
+  );
+  await saveDb(db);
+  res.json({ success: true, message: 'ลบรายการสถานะโครงการสำเร็จ' });
 });
 
 app.use('/api', (_req: Request, res: Response) => {

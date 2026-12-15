@@ -7,6 +7,8 @@ import type {
   LogRecord,
   ProgressRecord,
   ProjectRecord,
+  ProjectStatusApproval,
+  ProjectStatusRecord,
   ReportRecord,
   UserRecord,
 } from '../src/types.ts';
@@ -39,6 +41,7 @@ export interface SyncableDbView {
   reports: ReportRecord[];
   files: FileRecord[];
   logs: LogRecord[];
+  projectStatuses?: ProjectStatusRecord[];
 }
 
 export const SHEET_TABS = [
@@ -52,6 +55,7 @@ export const SHEET_TABS = [
   'Reports',
   'Files',
   'Logs',
+  'ProjectStatuses',
 ] as const;
 
 export type ServerGoogleSyncMode = 'apps-script' | 'service-account' | 'unconfigured';
@@ -891,6 +895,67 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     ]),
   ];
 
+  const projectStatusesRows: (string | number | boolean)[][] = [
+    [
+      'statusId',
+      'itemOrder',
+      'fiscalYear',
+      'linkedProjectId',
+      'planProjectActivity',
+      'unit',
+      'target',
+      'budget',
+      'implementingUnit',
+      'q1',
+      'q2',
+      'q3',
+      'q4',
+      'approvalDate',
+      'approvalStatus',
+      'isLoan',
+      'isProcurement',
+      'isHiredOperation',
+      'isActivityCompleted',
+      'refundRemaining',
+      'refundBudget',
+      'recordedInBpm',
+      'notes',
+      'createdAt',
+      'updatedAt',
+      'createdBy',
+      'updatedBy',
+    ],
+    ...(db.projectStatuses || []).map((ps) => [
+      cell(ps.statusId),
+      Number(ps.itemOrder || 0),
+      cell(ps.fiscalYear),
+      cell(ps.linkedProjectId),
+      cell(ps.planProjectActivity),
+      cell(ps.unit),
+      cell(ps.target),
+      Number(ps.budget || 0),
+      cell(ps.implementingUnit),
+      Boolean(ps.q1),
+      Boolean(ps.q2),
+      Boolean(ps.q3),
+      Boolean(ps.q4),
+      cell(ps.approvalDate),
+      cell(ps.approvalStatus),
+      Boolean(ps.isLoan),
+      Boolean(ps.isProcurement),
+      Boolean(ps.isHiredOperation),
+      Boolean(ps.isActivityCompleted),
+      Boolean(ps.refundRemaining),
+      Boolean(ps.refundBudget),
+      Boolean(ps.recordedInBpm),
+      cell(ps.notes),
+      cell(ps.createdAt),
+      cell(ps.updatedAt),
+      cell(ps.createdBy),
+      cell(ps.updatedBy),
+    ]),
+  ];
+
   return {
     Settings: settingsRows,
     Users: usersRows,
@@ -902,6 +967,7 @@ export function buildSyncableTables(db: SyncableDbView): Record<(typeof SHEET_TA
     Reports: reportsRows,
     Files: filesRows,
     Logs: logsRows,
+    ProjectStatuses: projectStatusesRows,
   };
 }
 
@@ -1284,6 +1350,47 @@ export function parseTablesToDatabase(
       action: r.action || '',
       detail: r.detail || '',
       recordId: r.recordId || '',
+    }));
+  }
+
+  if (byTab.has('ProjectStatuses')) {
+    const toBool = (val: string | undefined) => {
+      const normalized = String(val || '').trim().toLowerCase();
+      return normalized === 'true' || normalized === '1' || normalized === 'yes';
+    };
+    const rows = rowsToObjects(byTab.get('ProjectStatuses')).filter((r) => r.statusId);
+    out.projectStatuses = rows.map((r, idx) => ({
+      statusId: r.statusId,
+      itemOrder: Number(r.itemOrder || idx + 1) || idx + 1,
+      fiscalYear: r.fiscalYear || '2569',
+      linkedProjectId: r.linkedProjectId || '',
+      planProjectActivity: r.planProjectActivity || '',
+      unit: r.unit || '',
+      target: r.target || '',
+      budget: Number(r.budget || 0) || 0,
+      implementingUnit: r.implementingUnit || '',
+      q1: toBool(r.q1),
+      q2: toBool(r.q2),
+      q3: toBool(r.q3),
+      q4: toBool(r.q4),
+      approvalDate: r.approvalDate || '',
+      approvalStatus: (
+        ['ยังไม่ขออนุมัติ', 'รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'].includes(r.approvalStatus)
+          ? r.approvalStatus
+          : 'ยังไม่ขออนุมัติ'
+      ) as ProjectStatusApproval,
+      isLoan: toBool(r.isLoan),
+      isProcurement: toBool(r.isProcurement),
+      isHiredOperation: toBool(r.isHiredOperation),
+      isActivityCompleted: toBool(r.isActivityCompleted),
+      refundRemaining: toBool(r.refundRemaining),
+      refundBudget: toBool(r.refundBudget),
+      recordedInBpm: toBool(r.recordedInBpm),
+      notes: r.notes || '',
+      createdAt: r.createdAt || new Date().toISOString(),
+      updatedAt: r.updatedAt || new Date().toISOString(),
+      createdBy: r.createdBy || '',
+      updatedBy: r.updatedBy || '',
     }));
   }
 

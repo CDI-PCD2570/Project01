@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   FileText,
   FolderKanban,
@@ -51,6 +52,7 @@ import type {
   DashboardData,
   DepartmentRecord,
   ProjectRecord,
+  ProjectStatusRecord,
   PublicSettings,
   UserRecord,
 } from './types';
@@ -60,6 +62,9 @@ import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer,
 import type { ToastItem } from './components/UiKit';
 
 const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
+const ProjectStatusView = lazy(() =>
+  import('./components/ProjectStatusView').then((m) => ({ default: m.ProjectStatusView }))
+);
 const ProjectDetailView = lazy(() =>
   import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
 );
@@ -83,6 +88,7 @@ const LogsView = lazy(() => import('./components/AdminViews').then((m) => ({ def
 type ActiveView =
   | 'dashboard'
   | 'projects'
+  | 'project-status'
   | 'project-detail'
   | 'activities'
   | 'budgets'
@@ -116,6 +122,10 @@ function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
     case 'projects':
       void import('./components/ProjectsView');
       preloadApiGet('/api/projects');
+      break;
+    case 'project-status':
+      void import('./components/ProjectStatusView');
+      preloadApiGet('/api/project-statuses');
       break;
     case 'project-detail':
       void import('./components/ProjectDetailView');
@@ -197,6 +207,14 @@ const MENU_ITEMS: MenuItem[] = [
     activeGrad: 'grad-purple text-white shadow-[0_8px_18px_-4px_rgba(116,92,233,0.4)]',
     pastelBg: 'hover:bg-[#745CE9]/10',
     accentText: 'text-[#745CE9]',
+  },
+  {
+    id: 'project-status',
+    label: 'สถานะโครงการ',
+    icon: ClipboardCheck,
+    activeGrad: 'grad-teal text-white shadow-[0_8px_18px_-4px_rgba(32,191,193,0.4)]',
+    pastelBg: 'hover:bg-[#20BFC1]/10',
+    accentText: 'text-[#20BFC1]',
   },
   {
     id: 'activities',
@@ -375,6 +393,7 @@ interface StartupPayload {
   dashboard: DashboardData;
   projects?: ProjectRecord[];
   activities?: ActivityRecord[];
+  projectStatuses?: ProjectStatusRecord[];
   authUser: UserRecord | null;
   isAdmin: boolean;
   revision?: string;
@@ -483,6 +502,9 @@ export default function App() {
     }
     if (data.activities) {
       setCachedApiData('/api/activities', data.activities);
+    }
+    if (data.projectStatuses) {
+      setCachedApiData('/api/project-statuses', data.projectStatuses);
     }
     if (data.revision) {
       setLastKnownRevision(data.revision);
@@ -1215,6 +1237,15 @@ export default function App() {
                 isUnlocked={protectedUnlocked}
                 onRequireUnlock={requestUnlock}
                 onOpenProject={openProjectDetail}
+                notify={notify}
+              />
+            )}
+            {activeView === 'project-status' && (
+              <ProjectStatusView
+                settings={settings}
+                departments={departments}
+                isUnlocked={protectedUnlocked}
+                onRequireUnlock={requestUnlock}
                 notify={notify}
               />
             )}

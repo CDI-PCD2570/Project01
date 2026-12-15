@@ -23,6 +23,7 @@ var SHEET_TABS = [
   'Reports',
   'Files',
   'Logs',
+  'ProjectStatuses',
 ];
 
 function setupAutoSheetAndDrive() {
