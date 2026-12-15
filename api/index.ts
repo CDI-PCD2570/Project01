@@ -8,18 +8,7 @@ export const config = {
 };
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  try {
-    await initStorage();
-  } catch (error) {
-    console.error('[api] Storage initialization failed:', error);
-    res.statusCode = 503;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({
-      success: false,
-      message: 'ไม่สามารถเริ่มต้นระบบจัดเก็บข้อมูลได้',
-    }));
-    return;
-  }
+  await initStorage();
 
   const rawUrl = req.url || '/api';
   const parsed = new URL(rawUrl, 'http://localhost');

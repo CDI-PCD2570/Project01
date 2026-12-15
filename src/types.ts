@@ -29,6 +29,14 @@ export interface PublicSettings {
   hasAdminPassword: boolean;
   needsAdminSetup: boolean;
   isEphemeralServerless?: boolean;
+  googleSheetId?: string;
+  googleSheetUrl?: string;
+  googleDriveFolderId?: string;
+  googleDriveFolderUrl?: string;
+  googleLastSyncedAt?: string;
+  googleSyncMode?: 'apps-script' | 'service-account' | 'unconfigured';
+  googleConfigured?: boolean;
+  googleDisconnected?: boolean;
   updatedAt: string;
 }
 
@@ -196,6 +204,9 @@ export interface FileRecord {
   category: 'document' | 'image' | 'expense' | 'progress' | 'report' | 'branding';
   uploadedBy: string;
   uploadedByName: string;
+  driveFileId?: string;
+  driveWebViewLink?: string;
+  driveFolderId?: string;
   createdAt: string;
 }
 
@@ -267,38 +278,11 @@ export interface DashboardData {
 
 export type ProjectStatusApproval = 'ยังไม่ขออนุมัติ' | 'รออนุมัติ' | 'อนุมัติแล้ว' | 'ไม่อนุมัติ';
 
-export interface ProjectStatusSubActivity {
-  subActivityId: string;
-  linkedActivityId?: string;
-  name: string;
-  unit?: string;
-  target?: string;
-  budget: number;
-  implementingUnit?: string;
-  q1: boolean;
-  q2: boolean;
-  q3: boolean;
-  q4: boolean;
-  approvalDate?: string;
-  approvalStatus?: ProjectStatusApproval;
-  isLoan?: boolean;
-  isProcurement?: boolean;
-  isHiredOperation?: boolean;
-  isCompleted: boolean;
-  refundRemaining?: boolean;
-  refundBudget?: boolean;
-  recordedInBpm?: boolean;
-  notes?: string;
-}
-
 export interface ProjectStatusRecord {
   statusId: string;
   itemOrder: number;
   fiscalYear: string;
   linkedProjectId?: string;
-  linkedActivityId?: string;
-  subActivityName?: string;
-  subActivities?: ProjectStatusSubActivity[];
   planProjectActivity: string;
   unit: string;
   target: string;

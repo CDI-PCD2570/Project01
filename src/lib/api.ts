@@ -6,7 +6,7 @@ let authToken: string | null = null;
 const getCache = new Map<string, { data: unknown; ts: number; stale?: boolean }>();
 const inflightGets = new Map<string, Promise<ApiResponse<unknown>>>();
 
-const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v2';
+const STARTUP_SNAPSHOT_KEY = 'pms:startup_snapshot:v1';
 const AUTH_TOKEN_STORAGE_KEY = 'pms:auth_token:v1';
 let mutationRevisionHandler: ((revision: string) => void) | null = null;
 
@@ -90,9 +90,13 @@ export function getCachedApiData<T>(url: string): T | undefined {
   return getCache.has(url) ? (getCache.get(url)!.data as T) : undefined;
 }
 
-export function setCachedApiData(url: string, data: unknown): void {
+export function setCachedApiData(url: string, data: unknown, options?: { stale?: boolean }): void {
   if (data !== undefined) {
-    getCache.set(url, { data, ts: Date.now(), stale: false });
+    getCache.set(url, {
+      data,
+      ts: options?.stale ? 0 : Date.now(),
+      stale: Boolean(options?.stale),
+    });
   }
 }
 

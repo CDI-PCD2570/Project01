@@ -61,170 +61,29 @@ import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
-const MODULE_RELOAD_GUARD_KEY = 'pms:module_reload_at';
-
-function isDynamicImportError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err || '');
-  return (
-    msg.includes('Failed to fetch dynamically imported module') ||
-    msg.includes('Importing a module script failed') ||
-    msg.includes('Loading chunk') ||
-    msg.includes('ChunkLoadError')
-  );
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function lazyWithRetry<T extends React.ComponentType<any>>(
-  importer: () => Promise<{ default: T }>
-): React.LazyExoticComponent<T> {
-  return lazy(async () => {
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const mod = await importer();
-        if (typeof window !== 'undefined') {
-          try {
-            window.sessionStorage.removeItem(MODULE_RELOAD_GUARD_KEY);
-          } catch {
-            // ignore storage errors
-          }
-        }
-        return mod;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
-        }
-      }
-    }
-    if (typeof window !== 'undefined' && isDynamicImportError(lastErr)) {
-      try {
-        const prevReloadAt = Number(window.sessionStorage.getItem(MODULE_RELOAD_GUARD_KEY) || '0');
-        const now = Date.now();
-        if (!prevReloadAt || now - prevReloadAt > 15000) {
-          window.sessionStorage.setItem(MODULE_RELOAD_GUARD_KEY, String(now));
-          window.location.reload();
-          return await new Promise<{ default: T }>(() => undefined);
-        }
-      } catch {
-        // fall through to ErrorBoundary
-      }
-    }
-    throw lastErr;
-  });
-}
-
-function safePreload(importer: () => Promise<unknown>): void {
-  void importer().catch(() => undefined);
-}
-
-interface ViewErrorBoundaryProps {
-  resetKey: string;
-  children: React.ReactNode;
-}
-
-interface ViewErrorBoundaryState {
-  hasError: boolean;
-  errorMessage: string;
-}
-
-class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, ViewErrorBoundaryState> {
-  constructor(props: ViewErrorBoundaryProps) {
-    super(props);
-    this.state = { hasError: false, errorMessage: '' };
-  }
-
-  static getDerivedStateFromError(error: unknown): ViewErrorBoundaryState {
-    return {
-      hasError: true,
-      errorMessage: error instanceof Error ? error.message : 'ไม่สามารถโหลดหน้าจอนี้ได้ชั่วคราว',
-    };
-  }
-
-  componentDidUpdate(prevProps: ViewErrorBoundaryProps): void {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
-      this.setState({ hasError: false, errorMessage: '' });
-    }
-  }
-
-  render(): React.ReactNode {
-    if (this.state.hasError) {
-      return (
-        <div className="pastel-card p-8 text-center space-y-4 max-w-lg mx-auto my-6">
-          <div className="w-12 h-12 rounded-2xl bg-[#FDECE9] text-[#C83E2B] flex items-center justify-center mx-auto">
-            <AlertTriangle className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
-              ไม่สามารถโหลดหน้าจอนี้ได้ชั่วคราว
-            </h3>
-            <p className="text-xs text-[#515D7D] leading-relaxed">
-              อาจเกิดจากการอัปเดตระบบหรือการเชื่อมต่อขัดข้องชั่วขณะ กรุณากดลองใหม่อีกครั้ง
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-              className="btn-pastel btn-secondary px-4 py-2 text-xs sm:text-sm"
-            >
-              <RefreshCw className="w-4 h-4 btn-icon" />
-              <span>ลองเปิดหน้านี้อีกครั้ง</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="btn-pastel btn-primary px-4 py-2 text-xs sm:text-sm"
-            >
-              <span>รีเฟรชหน้าเว็บ</span>
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-const ProjectsView = lazyWithRetry(() =>
-  import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView }))
-);
-const ProjectStatusView = lazyWithRetry(() =>
+const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
+const ProjectStatusView = lazy(() =>
   import('./components/ProjectStatusView').then((m) => ({ default: m.ProjectStatusView }))
 );
-const ProjectDetailView = lazyWithRetry(() =>
+const ProjectDetailView = lazy(() =>
   import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
 );
-const ActivitiesView = lazyWithRetry(() =>
+const ActivitiesView = lazy(() =>
   import('./components/OperationsViews').then((m) => ({ default: m.ActivitiesView }))
 );
-const BudgetsView = lazyWithRetry(() =>
-  import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView }))
-);
-const ExpensesView = lazyWithRetry(() =>
-  import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView }))
-);
-const ProgressView = lazyWithRetry(() =>
-  import('./components/OperationsViews').then((m) => ({ default: m.ProgressView }))
-);
-const QuarterlyReportView = lazyWithRetry(() =>
+const BudgetsView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView })));
+const ExpensesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView })));
+const ProgressView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ProgressView })));
+const QuarterlyReportView = lazy(() =>
   import('./components/QuarterlyReportView').then((m) => ({ default: m.QuarterlyReportView }))
 );
-const FilesView = lazyWithRetry(() =>
-  import('./components/OperationsViews').then((m) => ({ default: m.FilesView }))
-);
-const ReportsView = lazyWithRetry(() =>
-  import('./components/ReportsView').then((m) => ({ default: m.ReportsView }))
-);
-const DepartmentsView = lazyWithRetry(() =>
+const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const DepartmentsView = lazy(() =>
   import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
 );
-const SettingsView = lazyWithRetry(() =>
-  import('./components/AdminViews').then((m) => ({ default: m.SettingsView }))
-);
-const LogsView = lazyWithRetry(() =>
-  import('./components/AdminViews').then((m) => ({ default: m.LogsView }))
-);
+const SettingsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.SettingsView })));
+const LogsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.LogsView })));
 
 type ActiveView =
   | 'dashboard'
@@ -261,62 +120,62 @@ function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
       preloadApiGet('/api/dashboard?');
       break;
     case 'projects':
-      safePreload(() => import('./components/ProjectsView'));
+      void import('./components/ProjectsView');
       preloadApiGet('/api/projects');
       break;
     case 'project-status':
-      safePreload(() => import('./components/ProjectStatusView'));
+      void import('./components/ProjectStatusView');
       preloadApiGet('/api/project-statuses');
       break;
     case 'project-detail':
-      safePreload(() => import('./components/ProjectDetailView'));
+      void import('./components/ProjectDetailView');
       break;
     case 'activities':
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/OperationsViews');
       preloadApiGet('/api/activities');
       preloadApiGet('/api/projects');
       break;
     case 'budgets':
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/OperationsViews');
       preloadApiGet('/api/projects');
       break;
     case 'expenses':
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/OperationsViews');
       preloadApiGet('/api/expenses');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       break;
     case 'progress':
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/OperationsViews');
       preloadApiGet('/api/progress');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       break;
     case 'quarterly':
-      safePreload(() => import('./components/QuarterlyReportView'));
+      void import('./components/QuarterlyReportView');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       preloadApiGet('/api/expenses');
       preloadApiGet('/api/progress');
       break;
     case 'files':
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/OperationsViews');
       preloadApiGet('/api/files');
       preloadApiGet('/api/projects');
       break;
     case 'reports':
-      safePreload(() => import('./components/ReportsView'));
+      void import('./components/ReportsView');
       preloadApiGet('/api/projects');
       break;
     case 'departments':
-      safePreload(() => import('./components/AdminViews'));
+      void import('./components/AdminViews');
       if (isAdmin) preloadApiGet('/api/departments');
       break;
     case 'settings':
-      safePreload(() => import('./components/AdminViews'));
+      void import('./components/AdminViews');
       break;
     case 'logs':
-      safePreload(() => import('./components/AdminViews'));
+      void import('./components/AdminViews');
       if (isAdmin) preloadApiGet('/api/logs');
       break;
   }
@@ -575,6 +434,8 @@ export default function App() {
     () => initialSnapRef.current?.notifications ?? []
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [googleConfirmMode, setGoogleConfirmMode] = useState<null | 'provision' | 'sync'>(null);
+  const [googleSyncing, setGoogleSyncing] = useState(false);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -628,22 +489,23 @@ export default function App() {
     [unlockedActor]
   );
 
-  const applyStartupPayload = useCallback((data: StartupPayload) => {
+  const applyStartupPayload = useCallback((data: StartupPayload, options?: { fromLocalSnapshot?: boolean }) => {
+    const cacheOpts = options?.fromLocalSnapshot ? { stale: true } : undefined;
     setSettings(data.settings);
     setDepartments(data.departments);
     setUsers(data.users);
     setNotifications(data.notifications);
-    setCachedApiData('/api/dashboard?', data.dashboard);
-    setCachedApiData('/api/departments', data.departments);
-    setCachedApiData('/api/users', data.users);
+    setCachedApiData('/api/dashboard?', data.dashboard, cacheOpts);
+    setCachedApiData('/api/departments', data.departments, cacheOpts);
+    setCachedApiData('/api/users', data.users, cacheOpts);
     if (data.projects) {
-      setCachedApiData('/api/projects', data.projects);
+      setCachedApiData('/api/projects', data.projects, cacheOpts);
     }
     if (data.activities) {
-      setCachedApiData('/api/activities', data.activities);
+      setCachedApiData('/api/activities', data.activities, cacheOpts);
     }
     if (data.projectStatuses) {
-      setCachedApiData('/api/project-statuses', data.projectStatuses);
+      setCachedApiData('/api/project-statuses', data.projectStatuses, cacheOpts);
     }
     if (data.revision) {
       setLastKnownRevision(data.revision);
@@ -651,7 +513,9 @@ export default function App() {
     if (data.authUser) {
       setUnlockedActor(data.authUser);
     }
-    writeStartupSnapshot(data);
+    if (!options?.fromLocalSnapshot) {
+      writeStartupSnapshot(data);
+    }
   }, []);
 
   const loadStartup = useCallback(
@@ -661,14 +525,18 @@ export default function App() {
         setBootLoading(true);
         setBootError(null);
       }
-      let lastError = 'ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์ได้';
+      let lastError = 'ไม่สามารถโหลดข้อมูลจากเซิร์ฟเวอร์และ Google Sheet ได้';
 
       for (let attempt = 0; attempt < (silent ? 1 : 2); attempt++) {
         try {
           const res = await apiFetch<StartupPayload>('/api/startup');
           if (res.success && res.data) {
             applyStartupPayload(res.data);
-            if (!silent) setBootLoading(false);
+            if (silent) {
+              emitRealtimeRefresh();
+            } else {
+              setBootLoading(false);
+            }
             return;
           }
           lastError = res.message || lastError;
@@ -704,7 +572,7 @@ export default function App() {
     }
 
     if (initialSnapRef.current) {
-      applyStartupPayload(initialSnapRef.current);
+      applyStartupPayload(initialSnapRef.current, { fromLocalSnapshot: true });
       setBootLoading(false);
       void loadStartup({ silent: true });
     } else {
@@ -717,9 +585,8 @@ export default function App() {
     if (bootLoading || bootError || !settings) return;
 
     const prefetchSecondary = () => {
-      safePreload(() => import('./components/ProjectsView'));
-      safePreload(() => import('./components/ProjectStatusView'));
-      safePreload(() => import('./components/OperationsViews'));
+      void import('./components/ProjectsView');
+      void import('./components/OperationsViews');
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -811,6 +678,38 @@ export default function App() {
       setActiveView('dashboard');
     }
     notify('info', 'ล็อกสิทธิ์ผู้ดูแลระบบเรียบร้อยแล้ว');
+  };
+
+  const executeHeaderGoogleAction = async () => {
+    const mode = googleConfirmMode;
+    setGoogleConfirmMode(null);
+    if (!mode) return;
+    setGoogleSyncing(true);
+    try {
+      const endpoint = mode === 'provision' ? '/api/google/provision' : '/api/google/sync';
+      const res = await apiFetch<{ settings: PublicSettings; importedFromSheet?: boolean }>(endpoint, {
+        method: 'POST',
+        body: mode === 'provision' ? JSON.stringify({ mode: 'auto' }) : undefined,
+      });
+      if (!res.success || !res.data) {
+        notify('error', 'ดำเนินการ Google Sheets & Drive ไม่สำเร็จ', res.message);
+        return;
+      }
+      setSettings(res.data.settings);
+      if (res.data.importedFromSheet) {
+        await loadStartup({ silent: true });
+        emitRealtimeRefresh();
+      }
+      notify(
+        'success',
+        res.data.importedFromSheet
+          ? 'ดึงข้อมูลจาก Google Sheet สำเร็จ'
+          : 'บันทึกข้อมูลไปยัง Google Sheets & Drive สำเร็จ',
+        res.message
+      );
+    } finally {
+      setGoogleSyncing(false);
+    }
   };
 
   const openProjectDetail = (projectId: string, initialTab: 'info' | 'activities' = 'info') => {
@@ -914,6 +813,11 @@ export default function App() {
               ) : (
                 <Building2 className="w-7 h-7 text-[#F26B1D] shrink-0" />
               )}
+              <div className="min-w-0">
+                <p className="font-mitr font-semibold text-sm truncate text-[#F3F0E6]">
+                  {settings.systemName}
+                </p>
+              </div>
             </div>
           )}
           {isMobile ? (
@@ -1040,6 +944,12 @@ export default function App() {
               ) : (
                 <Building2 className="w-6 h-6 text-[#1C2B4F] shrink-0 hidden sm:block" />
               )}
+              <div className="min-w-0">
+                <h1 className="font-mitr font-semibold text-sm sm:text-base text-[#1C2B4F] truncate">
+                  {settings.schoolName}
+                </h1>
+                <p className="text-[11px] text-[#515D7D] truncate">{settings.systemName}</p>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
@@ -1064,6 +974,34 @@ export default function App() {
                   <KeyRound className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">ปลดล็อกจัดการระบบ</span>
                 </button>
+              )}
+
+              {/* Server-Side Google Sheets & Drive Quick Sync (Admin unlocked) */}
+              {isAdmin && settings.googleConfigured && (
+                <div className="hidden md:flex items-center">
+                  {!settings.googleSheetId || !settings.googleDriveFolderId ? (
+                    <button
+                      type="button"
+                      disabled={googleSyncing}
+                      onClick={() => setGoogleConfirmMode('provision')}
+                      className="btn-pastel btn-success px-3.5 py-2 text-xs"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${googleSyncing ? 'animate-spin' : ''}`} />
+                      {googleSyncing ? 'กำลังสร้าง...' : 'สร้าง Sheet & Drive'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={googleSyncing}
+                      onClick={() => setGoogleConfirmMode('sync')}
+                      className="btn-pastel btn-secondary px-3.5 py-2 text-xs"
+                      title="ซิงค์ข้อมูลไปยัง Google Sheets & Drive"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#1E7E62] ${googleSyncing ? 'animate-spin' : ''}`} />
+                      {googleSyncing ? 'กำลังซิงค์...' : 'ซิงค์ Google Sheet'}
+                    </button>
+                  )}
+                </div>
               )}
 
               {/* Notification Bell & Responsive Portal Panel (Mobile / Tablet / PC) */}
@@ -1279,15 +1217,14 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 p-3 sm:p-6 space-y-5">
-          <ViewErrorBoundary resetKey={`${activeView}:${selectedProjectId || ''}`}>
-            <Suspense
-              fallback={
-                <div className="space-y-5">
-                  <SkeletonCards count={4} />
-                  <SkeletonTable rows={5} />
-                </div>
-              }
-            >
+          <Suspense
+            fallback={
+              <div className="space-y-5">
+                <SkeletonCards count={4} />
+                <SkeletonTable rows={5} />
+              </div>
+            }
+          >
             {activeView === 'dashboard' && (
               <DashboardView
                 user={activeActor}
@@ -1418,13 +1355,15 @@ export default function App() {
             {activeView === 'settings' &&
               (isAdmin ? (
                 <SettingsView
+                  user={activeActor}
                   settings={settings}
                   onSettingsSaved={(updated) => setSettings(updated)}
+                  onDataRestored={loadAppContext}
                   notify={notify}
                 />
               ) : (
                 <LoginView
-                  sectionLabel="ตั้งค่าระบบและสำรองข้อมูล"
+                  sectionLabel="ตั้งค่าระบบและเชื่อมต่อ Google Sheets & Drive"
                   onLoginSuccess={handleUnlockSuccess}
                   onCancel={() => navigateTo('dashboard')}
                   notify={notify}
@@ -1441,8 +1380,7 @@ export default function App() {
                   notify={notify}
                 />
               ))}
-            </Suspense>
-          </ViewErrorBoundary>
+          </Suspense>
         </main>
 
         {/* Passcode Unlock Modal */}
@@ -1463,6 +1401,24 @@ export default function App() {
             notify={notify}
           />
         </Modal>
+
+        <ConfirmationModal
+          open={Boolean(googleConfirmMode)}
+          onClose={() => setGoogleConfirmMode(null)}
+          onConfirm={executeHeaderGoogleAction}
+          title={
+            googleConfirmMode === 'provision'
+              ? 'สร้าง Google Sheet และ Google Drive อัตโนมัติ'
+              : 'ซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive'
+          }
+          message={
+            googleConfirmMode === 'provision'
+              ? 'ระบบจะสร้างไฟล์ Google Sheets (11 แท็บ รวมสถานะโครงการ) และโฟลเดอร์ Google Drive (ฝ่ายงาน > ปีงบประมาณ > โครงการ) โดยอัตโนมัติ พร้อมนำข้อมูลและไฟล์เอกสารทั้งหมดเข้าไปจัดเก็บ ต้องการดำเนินการหรือไม่?'
+              : 'ระบบจะอัปเดตข้อมูลทั้ง 11 แท็บใน Google Sheets (รวมสถานะโครงการ) ให้ตรงกับข้อมูลล่าสุด และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?'
+          }
+          confirmLabel={googleConfirmMode === 'provision' ? 'สร้างและซิงค์ข้อมูล' : 'ยืนยันซิงค์ข้อมูล'}
+          tone="primary"
+        />
 
         {/* Clean Footer */}
         <footer className="no-print px-6 py-4 text-center text-xs text-[#515D7D] border-t border-[#DFD9C8] bg-[#FAF8F2]/80">

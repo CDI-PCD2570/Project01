@@ -31,6 +31,7 @@ import type {
   UserRecord,
   UserRole,
 } from '../types';
+import { GoogleWorkspacePanel } from './GoogleWorkspacePanel';
 import { ConfirmationModal, Modal, PaginationBar, SkeletonTable, StatusIndicator, TransparentLogo } from './UiKit';
 
 // ============================================================================
@@ -180,7 +181,7 @@ export function UsersView({
           <div>
             <h2 className="font-mitr font-semibold text-xl text-[#1C2B4F]">จัดการผู้ใช้งานและสิทธิ์เข้าถึง</h2>
             <p className="text-xs text-[#515D7D]">
-              เพิ่ม แก้ไข กำหนดกลุ่มงาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ
+              เพิ่ม แก้ไข กำหนดกลุ่มงาน และรีเซ็ตรหัสผ่านผู้ใช้งานในระบบ (บันทึกลง Google Sheet อัตโนมัติ)
             </p>
           </div>
         </div>
@@ -660,12 +661,16 @@ export function DepartmentsView({
 // 3. SETTINGS & BACKUP VIEW (Admin only — Purple / Gray Accent)
 // ============================================================================
 export function SettingsView({
+  user,
   settings,
   onSettingsSaved,
+  onDataRestored,
   notify,
 }: {
+  user: UserRecord;
   settings: PublicSettings;
   onSettingsSaved: (updated: PublicSettings) => void;
+  onDataRestored?: () => Promise<void>;
   notify: (type: 'success' | 'error' | 'warning' | 'info', title: string, message?: string) => void;
 }) {
   const buildFormFromSettings = (s: PublicSettings) => ({
@@ -858,6 +863,19 @@ export function SettingsView({
           {backingUp ? backupProgress || 'กำลังสร้างไฟล์ ZIP สำรองข้อมูล...' : 'สำรองข้อมูลทั้งระบบ (.ZIP)'}
         </button>
       </div>
+
+      <GoogleWorkspacePanel
+        user={user}
+        settings={settings}
+        onSettingsSaved={(updated) => {
+          onSettingsSaved(updated);
+        }}
+        onDataRestored={async () => {
+          isDirtyRef.current = false;
+          if (onDataRestored) await onDataRestored();
+        }}
+        notify={notify}
+      />
 
       <form onSubmit={handleSave} className="pastel-card p-6 space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
