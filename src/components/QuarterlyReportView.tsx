@@ -2690,16 +2690,22 @@ export function QuarterlyReportView({
                     <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       ความก้าวหน้าเฉลี่ย
                     </td>
-                    <td className="border border-[#777] print-nowrap">
-                      โครงการ {activeData.metrics.avgProjectProgress}% / กิจกรรมย่อย{' '}
-                      {activeData.metrics.avgActivityProgress}%
+                    <td className="border border-[#777]">
+                      <span className="block">โครงการ {activeData.metrics.avgProjectProgress}%</span>
+                      <span className="block text-[9.5px] text-[#444]">
+                        กิจกรรมย่อย {activeData.metrics.avgActivityProgress}%
+                      </span>
                     </td>
                     <td className="border border-[#777] bg-[#F6F6F4] font-semibold">
                       เบิกจ่ายสะสม / คงเหลือ
                     </td>
-                    <td className="border border-[#777] text-right print-nowrap">
-                      {formatCurrency(activeData.metrics.cumulativeSpent)} ({activeData.metrics.spentPercent}%) /{' '}
-                      {formatCurrency(activeData.metrics.remainingBudget)} บ.
+                    <td className="border border-[#777] text-right">
+                      <span className="block print-nowrap">
+                        สะสม {formatCurrency(activeData.metrics.cumulativeSpent)} บ. ({activeData.metrics.spentPercent}%)
+                      </span>
+                      <span className="block text-[9.5px] text-[#444] print-nowrap">
+                        คงเหลือ {formatCurrency(activeData.metrics.remainingBudget)} บ.
+                      </span>
                     </td>
                   </tr>
                 </tbody>
@@ -2737,21 +2743,12 @@ export function QuarterlyReportView({
               <h4 className="print-section-title font-mitr font-semibold text-[13px] text-[#1C2B4F] mb-1.5">
                 3. ตารางเปรียบเทียบผลดำเนินงานรายไตรมาส และรอบครึ่งปี 1–2 / 3–4 (ปีงบประมาณ ต.ค.–ก.ย.)
               </h4>
-              <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
-                <colgroup>
-                  <col style={{ width: '13%' }} />
-                  <col style={{ width: '20%' }} />
-                  <col style={{ width: '14%' }} />
-                  <col style={{ width: '17%' }} />
-                  <col style={{ width: '16%' }} />
-                  <col style={{ width: '9%' }} />
-                  <col style={{ width: '11%' }} />
-                </colgroup>
+              <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
                 <thead>
                   <tr className="bg-[#EFEFEA]">
                     <th className="border border-[#777] text-left print-nowrap">ช่วงไตรมาส</th>
                     <th className="border border-[#777] text-left print-nowrap">ระยะเวลา</th>
-                    <th className="border border-[#777] text-center">โครงการ / กิจกรรม</th>
+                    <th className="border border-[#777] text-center print-nowrap">โครงการ / กิจกรรม</th>
                     <th className="border border-[#777] text-right print-nowrap">งบประมาณ (บาท)</th>
                     <th className="border border-[#777] text-right print-nowrap">เบิกจ่าย (บาท)</th>
                     <th className="border border-[#777] text-center print-nowrap">ก้าวหน้า</th>
@@ -2813,41 +2810,27 @@ export function QuarterlyReportView({
               {groupBreakdown.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีข้อมูลรายกลุ่มงานตามรายการที่เลือก -</p>
               ) : (
-                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
-                  <colgroup>
-                    <col style={{ width: '24%' }} />
-                    <col style={{ width: '7%' }} />
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '14%' }} />
-                    <col style={{ width: '13%' }} />
-                    <col style={{ width: '14%' }} />
-                    <col style={{ width: '9%' }} />
-                    <col style={{ width: '9%' }} />
-                  </colgroup>
+                <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
                       <th className="border border-[#777] text-left">กลุ่มงาน</th>
                       <th className="border border-[#777] text-center print-nowrap">โครงการ</th>
-                      <th className="border border-[#777] text-center">
+                      <th className="border border-[#777] text-center print-nowrap">
                         กิจกรรม
                         <span className="block text-[7.5pt] font-normal">(เสร็จ/รวม)</span>
                       </th>
                       <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
                       </th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">สะสม</span>
                       </th>
-                      <th className="border border-[#777] text-center">
-                        ก้าวหน้า
-                        <span className="block text-[7.5pt] font-normal">โครงการ</span>
-                      </th>
-                      <th className="border border-[#777] text-center">
-                        ก้าวหน้า
-                        <span className="block text-[7.5pt] font-normal">กิจกรรม</span>
+                      <th className="border border-[#777] text-center print-nowrap">
+                        ความก้าวหน้า
+                        <span className="block text-[7.5pt] font-normal">โครงการ / กิจกรรม</span>
                       </th>
                     </tr>
                   </thead>
@@ -2877,10 +2860,10 @@ export function QuarterlyReportView({
                           <span className="block text-[7.5pt] text-[#444] print-nowrap">({g.spentPct}%)</span>
                         </td>
                         <td className="border border-[#777] text-center print-nowrap">
-                          {g.avgProjectProg}%
-                        </td>
-                        <td className="border border-[#777] text-center font-semibold print-nowrap">
-                          {g.avgActivityProg}%
+                          <span className="block">{g.avgProjectProg}%</span>
+                          <span className="block text-[7.5pt] font-semibold text-[#1C2B4F]">
+                            {g.avgActivityProg}%
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -2897,31 +2880,21 @@ export function QuarterlyReportView({
               {activeData.projectRows.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีโครงการที่คัดเลือกในส่วนนี้ -</p>
               ) : (
-                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
-                  <colgroup>
-                    <col style={{ width: '27%' }} />
-                    <col style={{ width: '15%' }} />
-                    <col style={{ width: '12%' }} />
-                    <col style={{ width: '12%' }} />
-                    <col style={{ width: '11.5%' }} />
-                    <col style={{ width: '11.5%' }} />
-                    <col style={{ width: '11%' }} />
-                  </colgroup>
+                <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] text-left">รหัส / ชื่อโครงการ</th>
+                      <th className="border border-[#777] text-left">รหัส / ชื่อโครงการ และระยะเวลา</th>
                       <th className="border border-[#777] text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                      <th className="border border-[#777] text-center print-nowrap">ระยะเวลา</th>
                       <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
                       </th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">สะสม</span>
                       </th>
-                      <th className="border border-[#777] text-center">
+                      <th className="border border-[#777] text-center print-nowrap">
                         ก้าวหน้า / สถานะ
                       </th>
                     </tr>
@@ -2931,18 +2904,17 @@ export function QuarterlyReportView({
                       const p = row.project;
                       return (
                         <tr key={p.projectId}>
-                          <td className="border border-[#777] font-semibold">
-                            {idx + 1}. {p.projectCode} {p.name}
+                          <td className="border border-[#777]">
+                            <span className="block font-semibold">
+                              {idx + 1}. {p.projectCode} {p.name}
+                            </span>
+                            <span className="block text-[7.5pt] text-[#444]">
+                              ระยะเวลา: {formatThaiDate(p.startDate)} – {formatThaiDate(p.endDate)}
+                            </span>
                           </td>
                           <td className="border border-[#777]">
                             <span className="block font-medium">{p.departmentName}</span>
                             <span className="block text-[7.5pt] text-[#444]">({p.responsibleName})</span>
-                          </td>
-                          <td className="border border-[#777] text-center">
-                            <span className="block print-nowrap">{formatThaiDate(p.startDate)}</span>
-                            <span className="block text-[7.5pt] text-[#444] print-nowrap">
-                              – {formatThaiDate(p.endDate)}
-                            </span>
                           </td>
                           <td className="border border-[#777] text-right print-nowrap">
                             {formatCurrency(row.reportBudget)}
@@ -2963,7 +2935,7 @@ export function QuarterlyReportView({
                       );
                     })}
                     <tr className="bg-[#F6F6F4] font-semibold">
-                      <td colSpan={3} className="border border-[#777] text-right">
+                      <td colSpan={2} className="border border-[#777] text-right">
                         รวมทั้งหมด ({activeData.projectRows.length} โครงการ)
                       </td>
                       <td className="border border-[#777] text-right print-nowrap">
@@ -2992,31 +2964,21 @@ export function QuarterlyReportView({
               {activeData.activityRows.length === 0 ? (
                 <p className="text-[11px] text-[#444]">- ไม่มีกิจกรรมย่อยที่คัดเลือกในส่วนนี้ -</p>
               ) : (
-                <table className="w-full print-table-fixed print-table-compact border-collapse border border-[#777] tabular-nums">
-                  <colgroup>
-                    <col style={{ width: '27%' }} />
-                    <col style={{ width: '15%' }} />
-                    <col style={{ width: '12%' }} />
-                    <col style={{ width: '12%' }} />
-                    <col style={{ width: '11.5%' }} />
-                    <col style={{ width: '11.5%' }} />
-                    <col style={{ width: '11%' }} />
-                  </colgroup>
+                <table className="w-full print-table-compact border-collapse border border-[#777] tabular-nums">
                   <thead>
                     <tr className="bg-[#EFEFEA]">
-                      <th className="border border-[#777] text-left">กิจกรรมย่อย (โครงการ)</th>
+                      <th className="border border-[#777] text-left">กิจกรรมย่อย (โครงการ และระยะเวลา)</th>
                       <th className="border border-[#777] text-left">กลุ่มงาน / ผู้รับผิดชอบ</th>
-                      <th className="border border-[#777] text-center print-nowrap">ระยะเวลา</th>
                       <th className="border border-[#777] text-right print-nowrap">งบประมาณ</th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">ช่วงนี้</span>
                       </th>
-                      <th className="border border-[#777] text-right">
+                      <th className="border border-[#777] text-right print-nowrap">
                         เบิกจ่าย
                         <span className="block text-[7.5pt] font-normal">สะสม</span>
                       </th>
-                      <th className="border border-[#777] text-center">
+                      <th className="border border-[#777] text-center print-nowrap">
                         ก้าวหน้า / สถานะ
                       </th>
                     </tr>
@@ -3025,23 +2987,20 @@ export function QuarterlyReportView({
                     {activeData.activityRows.map((act, idx) => (
                       <tr key={act.activityId}>
                         <td className="border border-[#777]">
-                          <span className="font-semibold">
+                          <span className="block font-semibold">
                             {idx + 1}. {act.activityCode ? `${act.activityCode} ` : ''}
                             {act.name}
                           </span>
                           <span className="block text-[7.5pt] text-[#444]">
                             โครงการ: {act.projectCode} {act.projectName}
                           </span>
+                          <span className="block text-[7.5pt] text-[#444]">
+                            ระยะเวลา: {formatThaiDate(act.startDate)} – {formatThaiDate(act.endDate)}
+                          </span>
                         </td>
                         <td className="border border-[#777] text-[#222]">
                           <span className="block font-medium">{act.departmentName}</span>
                           <span className="block text-[7.5pt] text-[#444]">({act.responsibleName || '-'})</span>
-                        </td>
-                        <td className="border border-[#777] text-center">
-                          <span className="block print-nowrap">{formatThaiDate(act.startDate)}</span>
-                          <span className="block text-[7.5pt] text-[#444] print-nowrap">
-                            – {formatThaiDate(act.endDate)}
-                          </span>
                         </td>
                         <td className="border border-[#777] text-right print-nowrap">
                           {formatCurrency(act.reportBudget)}
@@ -3061,7 +3020,7 @@ export function QuarterlyReportView({
                       </tr>
                     ))}
                     <tr className="bg-[#F6F6F4] font-semibold">
-                      <td colSpan={3} className="border border-[#777] text-right">
+                      <td colSpan={2} className="border border-[#777] text-right">
                         รวมทั้งหมด ({activeData.activityRows.length} กิจกรรม)
                       </td>
                       <td className="border border-[#777] text-right print-nowrap">
