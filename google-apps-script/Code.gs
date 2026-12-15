@@ -5,7 +5,7 @@
  * 1. เปิด https://script.google.com แล้วสร้าง New Project
  * 2. วางโค้ดนี้ทั้งหมดลงในไฟล์ Code.gs แล้วกด Save
  * 3. เลือกฟังก์ชัน "setupAutoSheetAndDrive" ด้านบน แล้วกด Run (อนุญาตสิทธิ์ครั้งเดียว)
- *    -> ระบบจะสร้างไฟล์ Google Sheets (10 แท็บ) และโฟลเดอร์ Google Drive ให้อัตโนมัติ
+ *    -> ระบบจะสร้างไฟล์ Google Sheets (11 แท็บ รวมสถานะโครงการ) และโฟลเดอร์ Google Drive ให้อัตโนมัติ
  * 4. กด Deploy > New deployment > เลือกประเภท "Web app"
  *    - Execute as: Me (บัญชีของท่าน)
  *    - Who has access: Anyone
@@ -23,6 +23,7 @@ var SHEET_TABS = [
   'Reports',
   'Files',
   'Logs',
+  'ProjectStatuses',
 ];
 
 function setupAutoSheetAndDrive() {
@@ -154,28 +155,48 @@ function doPost(e) {
     }
 
     if (action === 'inspect') {
-      var settingsValues = ss.getSheetByName('Settings').getDataRange().getValues();
-      var projectsValues = ss.getSheetByName('Projects').getDataRange().getValues();
+      var settingsSheet = ss.getSheetByName('Settings');
+      var projectsSheet = ss.getSheetByName('Projects');
+      var projectStatusesSheet = ss.getSheetByName('ProjectStatuses');
       return jsonOut_({
         success: true,
         sheetId: info.sheetId,
         sheetUrl: info.sheetUrl,
         folderId: info.folderId,
         folderUrl: info.folderUrl,
-        settingsRows: settingsValues,
-        projectsRows: projectsValues,
+        settingsRows: settingsSheet ? settingsSheet.getDataRange().getValues() : [],
+        projectsRows: projectsSheet ? projectsSheet.getDataRange().getValues() : [],
+        projectStatusesRows: projectStatusesSheet ? projectStatusesSheet.getDataRange().getValues() : [],
       });
     }
 
     if (action === 'sync') {
       var tables = body.tables || {};
+      var syncedMap = {};
       for (var i = 0; i < SHEET_TABS.length; i++) {
         var tabName = SHEET_TABS[i];
+        syncedMap[tabName] = true;
         var rows = tables[tabName];
         if (!rows || !rows.length) continue;
         var sheet = ss.getSheetByName(tabName);
+        if (!sheet) {
+          sheet = ss.insertSheet(tabName);
+          sheet.setFrozenRows(1);
+        }
         sheet.clearContents();
         sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+      }
+      for (var extraTab in tables) {
+        if (!Object.prototype.hasOwnProperty.call(tables, extraTab) || syncedMap[extraTab]) continue;
+        var extraRows = tables[extraTab];
+        if (!extraRows || !extraRows.length) continue;
+        var extraSheet = ss.getSheetByName(extraTab);
+        if (!extraSheet) {
+          extraSheet = ss.insertSheet(extraTab);
+          extraSheet.setFrozenRows(1);
+        }
+        extraSheet.clearContents();
+        extraSheet.getRange(1, 1, extraRows.length, extraRows[0].length).setValues(extraRows);
       }
       return jsonOut_({
         success: true,

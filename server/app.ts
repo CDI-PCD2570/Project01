@@ -850,6 +850,7 @@ async function syncDbSnapshotToGoogleServer(snapshotView: SyncableDbView, target
     snapshotView.projects.length === 0 &&
     snapshotView.activities.length === 0 &&
     snapshotView.expenses.length === 0 &&
+    (snapshotView.projectStatuses || []).length === 0 &&
     snapshotView.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย' &&
     !snapshotView.settings.googleSheetId;
   if (isUnseededDefault) return true;
@@ -1050,6 +1051,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
         db.projects.length === 0 &&
         db.activities.length === 0 &&
         db.expenses.length === 0 &&
+        (db.projectStatuses || []).length === 0 &&
         db.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย';
       const localUpdatedMs = Date.parse(db.settings.updatedAt || '');
 
@@ -1061,7 +1063,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
           !Number.isNaN(remoteMs) &&
           (Number.isNaN(localUpdatedMs) || remoteMs > localUpdatedMs + 50);
 
-        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasCustomSettings))) {
+        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasProjectStatuses || info.hasCustomSettings))) {
           const imported = await gasImport();
           applyImportedSheetToDb(
             db,
@@ -1125,7 +1127,7 @@ async function pullLatestFromGoogleIfStale(options?: { maxAgeMs?: number; force?
           !Number.isNaN(remoteMs) &&
           (Number.isNaN(localUpdatedMs) || remoteMs > localUpdatedMs + 50);
 
-        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasCustomSettings))) {
+        if (remoteIsNewer || (localLooksFresh && (info.hasProjects || info.hasProjectStatuses || info.hasCustomSettings))) {
           const imported = await readDatabaseFromSheets(saToken, sheetId);
           applyImportedSheetToDb(db, imported, sheetId, sheetUrl, folderId, folderUrl);
           if (info.remoteUpdatedAt) {
@@ -1313,6 +1315,7 @@ export async function initStorage(): Promise<void> {
           db.projects.length === 0 &&
           db.activities.length === 0 &&
           db.expenses.length === 0 &&
+          (db.projectStatuses || []).length === 0 &&
           db.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย';
         if (IS_VERCEL || localEmptyOrDefault) {
           await Promise.race([
@@ -2006,6 +2009,7 @@ app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
         current.projects.length === 0 &&
         current.activities.length === 0 &&
         current.expenses.length === 0 &&
+        (current.projectStatuses || []).length === 0 &&
         current.settings.schoolName === 'โรงเรียนตัวอย่างราชการไทย' &&
         !current.settings.googleDisconnected &&
         getServerGoogleSyncMode() !== 'unconfigured'
@@ -4653,6 +4657,34 @@ async function buildBackupZipToFile(
     ]),
     jsonZipOpts
   );
+  zip.file(
+    'sheets_csv/ProjectStatuses.csv',
+    toCsv((db.projectStatuses || []) as unknown as Record<string, unknown>[], [
+      { key: 'statusId', label: 'statusId' },
+      { key: 'itemOrder', label: 'ลำดับ' },
+      { key: 'fiscalYear', label: 'ปีงบประมาณ' },
+      { key: 'planProjectActivity', label: 'แผนงานงบประมาณ/ผลผลิต/โครงการ/กิจกรรม' },
+      { key: 'unit', label: 'หน่วยนับ' },
+      { key: 'target', label: 'เป้าหมาย' },
+      { key: 'budget', label: 'งบประมาณ' },
+      { key: 'implementingUnit', label: 'หน่วยดำเนินการ' },
+      { key: 'q1', label: 'ไตรมาสที่ 1' },
+      { key: 'q2', label: 'ไตรมาสที่ 2' },
+      { key: 'q3', label: 'ไตรมาสที่ 3' },
+      { key: 'q4', label: 'ไตรมาสที่ 4' },
+      { key: 'approvalDate', label: 'วัน เดือน ปี' },
+      { key: 'approvalStatus', label: 'อนุมัติ/ยังไม่อนุมัติ' },
+      { key: 'isLoan', label: 'ยืมเงิน' },
+      { key: 'isProcurement', label: 'จัดซื้อ/จัดจ้าง' },
+      { key: 'isHiredOperation', label: 'จ้างดำเนินงาน' },
+      { key: 'isActivityCompleted', label: 'ดำเนินกิจกรรมแล้ว' },
+      { key: 'refundRemaining', label: 'คืนเงินเหลือจ่าย' },
+      { key: 'refundBudget', label: 'คืนเงินงบประมาณ' },
+      { key: 'recordedInBpm', label: 'บันทึกผลการดำเนินงานในระบบ BPM' },
+      { key: 'notes', label: 'หมายเหตุ' },
+    ]),
+    jsonZipOpts
+  );
 
   const filesSnapshot = [...db.files];
   const totalFiles = filesSnapshot.length;
@@ -5049,11 +5081,17 @@ app.post('/api/google/import', requireAdmin, async (req: AuthenticatedRequest, r
         imported.folderId,
         imported.folderUrl
       );
-      addAuditLog(db, user, 'นำเข้าข้อมูลจาก Google Sheet', `ดึงข้อมูลจาก Google Sheet (${db.projects.length} โครงการ)`, 'GOOGLE_IMPORT');
+      addAuditLog(
+        db,
+        user,
+        'นำเข้าข้อมูลจาก Google Sheet',
+        `ดึงข้อมูลจาก Google Sheet (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`,
+        'GOOGLE_IMPORT'
+      );
       await saveDb(db, { skipAutoGoogleSync: true });
       res.json({
         success: true,
-        message: `ดึงข้อมูลจาก Google Sheet สำเร็จ (${db.projects.length} โครงการ)`,
+        message: `ดึงข้อมูลจาก Google Sheet สำเร็จ (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`,
         data: {
           settings: toPublicSettings(db),
           counts: {
@@ -5061,6 +5099,7 @@ app.post('/api/google/import', requireAdmin, async (req: AuthenticatedRequest, r
             activities: db.activities.length,
             expenses: db.expenses.length,
             files: db.files.length,
+            projectStatuses: (db.projectStatuses || []).length,
           },
         },
       });
@@ -5100,7 +5139,7 @@ app.post('/api/google/import', requireAdmin, async (req: AuthenticatedRequest, r
 
     res.json({
       success: true,
-      message: `ดึงข้อมูลจาก Google Sheet "${verifiedSheet.title}" สำเร็จ (${db.projects.length} โครงการ)`,
+      message: `ดึงข้อมูลจาก Google Sheet "${verifiedSheet.title}" สำเร็จ (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`,
       data: {
         settings: toPublicSettings(db),
         counts: {
@@ -5108,6 +5147,7 @@ app.post('/api/google/import', requireAdmin, async (req: AuthenticatedRequest, r
           activities: db.activities.length,
           expenses: db.expenses.length,
           files: db.files.length,
+          projectStatuses: (db.projectStatuses || []).length,
         },
       },
     });
@@ -5139,7 +5179,8 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
   const localLooksFresh =
     db.projects.length === 0 &&
     db.activities.length === 0 &&
-    db.expenses.length === 0;
+    db.expenses.length === 0 &&
+    (db.projectStatuses || []).length === 0;
 
   try {
     if (mode === 'apps-script') {
@@ -5150,7 +5191,7 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
 
       if (b.mode !== 'overwrite') {
         const sheetInfo = await gasInspect();
-        if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings))) {
+        if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings))) {
           const imported = await gasImport();
           applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
           importedFromSheet = true;
@@ -5173,7 +5214,7 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
         user,
         importedFromSheet ? 'เชื่อมและนำเข้า Google Sheet' : 'สร้างและซิงค์ Google Sheet & Drive',
         importedFromSheet
-          ? `นำเข้าข้อมูลจาก Google Sheet (${db.projects.length} โครงการ)`
+          ? `นำเข้าข้อมูลจาก Google Sheet (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`
           : `เชื่อมต่อ Sheet ${sheetId} และอัปโหลดไฟล์ ${syncedFilesCount} รายการ`,
         'GOOGLE_PROVISION'
       );
@@ -5182,8 +5223,8 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
       res.json({
         success: true,
         message: importedFromSheet
-          ? `ดึงข้อมูลเดิมจาก Google Sheet สำเร็จ (${db.projects.length} โครงการ)`
-          : 'สร้าง/เชื่อมต่อ Google Sheet (10 แท็บ) และซิงค์ข้อมูลเรียบร้อยแล้ว',
+          ? `ดึงข้อมูลเดิมจาก Google Sheet สำเร็จ (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`
+          : 'สร้าง/เชื่อมต่อ Google Sheet (11 แท็บ รวมสถานะโครงการ) และซิงค์ข้อมูลเรียบร้อยแล้ว',
         data: {
           settings: toPublicSettings(db),
           createdSheet: true,
@@ -5207,7 +5248,7 @@ app.post('/api/google/provision', requireAdmin, async (req: AuthenticatedRequest
 
     if (!createdSheet && b.mode !== 'overwrite') {
       const sheetInfo = await inspectSpreadsheetHasData(saToken, sheetId);
-      if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings))) {
+      if (b.mode === 'import' || (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings))) {
         const importedData = await readDatabaseFromSheets(saToken, sheetId);
         applyImportedSheetToDb(db, importedData, sheetId, sheetUrl, folderId, folderUrl);
         importedFromSheet = true;
@@ -5270,7 +5311,8 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
   const localLooksFresh =
     db.projects.length === 0 &&
     db.activities.length === 0 &&
-    db.expenses.length === 0;
+    db.expenses.length === 0 &&
+    (db.projectStatuses || []).length === 0;
 
   try {
     if (mode === 'apps-script') {
@@ -5279,7 +5321,7 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
       let importedFromSheet = false;
       let syncedFilesCount = 0;
 
-      if (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings)) {
+      if (localLooksFresh && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings)) {
         const imported = await gasImport();
         applyImportedSheetToDb(db, imported.data, sheetId, sheetUrl, folderId, folderUrl);
         importedFromSheet = true;
@@ -5299,7 +5341,7 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
         user,
         importedFromSheet ? 'ดึงข้อมูลจาก Google Sheet' : 'ซิงค์ Google Sheet & Drive',
         importedFromSheet
-          ? `พบข้อมูลเดิมใน Google Sheet จึงดึงเข้าสู่ระบบ (${db.projects.length} โครงการ)`
+          ? `พบข้อมูลเดิมใน Google Sheet จึงดึงเข้าสู่ระบบ (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`
           : `ซิงค์ข้อมูลทั้งหมดขึ้น Google Sheets และอัปโหลดไฟล์ ${syncedFilesCount} รายการ`,
         'GOOGLE_SYNC'
       );
@@ -5308,7 +5350,7 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
       res.json({
         success: true,
         message: importedFromSheet
-          ? `พบข้อมูลเดิมใน Google Sheet จึงดึงข้อมูลเข้าระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ)`
+          ? `พบข้อมูลเดิมใน Google Sheet จึงดึงข้อมูลเข้าระบบเรียบร้อยแล้ว (${db.projects.length} โครงการ, ${(db.projectStatuses || []).length} สถานะโครงการ)`
           : 'ซิงค์ข้อมูลไปยัง Google Sheets และ Google Drive สำเร็จ',
         data: {
           settings: toPublicSettings(db),
@@ -5326,7 +5368,7 @@ app.post('/api/google/sync', requireAdmin, async (req: AuthenticatedRequest, res
     let syncedFilesCount = 0;
 
     const sheetInfo = localLooksFresh ? await inspectSpreadsheetHasData(saToken, sheetId) : null;
-    if (localLooksFresh && sheetInfo && (sheetInfo.hasProjects || sheetInfo.hasCustomSettings)) {
+    if (localLooksFresh && sheetInfo && (sheetInfo.hasProjects || sheetInfo.hasProjectStatuses || sheetInfo.hasCustomSettings)) {
       const importedData = await readDatabaseFromSheets(saToken, sheetId);
       applyImportedSheetToDb(db, importedData, sheetId, sheetUrl, folderId, folderUrl);
       importedFromSheet = true;

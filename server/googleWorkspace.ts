@@ -532,7 +532,7 @@ export async function findExistingAppSpreadsheet(
         firstValidFallback = { spreadsheetId: meta.spreadsheetId, spreadsheetUrl: meta.spreadsheetUrl };
       }
       const info = await inspectSpreadsheetHasData(accessToken, cand.id);
-      if (info.hasProjects || info.hasCustomSettings) {
+      if (info.hasProjects || info.hasProjectStatuses || info.hasCustomSettings) {
         return { spreadsheetId: meta.spreadsheetId, spreadsheetUrl: meta.spreadsheetUrl };
       }
     } catch {
@@ -1039,12 +1039,45 @@ function rowsToObjects(rows: (string | number | boolean)[][] | undefined): Recor
   return out;
 }
 
+function normalizeSheetDate(val: string | undefined): string {
+  const raw = String(val || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const slashMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const day = slashMatch[1].padStart(2, '0');
+    const month = slashMatch[2].padStart(2, '0');
+    let year = Number(slashMatch[3]);
+    if (year >= 2400) year -= 543;
+    return `${year}-${month}-${day}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(raw) || /GMT|UTC/i.test(raw)) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Bangkok',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(parsed);
+      const y = parts.find((p) => p.type === 'year')?.value;
+      const m = parts.find((p) => p.type === 'month')?.value;
+      const d = parts.find((p) => p.type === 'day')?.value;
+      if (y && m && d) return `${y}-${m}-${d}`;
+    }
+  }
+  return raw;
+}
+
 export function parseSheetInspectRows(
   settingsRows: (string | number | boolean)[][] | undefined,
-  projectsRows: (string | number | boolean)[][] | undefined
+  projectsRows: (string | number | boolean)[][] | undefined,
+  projectStatusesRows?: (string | number | boolean)[][] | undefined
 ): {
   hasProjects: boolean;
   projectCount: number;
+  hasProjectStatuses: boolean;
+  projectStatusCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
   remoteUpdatedAt: string;
@@ -1052,6 +1085,7 @@ export function parseSheetInspectRows(
   let sheetSchoolName = '';
   let hasCustomSettings = false;
   let projectCount = 0;
+  let projectStatusCount = 0;
   let remoteUpdatedAt = '';
 
   const settingsObjs = rowsToObjects(settingsRows);
@@ -1071,9 +1105,16 @@ export function parseSheetInspectRows(
   const projectObjs = rowsToObjects(projectsRows);
   projectCount = projectObjs.filter((o) => (o.projectId || '').trim() || (o.name || '').trim()).length;
 
+  const statusObjs = rowsToObjects(projectStatusesRows);
+  projectStatusCount = statusObjs.filter(
+    (o) => (o.statusId || '').trim() || (o.planProjectActivity || '').trim()
+  ).length;
+
   return {
     hasProjects: projectCount > 0,
     projectCount,
+    hasProjectStatuses: projectStatusCount > 0,
+    projectStatusCount,
     hasCustomSettings,
     sheetSchoolName,
     remoteUpdatedAt,
@@ -1086,6 +1127,8 @@ export async function inspectSpreadsheetHasData(
 ): Promise<{
   hasProjects: boolean;
   projectCount: number;
+  hasProjectStatuses: boolean;
+  projectStatusCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
   remoteUpdatedAt: string;
@@ -1095,8 +1138,17 @@ export async function inspectSpreadsheetHasData(
   const ranges: string[] = [];
   if (tabSet.has('Settings')) ranges.push('Settings!A1:C25');
   if (tabSet.has('Projects')) ranges.push('Projects!A1:C200');
+  if (tabSet.has('ProjectStatuses')) ranges.push('ProjectStatuses!A1:E200');
   if (ranges.length === 0) {
-    return { hasProjects: false, projectCount: 0, hasCustomSettings: false, sheetSchoolName: '', remoteUpdatedAt: '' };
+    return {
+      hasProjects: false,
+      projectCount: 0,
+      hasProjectStatuses: false,
+      projectStatusCount: 0,
+      hasCustomSettings: false,
+      sheetSchoolName: '',
+      remoteUpdatedAt: '',
+    };
   }
 
   const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
@@ -1107,14 +1159,16 @@ export async function inspectSpreadsheetHasData(
 
   let settingsRows: string[][] | undefined;
   let projectsRows: string[][] | undefined;
+  let projectStatusesRows: string[][] | undefined;
 
   for (const vr of res.valueRanges || []) {
     const rangeName = (vr.range || '').replace(/^'+/, '');
     if (rangeName.startsWith('Settings')) settingsRows = vr.values;
     else if (rangeName.startsWith('Projects')) projectsRows = vr.values;
+    else if (rangeName.startsWith('ProjectStatuses')) projectStatusesRows = vr.values;
   }
 
-  return parseSheetInspectRows(settingsRows, projectsRows);
+  return parseSheetInspectRows(settingsRows, projectsRows, projectStatusesRows);
 }
 
 export function parseTablesToDatabase(
@@ -1356,7 +1410,7 @@ export function parseTablesToDatabase(
   if (byTab.has('ProjectStatuses')) {
     const toBool = (val: string | undefined) => {
       const normalized = String(val || '').trim().toLowerCase();
-      return normalized === 'true' || normalized === '1' || normalized === 'yes';
+      return ['true', '1', 'yes', 'ใช่', '✓', '✔', 'x'].includes(normalized);
     };
     const rows = rowsToObjects(byTab.get('ProjectStatuses')).filter((r) => r.statusId);
     out.projectStatuses = rows.map((r, idx) => ({
@@ -1373,7 +1427,7 @@ export function parseTablesToDatabase(
       q2: toBool(r.q2),
       q3: toBool(r.q3),
       q4: toBool(r.q4),
-      approvalDate: r.approvalDate || '',
+      approvalDate: normalizeSheetDate(r.approvalDate),
       approvalStatus: (
         ['ยังไม่ขออนุมัติ', 'รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'].includes(r.approvalStatus)
           ? r.approvalStatus
@@ -1476,6 +1530,8 @@ export async function gasInspect(): Promise<{
   folderUrl: string;
   hasProjects: boolean;
   projectCount: number;
+  hasProjectStatuses: boolean;
+  projectStatusCount: number;
   hasCustomSettings: boolean;
   sheetSchoolName: string;
   remoteUpdatedAt: string;
@@ -1487,8 +1543,9 @@ export async function gasInspect(): Promise<{
     folderUrl: string;
     settingsRows?: (string | number | boolean)[][];
     projectsRows?: (string | number | boolean)[][];
+    projectStatusesRows?: (string | number | boolean)[][];
   }>('inspect');
-  const parsed = parseSheetInspectRows(res.settingsRows, res.projectsRows);
+  const parsed = parseSheetInspectRows(res.settingsRows, res.projectsRows, res.projectStatusesRows);
   return {
     sheetId: res.sheetId,
     sheetUrl: res.sheetUrl,

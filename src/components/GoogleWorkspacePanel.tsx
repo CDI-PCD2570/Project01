@@ -144,7 +144,7 @@ export function GoogleWorkspacePanel({
       } else if (mode === 'import' || mode === 'manualImport') {
         const res = await apiFetch<{
           settings: PublicSettings;
-          counts: { projects: number; activities: number; expenses: number; files: number };
+          counts: { projects: number; activities: number; expenses: number; files: number; projectStatuses?: number };
         }>('/api/google/import', {
           method: 'POST',
           body: JSON.stringify(
@@ -205,7 +205,7 @@ export function GoogleWorkspacePanel({
       return {
         title: 'ยืนยันสร้าง Google Sheet และ Google Drive อัตโนมัติ',
         message:
-          'ระบบจะสร้างหรือตรวจสอบโฟลเดอร์ Google Drive และไฟล์ Google Sheets (10 แท็บ) ในบัญชีเจ้าของสคริปต์/บริการโดยไม่ต้องล็อกอิน Google Account หาก Sheet เดิมมีข้อมูลอยู่แล้วและระบบยังว่าง ระบบจะนำเข้าข้อมูลเดิมกลับมาให้อัตโนมัติ ต้องการดำเนินการหรือไม่?',
+          'ระบบจะสร้างหรือตรวจสอบโฟลเดอร์ Google Drive และไฟล์ Google Sheets (11 แท็บ รวมสถานะโครงการ) ในบัญชีเจ้าของสคริปต์/บริการโดยไม่ต้องล็อกอิน Google Account หาก Sheet เดิมมีข้อมูลอยู่แล้วและระบบยังว่าง ระบบจะนำเข้าข้อมูลเดิมกลับมาให้อัตโนมัติ ต้องการดำเนินการหรือไม่?',
         label: 'สร้างและเชื่อมต่ออัตโนมัติ',
         tone: 'primary' as const,
       };
@@ -214,7 +214,7 @@ export function GoogleWorkspacePanel({
       return {
         title: 'ยืนยันบันทึกข้อมูลจากเว็บขึ้น Google Sheets',
         message:
-          'ระบบจะอัปเดตข้อมูลทั้ง 10 แท็บใน Google Sheets ให้ตรงกับข้อมูลล่าสุดในเว็บ และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?',
+          'ระบบจะอัปเดตข้อมูลทั้ง 11 แท็บใน Google Sheets (รวมแท็บ ProjectStatuses / สถานะโครงการ) ให้ตรงกับข้อมูลล่าสุดในเว็บ และอัปโหลดเอกสารที่ยังไม่มีขึ้น Google Drive ต้องการดำเนินการหรือไม่?',
         label: 'ยืนยันซิงค์ข้อมูล',
         tone: 'primary' as const,
       };
@@ -223,7 +223,7 @@ export function GoogleWorkspacePanel({
       return {
         title: 'ยืนยันดึงข้อมูลจาก Google Sheet กลับเข้าสู่ระบบ',
         message:
-          'ระบบจะอ่านข้อมูลทั้งหมด (การตั้งค่า ฝ่ายงาน ผู้ใช้ โครงการ กิจกรรม เบิกจ่าย ความก้าวหน้า รายงาน และไฟล์) จาก Google Sheet มาแทนที่ข้อมูลในเว็บ (รหัสผ่านเดิมของผู้ใช้จะยังคงอยู่) ต้องการดำเนินการหรือไม่?',
+          'ระบบจะอ่านข้อมูลทั้งหมด (การตั้งค่า ฝ่ายงาน ผู้ใช้ โครงการ กิจกรรม เบิกจ่าย ความก้าวหน้า รายงาน ไฟล์ และสถานะโครงการ) จาก Google Sheet มาแทนที่ข้อมูลในเว็บ (รหัสผ่านเดิมของผู้ใช้จะยังคงอยู่) ต้องการดำเนินการหรือไม่?',
         label: 'ดึงข้อมูลเข้าสู่ระบบ',
         tone: 'primary' as const,
       };
@@ -258,7 +258,7 @@ export function GoogleWorkspacePanel({
               ฐานข้อมูล Google Sheets & คลังไฟล์ Google Drive (เชื่อมต่ออัตโนมัติ)
             </h3>
             <p className="text-xs text-[#515D7D] mt-0.5 leading-relaxed">
-              ยกเลิกการล็อกอิน Google Account บนหน้าเว็บแล้ว — ระบบซิงค์ข้อมูลอัตโนมัติระดับเซิร์ฟเวอร์ไปยัง Google Sheets (10 แท็บ) และ Google Drive
+              ยกเลิกการล็อกอิน Google Account บนหน้าเว็บแล้ว — ระบบซิงค์ข้อมูลอัตโนมัติระดับเซิร์ฟเวอร์ไปยัง Google Sheets (11 แท็บ รวมสถานะโครงการ) และ Google Drive
             </p>
           </div>
         </div>
@@ -290,7 +290,7 @@ export function GoogleWorkspacePanel({
               <Table2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-[#1C2B4F]">Google Sheets (ฐานข้อมูล 10 แท็บ)</p>
+              <p className="text-xs font-medium text-[#1C2B4F]">Google Sheets (ฐานข้อมูล 11 แท็บ รวมสถานะโครงการ)</p>
               <p className="text-[11px] text-[#515D7D] truncate">
                 {settings.googleSheetId ? `ID: ${settings.googleSheetId}` : 'ยังไม่ได้สร้างหรือผูก Google Sheet'}
               </p>
@@ -482,7 +482,7 @@ export function GoogleWorkspacePanel({
                 สคริปต์สร้าง Google Sheet & Google Drive อัตโนมัติ (ไม่ต้องล็อกอิน Google Account)
               </h4>
               <p className="text-xs text-[#515D7D] mt-0.5">
-                ใช้ Google Apps Script สร้างไฟล์ Google Sheets ครบ 10 แท็บ และโฟลเดอร์ Google Drive ในบัญชีของท่านครั้งเดียว
+                ใช้ Google Apps Script สร้างไฟล์ Google Sheets ครบ 11 แท็บ (รวมแท็บ ProjectStatuses) และโฟลเดอร์ Google Drive ในบัญชีของท่านครั้งเดียว (หากเคยติดตั้งสคริปต์ไว้แล้ว ให้คัดลอกโค้ดใหม่ไปวางทับและ Deploy เวอร์ชันใหม่เพื่อให้ซิงค์แท็บสถานะโครงการอัตโนมัติ)
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -524,7 +524,7 @@ export function GoogleWorkspacePanel({
             <li>
               เลือกฟังก์ชัน{' '}
               <code className="px-1.5 py-0.5 rounded bg-white border border-[#DFD9C8]">setupAutoSheetAndDrive</code>{' '}
-              ด้านบน แล้วกด <strong>Run</strong> (อนุญาตสิทธิ์ครั้งเดียว ระบบจะสร้าง Google Sheets 10 แท็บ และโฟลเดอร์ Google Drive ให้อัตโนมัติ)
+              ด้านบน แล้วกด <strong>Run</strong> (อนุญาตสิทธิ์ครั้งเดียว ระบบจะสร้าง Google Sheets 11 แท็บ รวม ProjectStatuses และโฟลเดอร์ Google Drive ให้อัตโนมัติ)
             </li>
             <li>
               กด <strong>Deploy &rarr; New deployment</strong> เลือกประเภท <strong>Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>)
