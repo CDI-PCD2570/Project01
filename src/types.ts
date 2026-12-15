@@ -39,6 +39,7 @@ export interface PublicSettings {
   googleDisconnected?: boolean;
   projectStatusSheetUrl?: string;
   projectStatusSheetSyncedAt?: string;
+  externalUpdateWebAppUrl?: string;
   updatedAt: string;
 }
 
@@ -292,8 +293,14 @@ export interface ProjectStatusSubActivity {
   q2: boolean;
   q3: boolean;
   q4: boolean;
+  approvalDate?: string;
   approvalStatus?: ProjectStatusApproval;
+  isLoan?: boolean;
+  isProcurement?: boolean;
+  isHiredOperation?: boolean;
   isCompleted: boolean;
+  refundRemaining?: boolean;
+  refundBudget?: boolean;
   recordedInBpm?: boolean;
   notes?: string;
 }

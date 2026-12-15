@@ -303,6 +303,120 @@ function doPost(e) {
       });
     }
 
+    if (action === 'externalStatusUpdate') {
+      var extPinProp = PropertiesService.getScriptProperties().getProperty('EXTERNAL_UPDATE_PIN') || '';
+      if (extPinProp && String(body.passcode || '') !== extPinProp) {
+        return jsonOut_({ success: false, message: 'รหัสยืนยันการแก้ไข (PIN) ไม่ถูกต้อง' });
+      }
+      var updatedRow = false;
+      var psTab = ss.getSheetByName('ProjectStatuses');
+      if (psTab && psTab.getLastRow() > 1) {
+        var psData = psTab.getDataRange().getValues();
+        var psHeaders = psData[0];
+        var colIdx = {};
+        for (var c = 0; c < psHeaders.length; c++) {
+          colIdx[String(psHeaders[c]).trim()] = c;
+        }
+        var targetStatusId = String(body.statusId || '').trim();
+        var targetSubId = String(body.subActivityId || '').trim();
+        for (var r = 1; r < psData.length; r++) {
+          var rowStatusId = String(psData[r][colIdx['statusId']] || '').trim();
+          if (targetStatusId && rowStatusId !== targetStatusId) continue;
+          if (!targetStatusId) {
+            var rowTitle = String(psData[r][colIdx['planProjectActivity']] || '').trim();
+            if (rowTitle !== String(body.projectName || '').trim()) continue;
+          }
+          if (targetSubId && colIdx['subActivitiesJson'] !== undefined) {
+            var subs = [];
+            try {
+              subs = JSON.parse(String(psData[r][colIdx['subActivitiesJson']] || '[]')) || [];
+            } catch (errParse) {
+              subs = [];
+            }
+            for (var s = 0; s < subs.length; s++) {
+              if (String(subs[s].subActivityId || '') === targetSubId) {
+                subs[s].approvalDate = body.approvalDateIso || body.approvalDate || '';
+                subs[s].approvalStatus = body.normalizedApprovalStatus || body.approvalStatus || 'ยังไม่ขออนุมัติ';
+                subs[s].isLoan = Boolean(body.isLoan);
+                subs[s].isProcurement = Boolean(body.isProcurement);
+                subs[s].isHiredOperation = Boolean(body.isHiredOperation);
+                subs[s].isCompleted = Boolean(body.isActivityCompleted);
+                subs[s].refundRemaining = Boolean(body.refundRemaining);
+                subs[s].refundBudget = Boolean(body.refundBudget);
+                subs[s].recordedInBpm = Boolean(body.recordedInBpm);
+                subs[s].notes = String(body.notes || '');
+                updatedRow = true;
+                break;
+              }
+            }
+            if (updatedRow) {
+              psTab.getRange(r + 1, colIdx['subActivitiesJson'] + 1).setValue(JSON.stringify(subs));
+              if (colIdx['updatedAt'] !== undefined) {
+                psTab.getRange(r + 1, colIdx['updatedAt'] + 1).setValue(new Date().toISOString());
+              }
+            }
+          } else {
+            var fieldMap = {
+              approvalDate: body.approvalDateIso || body.approvalDate || '',
+              approvalStatus: body.normalizedApprovalStatus || body.approvalStatus || 'ยังไม่ขออนุมัติ',
+              isLoan: Boolean(body.isLoan),
+              isProcurement: Boolean(body.isProcurement),
+              isHiredOperation: Boolean(body.isHiredOperation),
+              isActivityCompleted: Boolean(body.isActivityCompleted),
+              refundRemaining: Boolean(body.refundRemaining),
+              refundBudget: Boolean(body.refundBudget),
+              recordedInBpm: Boolean(body.recordedInBpm),
+              notes: String(body.notes || ''),
+              updatedAt: new Date().toISOString(),
+            };
+            for (var fk in fieldMap) {
+              if (colIdx[fk] !== undefined) {
+                psTab.getRange(r + 1, colIdx[fk] + 1).setValue(fieldMap[fk]);
+              }
+            }
+            updatedRow = true;
+          }
+          break;
+        }
+      }
+
+      var targetMatchName = String(body.subActivityName || body.projectName || '').trim();
+      if (targetMatchName) {
+        var allSheets = ss.getSheets();
+        for (var si = 0; si < allSheets.length; si++) {
+          var candSheet = allSheets[si];
+          if (SHEET_TABS.indexOf(candSheet.getName()) !== -1) continue;
+          if (candSheet.getLastColumn() < 33 || candSheet.getLastRow() < 2) continue;
+          var vals = candSheet.getDataRange().getValues();
+          for (var ri = 0; ri < vals.length; ri++) {
+            var cellA = String(vals[ri][0] || '').replace(/\s+/g, ' ').trim();
+            if (!cellA) continue;
+            if (cellA === targetMatchName || cellA.indexOf(targetMatchName) !== -1) {
+              candSheet.getRange(ri + 1, 24, 1, 10).setValues([[
+                String(body.approvalDate || ''),
+                String(body.approvalStatus || ''),
+                Boolean(body.isLoan),
+                Boolean(body.isProcurement),
+                Boolean(body.isHiredOperation),
+                Boolean(body.isActivityCompleted),
+                Boolean(body.refundRemaining),
+                Boolean(body.refundBudget),
+                Boolean(body.recordedInBpm),
+                String(body.notes || ''),
+              ]]);
+              updatedRow = true;
+              break;
+            }
+          }
+        }
+      }
+
+      return jsonOut_({
+        success: updatedRow,
+        message: updatedRow ? 'อัปเดตคอลัมน์ X–AG ลง Google Sheet สำเร็จ' : 'ไม่พบแถวโครงการใน Google Sheet',
+      });
+    }
+
     if (action === 'trashFile') {
       DriveApp.getFileById(body.driveFileId).setTrashed(true);
       return jsonOut_({ success: true });

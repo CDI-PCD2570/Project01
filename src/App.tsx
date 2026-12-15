@@ -61,29 +61,170 @@ import { LoginView, PasscodeUnlockPanel } from './components/LoginView';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, ToastContainer, TransparentLogo } from './components/UiKit';
 import type { ToastItem } from './components/UiKit';
 
-const ProjectsView = lazy(() => import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })));
-const ProjectStatusView = lazy(() =>
+const MODULE_RELOAD_GUARD_KEY = 'pms:module_reload_at';
+
+function isDynamicImportError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('Loading chunk') ||
+    msg.includes('ChunkLoadError')
+  );
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const mod = await importer();
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.removeItem(MODULE_RELOAD_GUARD_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return mod;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        }
+      }
+    }
+    if (typeof window !== 'undefined' && isDynamicImportError(lastErr)) {
+      try {
+        const prevReloadAt = Number(window.sessionStorage.getItem(MODULE_RELOAD_GUARD_KEY) || '0');
+        const now = Date.now();
+        if (!prevReloadAt || now - prevReloadAt > 15000) {
+          window.sessionStorage.setItem(MODULE_RELOAD_GUARD_KEY, String(now));
+          window.location.reload();
+          return await new Promise<{ default: T }>(() => undefined);
+        }
+      } catch {
+        // fall through to ErrorBoundary
+      }
+    }
+    throw lastErr;
+  });
+}
+
+function safePreload(importer: () => Promise<unknown>): void {
+  void importer().catch(() => undefined);
+}
+
+interface ViewErrorBoundaryProps {
+  resetKey: string;
+  children: React.ReactNode;
+}
+
+interface ViewErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class ViewErrorBoundary extends React.Component<ViewErrorBoundaryProps, ViewErrorBoundaryState> {
+  constructor(props: ViewErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown): ViewErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error instanceof Error ? error.message : 'ไม่สามารถโหลดหน้าจอนี้ได้ชั่วคราว',
+    };
+  }
+
+  componentDidUpdate(prevProps: ViewErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div className="pastel-card p-8 text-center space-y-4 max-w-lg mx-auto my-6">
+          <div className="w-12 h-12 rounded-2xl bg-[#FDECE9] text-[#C83E2B] flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-mitr font-semibold text-base text-[#1C2B4F]">
+              ไม่สามารถโหลดหน้าจอนี้ได้ชั่วคราว
+            </h3>
+            <p className="text-xs text-[#515D7D] leading-relaxed">
+              อาจเกิดจากการอัปเดตระบบหรือการเชื่อมต่อขัดข้องชั่วขณะ กรุณากดลองใหม่อีกครั้ง
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+              className="btn-pastel btn-secondary px-4 py-2 text-xs sm:text-sm"
+            >
+              <RefreshCw className="w-4 h-4 btn-icon" />
+              <span>ลองเปิดหน้านี้อีกครั้ง</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-pastel btn-primary px-4 py-2 text-xs sm:text-sm"
+            >
+              <span>รีเฟรชหน้าเว็บ</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const ProjectsView = lazyWithRetry(() =>
+  import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView }))
+);
+const ProjectStatusView = lazyWithRetry(() =>
   import('./components/ProjectStatusView').then((m) => ({ default: m.ProjectStatusView }))
 );
-const ProjectDetailView = lazy(() =>
+const ProjectDetailView = lazyWithRetry(() =>
   import('./components/ProjectDetailView').then((m) => ({ default: m.ProjectDetailView }))
 );
-const ActivitiesView = lazy(() =>
+const ActivitiesView = lazyWithRetry(() =>
   import('./components/OperationsViews').then((m) => ({ default: m.ActivitiesView }))
 );
-const BudgetsView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView })));
-const ExpensesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView })));
-const ProgressView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.ProgressView })));
-const QuarterlyReportView = lazy(() =>
+const BudgetsView = lazyWithRetry(() =>
+  import('./components/OperationsViews').then((m) => ({ default: m.BudgetsView }))
+);
+const ExpensesView = lazyWithRetry(() =>
+  import('./components/OperationsViews').then((m) => ({ default: m.ExpensesView }))
+);
+const ProgressView = lazyWithRetry(() =>
+  import('./components/OperationsViews').then((m) => ({ default: m.ProgressView }))
+);
+const QuarterlyReportView = lazyWithRetry(() =>
   import('./components/QuarterlyReportView').then((m) => ({ default: m.QuarterlyReportView }))
 );
-const FilesView = lazy(() => import('./components/OperationsViews').then((m) => ({ default: m.FilesView })));
-const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
-const DepartmentsView = lazy(() =>
+const FilesView = lazyWithRetry(() =>
+  import('./components/OperationsViews').then((m) => ({ default: m.FilesView }))
+);
+const ReportsView = lazyWithRetry(() =>
+  import('./components/ReportsView').then((m) => ({ default: m.ReportsView }))
+);
+const DepartmentsView = lazyWithRetry(() =>
   import('./components/AdminViews').then((m) => ({ default: m.DepartmentsView }))
 );
-const SettingsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.SettingsView })));
-const LogsView = lazy(() => import('./components/AdminViews').then((m) => ({ default: m.LogsView })));
+const SettingsView = lazyWithRetry(() =>
+  import('./components/AdminViews').then((m) => ({ default: m.SettingsView }))
+);
+const LogsView = lazyWithRetry(() =>
+  import('./components/AdminViews').then((m) => ({ default: m.LogsView }))
+);
 
 type ActiveView =
   | 'dashboard'
@@ -120,62 +261,62 @@ function preloadViewAssets(viewId: ActiveView, isAdmin: boolean): void {
       preloadApiGet('/api/dashboard?');
       break;
     case 'projects':
-      void import('./components/ProjectsView');
+      safePreload(() => import('./components/ProjectsView'));
       preloadApiGet('/api/projects');
       break;
     case 'project-status':
-      void import('./components/ProjectStatusView');
+      safePreload(() => import('./components/ProjectStatusView'));
       preloadApiGet('/api/project-statuses');
       break;
     case 'project-detail':
-      void import('./components/ProjectDetailView');
+      safePreload(() => import('./components/ProjectDetailView'));
       break;
     case 'activities':
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/OperationsViews'));
       preloadApiGet('/api/activities');
       preloadApiGet('/api/projects');
       break;
     case 'budgets':
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/OperationsViews'));
       preloadApiGet('/api/projects');
       break;
     case 'expenses':
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/OperationsViews'));
       preloadApiGet('/api/expenses');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       break;
     case 'progress':
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/OperationsViews'));
       preloadApiGet('/api/progress');
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       break;
     case 'quarterly':
-      void import('./components/QuarterlyReportView');
+      safePreload(() => import('./components/QuarterlyReportView'));
       preloadApiGet('/api/projects');
       preloadApiGet('/api/activities');
       preloadApiGet('/api/expenses');
       preloadApiGet('/api/progress');
       break;
     case 'files':
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/OperationsViews'));
       preloadApiGet('/api/files');
       preloadApiGet('/api/projects');
       break;
     case 'reports':
-      void import('./components/ReportsView');
+      safePreload(() => import('./components/ReportsView'));
       preloadApiGet('/api/projects');
       break;
     case 'departments':
-      void import('./components/AdminViews');
+      safePreload(() => import('./components/AdminViews'));
       if (isAdmin) preloadApiGet('/api/departments');
       break;
     case 'settings':
-      void import('./components/AdminViews');
+      safePreload(() => import('./components/AdminViews'));
       break;
     case 'logs':
-      void import('./components/AdminViews');
+      safePreload(() => import('./components/AdminViews'));
       if (isAdmin) preloadApiGet('/api/logs');
       break;
   }
@@ -578,8 +719,9 @@ export default function App() {
     if (bootLoading || bootError || !settings) return;
 
     const prefetchSecondary = () => {
-      void import('./components/ProjectsView');
-      void import('./components/OperationsViews');
+      safePreload(() => import('./components/ProjectsView'));
+      safePreload(() => import('./components/ProjectStatusView'));
+      safePreload(() => import('./components/OperationsViews'));
     };
     const w = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -1210,14 +1352,15 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 p-3 sm:p-6 space-y-5">
-          <Suspense
-            fallback={
-              <div className="space-y-5">
-                <SkeletonCards count={4} />
-                <SkeletonTable rows={5} />
-              </div>
-            }
-          >
+          <ViewErrorBoundary resetKey={`${activeView}:${selectedProjectId || ''}`}>
+            <Suspense
+              fallback={
+                <div className="space-y-5">
+                  <SkeletonCards count={4} />
+                  <SkeletonTable rows={5} />
+                </div>
+              }
+            >
             {activeView === 'dashboard' && (
               <DashboardView
                 user={activeActor}
@@ -1373,7 +1516,8 @@ export default function App() {
                   notify={notify}
                 />
               ))}
-          </Suspense>
+            </Suspense>
+          </ViewErrorBoundary>
         </main>
 
         {/* Passcode Unlock Modal */}

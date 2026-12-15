@@ -12,6 +12,7 @@ import {
   ListTree,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -39,6 +40,10 @@ import type {
   ProjectStatusSubActivity,
   PublicSettings,
 } from '../types';
+import {
+  ExternalStatusUpdateModal,
+  type ExternalUpdateTargetSelection,
+} from './ExternalStatusUpdateModal';
 import { ConfirmationModal, Modal, SkeletonCards, SkeletonTable, TransparentLogo } from './UiKit';
 
 const APPROVAL_OPTIONS: ProjectStatusApproval[] = [
@@ -93,8 +98,14 @@ interface SubActivityFormRow {
   q2: boolean;
   q3: boolean;
   q4: boolean;
+  approvalDate: string;
   approvalStatus: ProjectStatusApproval;
+  isLoan: boolean;
+  isProcurement: boolean;
+  isHiredOperation: boolean;
   isCompleted: boolean;
+  refundRemaining: boolean;
+  refundBudget: boolean;
   recordedInBpm: boolean;
   notes: string;
 }
@@ -144,8 +155,14 @@ function mapSubActivityToFormRow(sub: ProjectStatusSubActivity): SubActivityForm
     q2: Boolean(sub.q2),
     q3: Boolean(sub.q3),
     q4: Boolean(sub.q4),
+    approvalDate: sub.approvalDate || '',
     approvalStatus: sub.approvalStatus || 'ยังไม่ขออนุมัติ',
+    isLoan: Boolean(sub.isLoan),
+    isProcurement: Boolean(sub.isProcurement),
+    isHiredOperation: Boolean(sub.isHiredOperation),
     isCompleted: Boolean(sub.isCompleted),
+    refundRemaining: Boolean(sub.refundRemaining),
+    refundBudget: Boolean(sub.refundBudget),
     recordedInBpm: Boolean(sub.recordedInBpm),
     notes: sub.notes || '',
   };
@@ -165,8 +182,14 @@ function mapRegistryActivityToFormRow(act: ActivityRecord): SubActivityFormRow {
     q2: q.q2,
     q3: q.q3,
     q4: q.q4,
+    approvalDate: '',
     approvalStatus: 'ยังไม่ขออนุมัติ',
+    isLoan: false,
+    isProcurement: false,
+    isHiredOperation: false,
     isCompleted: act.status === 'เสร็จสิ้น' || Number(act.progressPercent || 0) >= 100,
+    refundRemaining: false,
+    refundBudget: false,
     recordedInBpm: false,
     notes: act.notes || act.description || '',
   };
@@ -244,6 +267,8 @@ export function ProjectStatusView({
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
   const [showSubActivities, setShowSubActivities] = useState(true);
   const [collapsedSubIds, setCollapsedSubIds] = useState<Record<string, boolean>>({});
+  const [externalModalOpen, setExternalModalOpen] = useState(false);
+  const [externalTarget, setExternalTarget] = useState<ExternalUpdateTargetSelection | null>(null);
 
   // Google Sheet Link Connection
   const [sheetLinkInput, setSheetLinkInput] = useState(() => settings.projectStatusSheetUrl || '');
@@ -628,8 +653,14 @@ export function ProjectStatusView({
           q2: f.q2,
           q3: f.q3,
           q4: f.q4,
+          approvalDate: '',
           approvalStatus: f.approvalStatus,
+          isLoan: false,
+          isProcurement: false,
+          isHiredOperation: false,
           isCompleted: false,
+          refundRemaining: false,
+          refundBudget: false,
           recordedInBpm: false,
           notes: '',
         },
@@ -700,8 +731,14 @@ export function ProjectStatusView({
         q2: sub.q2,
         q3: sub.q3,
         q4: sub.q4,
+        approvalDate: sub.approvalDate || '',
         approvalStatus: sub.approvalStatus,
+        isLoan: Boolean(sub.isLoan),
+        isProcurement: Boolean(sub.isProcurement),
+        isHiredOperation: Boolean(sub.isHiredOperation),
         isCompleted: sub.isCompleted,
+        refundRemaining: Boolean(sub.refundRemaining),
+        refundBudget: Boolean(sub.refundBudget),
         recordedInBpm: sub.recordedInBpm,
         notes: sub.notes.trim(),
       });
@@ -1102,6 +1139,18 @@ export function ProjectStatusView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setExternalTarget(null);
+                setExternalModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] hover:from-[#172E6E] hover:to-[#1D4ED8] text-white text-xs sm:text-sm font-mitr font-medium shadow-[0_8px_20px_-6px_rgba(30,58,138,0.45)] transition-all cursor-pointer"
+              title="เปิดหน้าต่างอัปเดตสถานะโครงการสำหรับผู้รับผิดชอบ/บุคคลภายนอก"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>อัปเดตสถานะโครงการ</span>
+            </button>
             <button
               type="button"
               onClick={handleImportFromProjects}
@@ -1530,7 +1579,7 @@ export function ProjectStatusView({
                     </th>
                     <th
                       rowSpan={3}
-                      className="border border-[#B8B09C] px-2 py-2 text-center w-[86px] align-middle no-print"
+                      className="border border-[#B8B09C] px-2 py-2 text-center w-[114px] align-middle no-print"
                     >
                       จัดการ
                     </th>
@@ -1854,8 +1903,8 @@ export function ProjectStatusView({
                               <td className="border border-[#C9C2B2] px-2 py-2 text-center align-middle text-[11px] text-[#515D7D]">
                                 {sub.implementingUnit || '-'}
                               </td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle text-[11px] text-[#94A3B8]">
-                                กิจกรรมย่อย
+                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle text-[11px] text-[#64748B] tabular-nums">
+                                {sub.approvalDate ? formatThaiDate(sub.approvalDate) : 'กิจกรรมย่อย'}
                               </td>
                               <td className="border border-[#C9C2B2] px-2 py-1.5 text-center align-middle">
                                 <select
@@ -1875,9 +1924,30 @@ export function ProjectStatusView({
                                   ))}
                                 </select>
                               </td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              {(
+                                [
+                                  ['isLoan', 'ยืมเงิน'],
+                                  ['isProcurement', 'จัดซื้อ/จัดจ้าง'],
+                                  ['isHiredOperation', 'จ้างดำเนินงาน'],
+                                ] as const
+                              ).map(([subField, subLabel]) => (
+                                <td
+                                  key={subField}
+                                  className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(sub[subField])}
+                                    onChange={(e) =>
+                                      handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                        [subField]: e.target.checked,
+                                      })
+                                    }
+                                    aria-label={`${sub.name} - ${subLabel}`}
+                                    className="w-3.5 h-3.5 accent-[#1E3A8A] cursor-pointer rounded"
+                                  />
+                                </td>
+                              ))}
                               <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
                                 <input
                                   type="checkbox"
@@ -1891,8 +1961,29 @@ export function ProjectStatusView({
                                   className="w-3.5 h-3.5 accent-[#1E7E62] cursor-pointer rounded"
                                 />
                               </td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
-                              <td className="border border-[#C9C2B2] px-1.5 py-2 text-center text-[#CBD5E1]">-</td>
+                              {(
+                                [
+                                  ['refundRemaining', 'คืนเงิน เหลือจ่าย'],
+                                  ['refundBudget', 'คืนเงิน งบประมาณ'],
+                                ] as const
+                              ).map(([subField, subLabel]) => (
+                                <td
+                                  key={subField}
+                                  className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(sub[subField])}
+                                    onChange={(e) =>
+                                      handleQuickPatchSubActivity(row, sub.subActivityId, {
+                                        [subField]: e.target.checked,
+                                      })
+                                    }
+                                    aria-label={`${sub.name} - ${subLabel}`}
+                                    className="w-3.5 h-3.5 accent-[#1E3A8A] cursor-pointer rounded"
+                                  />
+                                </td>
+                              ))}
                               <td className="border border-[#C9C2B2] px-1.5 py-2 text-center align-middle">
                                 <input
                                   type="checkbox"
@@ -1910,14 +2001,31 @@ export function ProjectStatusView({
                                 {sub.notes || ''}
                               </td>
                               <td className="border border-[#C9C2B2] px-2 py-1.5 text-center align-middle no-print">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(row)}
-                                  className="p-1 rounded-lg text-[#515D7D] hover:text-[#1C2B4F] hover:bg-[#EFECE2] transition-colors cursor-pointer"
-                                  title="แก้ไขกิจกรรมย่อยในแบบฟอร์ม"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setExternalTarget({
+                                        statusId: row.statusId,
+                                        subActivityId: sub.subActivityId,
+                                      });
+                                      setExternalModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1E3A8A]/10 hover:bg-[#1E3A8A] text-[#1E3A8A] hover:text-white border border-[#2563EB]/25 text-[11px] font-mitr font-medium transition-colors cursor-pointer"
+                                    title="อัปเดตสถานะกิจกรรมย่อยนี้ (ใช้ Passcode / PIN)"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    <span>อัปเดต</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(row)}
+                                    className="p-1 rounded-lg text-[#515D7D] hover:text-[#1C2B4F] hover:bg-[#EFECE2] transition-colors cursor-pointer"
+                                    title="แก้ไขกิจกรรมย่อยในแบบฟอร์มผู้ดูแล"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -2478,6 +2586,24 @@ export function ProjectStatusView({
         loading={deleting}
         title="ยืนยันการลบรายการสถานะโครงการ"
         message={`ต้องการลบรายการ "${deleteTarget?.planProjectActivity || ''}" ออกจากตารางสถานะโครงการหรือไม่?`}
+      />
+
+      <ExternalStatusUpdateModal
+        open={externalModalOpen}
+        onClose={() => setExternalModalOpen(false)}
+        items={items}
+        initialTarget={externalTarget}
+        settings={settings}
+        notify={notify}
+        onUpdated={async (updatedItem) => {
+          setItems((prev) => {
+            const next = prev.map((r) => (r.statusId === updatedItem.statusId ? updatedItem : r));
+            setCachedApiData('/api/project-statuses', next);
+            patchStartupSnapshot({ projectStatuses: next });
+            return next;
+          });
+          await loadStatuses(true);
+        }}
       />
 
       {/* Official Government A4 Summary Print Sheet */}

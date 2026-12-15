@@ -120,6 +120,7 @@ interface InternalSettings {
   googleDisconnected?: boolean;
   projectStatusSheetUrl?: string;
   projectStatusSheetSyncedAt?: string;
+  externalUpdateWebAppUrl?: string;
   updatedAt: string;
 }
 
@@ -1527,6 +1528,7 @@ function toPublicSettings(db: DatabaseSchema): PublicSettings {
     googleConfigured: syncMode !== 'unconfigured',
     projectStatusSheetUrl: s.projectStatusSheetUrl || '',
     projectStatusSheetSyncedAt: s.projectStatusSheetSyncedAt || '',
+    externalUpdateWebAppUrl: s.externalUpdateWebAppUrl || '',
     updatedAt: s.updatedAt,
   };
 }
@@ -4498,6 +4500,24 @@ app.put('/api/settings', requireAdmin, async (req: AuthenticatedRequest, res: Re
   db.settings.executiveName = String(b.executiveName || '').trim();
   db.settings.defaultFiscalYear = String(b.defaultFiscalYear || db.settings.defaultFiscalYear).trim();
   db.settings.footerText = String(b.footerText || '').trim();
+  if (b.externalUpdateWebAppUrl !== undefined) {
+    const rawWebAppUrl = String(b.externalUpdateWebAppUrl || '').trim();
+    if (!rawWebAppUrl) {
+      db.settings.externalUpdateWebAppUrl = '';
+    } else {
+      try {
+        const parsedUrl = new URL(rawWebAppUrl);
+        if (
+          parsedUrl.protocol === 'https:' &&
+          (parsedUrl.hostname === 'script.google.com' || parsedUrl.hostname === 'script.googleusercontent.com')
+        ) {
+          db.settings.externalUpdateWebAppUrl = rawWebAppUrl;
+        }
+      } catch {
+        // ignore invalid external web app url
+      }
+    }
+  }
 
   if (Array.isArray(b.fiscalYears)) {
     db.settings.fiscalYears = b.fiscalYears.map((v: unknown) => String(v).trim()).filter(Boolean);
@@ -5583,6 +5603,8 @@ function sanitizeProjectStatusSubActivities(raw: unknown): ProjectStatusSubActiv
       ? approvalCandidate
       : 'ยังไม่ขออนุมัติ';
     const rawId = String(obj.subActivityId || '').trim().slice(0, 60);
+    const rawApprovalDate = String(obj.approvalDate || '').trim().slice(0, 30);
+    const parsedSubDate = rawApprovalDate ? parseThaiShortOrIsoDate(rawApprovalDate).iso : '';
     out.push({
       subActivityId: rawId || generateId('SUB'),
       linkedActivityId: String(obj.linkedActivityId || '').trim().slice(0, 60),
@@ -5595,8 +5617,14 @@ function sanitizeProjectStatusSubActivities(raw: unknown): ProjectStatusSubActiv
       q2: Boolean(obj.q2),
       q3: Boolean(obj.q3),
       q4: Boolean(obj.q4),
+      approvalDate: parsedSubDate,
       approvalStatus,
+      isLoan: Boolean(obj.isLoan),
+      isProcurement: Boolean(obj.isProcurement),
+      isHiredOperation: Boolean(obj.isHiredOperation),
       isCompleted: Boolean(obj.isCompleted),
+      refundRemaining: Boolean(obj.refundRemaining),
+      refundBudget: Boolean(obj.refundBudget),
       recordedInBpm: Boolean(obj.recordedInBpm),
       notes: String(obj.notes || '').trim().slice(0, 1000),
     });
@@ -6273,6 +6301,232 @@ app.put('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequ
   await saveDb(db);
   res.json({ success: true, message: 'อัปเดตสถานะโครงการสำเร็จ', data: item });
 });
+
+function parseThaiShortOrIsoDate(raw: unknown): { iso: string; error?: string } {
+  const text = String(raw ?? '').trim().slice(0, 30);
+  if (!text || text === '-') return { iso: '' };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const [y, m, d] = text.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+      return { iso: '', error: 'วันที่อนุมัติดำเนินงานไม่ถูกต้อง' };
+    }
+    return { iso: text };
+  }
+  const match = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (!match) {
+    return { iso: '', error: 'รูปแบบวันที่อนุมัติดำเนินงานไม่ถูกต้อง (ใช้รูปแบบ วว/ดด/ปป เช่น 10/10/69)' };
+  }
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  let year = Number(match[3]);
+  if (year < 100) {
+    year = 2500 + year - 543;
+  } else if (year >= 2400) {
+    year -= 543;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2200) {
+    return { iso: '', error: 'วันที่อนุมัติดำเนินงานไม่ถูกต้อง (ใช้รูปแบบ วว/ดด/ปป เช่น 10/10/69)' };
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return { iso: '', error: 'วันที่อนุมัติดำเนินงานไม่อยู่ในปฏิทิน (เช่น เดือนที่เลือกไม่มีวันนี้)' };
+  }
+  return {
+    iso: `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+  };
+}
+
+function parseExternalApprovalStatus(raw: unknown): { status?: ProjectStatusApproval; error?: string } {
+  const val = String(raw ?? '').trim();
+  if (!val || val === 'ยังไม่ขออนุมัติ') return { status: 'ยังไม่ขออนุมัติ' };
+  if (val === 'อยู่ระหว่างขอดำฯ' || val === 'รออนุมัติ') return { status: 'รออนุมัติ' };
+  if (val === 'อนุมัติดำเนินงานแล้ว' || val === 'อนุมัติแล้ว') return { status: 'อนุมัติแล้ว' };
+  if (val === 'ไม่อนุมัติ') return { status: 'ไม่อนุมัติ' };
+  return { error: 'สถานะการอนุมัติไม่ถูกต้อง' };
+}
+
+async function verifyExternalUpdatePin(passcode: string, db: DatabaseSchema): Promise<boolean> {
+  const envExternalPin = (process.env.EXTERNAL_UPDATE_PIN || '').trim();
+  if (envExternalPin) {
+    const a = Buffer.from(passcode);
+    const b = Buffer.from(envExternalPin);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const envSectionCode = (process.env.SECTION_ACCESS_CODE || '').trim();
+  if (envSectionCode) {
+    const a = Buffer.from(passcode);
+    const b = Buffer.from(envSectionCode);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+  }
+  if (await verifyPasswordHashAsync(passcode, DEFAULT_SECTION_PASSCODE_HASH)) {
+    return true;
+  }
+  const envAdminPass = getEnvAdminPassword();
+  if (envAdminPass) {
+    const a = Buffer.from(passcode);
+    const b = Buffer.from(envAdminPass);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+  }
+  if (db.settings.adminPasswordHash) {
+    if (await verifyPasswordHashAsync(passcode, db.settings.adminPasswordHash)) return true;
+  }
+  return false;
+}
+
+app.post(
+  '/api/project-statuses/external-update',
+  express.text({ type: 'text/plain', limit: '2mb' }),
+  async (req: AuthenticatedRequest, res: Response) => {
+    let body: Record<string, unknown> = {};
+    if (typeof req.body === 'string') {
+      try {
+        const parsed = JSON.parse(req.body || '{}');
+        if (parsed && typeof parsed === 'object') {
+          body = parsed as Record<string, unknown>;
+        }
+      } catch {
+        res.status(400).json({ success: false, message: 'รูปแบบข้อมูล JSON ไม่ถูกต้อง' });
+        return;
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      body = req.body as Record<string, unknown>;
+    }
+
+    const passcode = String(body.passcode || '').trim();
+    if (!passcode) {
+      res.status(400).json({ success: false, message: 'กรุณากรอกรหัสยืนยันการแก้ไข (Passcode / PIN)' });
+      return;
+    }
+
+    const clientKey = `ext:${req.ip || 'default'}`;
+    const tracker = unlockAttemptTracker.get(clientKey);
+    if (tracker && tracker.blockedUntil > Date.now()) {
+      const waitSec = Math.ceil((tracker.blockedUntil - Date.now()) / 1000);
+      res.status(429).json({
+        success: false,
+        message: `กรอกรหัสยืนยันผิดหลายครั้ง กรุณารอ ${waitSec} วินาทีแล้วลองใหม่อีกครั้ง`,
+      });
+      return;
+    }
+
+    const db = loadDb();
+    const isPinValid = await verifyExternalUpdatePin(passcode, db);
+    if (!isPinValid) {
+      const nextFails = (tracker?.fails || 0) + 1;
+      unlockAttemptTracker.set(clientKey, {
+        fails: nextFails,
+        blockedUntil: nextFails >= 5 ? Date.now() + 15000 : 0,
+      });
+      res.status(401).json({
+        success: false,
+        message: 'รหัสยืนยันการแก้ไข (Passcode / PIN) ไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
+      });
+      return;
+    }
+    unlockAttemptTracker.delete(clientKey);
+
+    if (!Array.isArray(db.projectStatuses)) db.projectStatuses = [];
+    const statusId = String(body.statusId || '').trim();
+    const subActivityId = String(body.subActivityId || '').trim();
+    const linkedProjectId = String(body.linkedProjectId || '').trim();
+
+    let item = db.projectStatuses.find((s) => s.statusId === statusId);
+    if (!item && linkedProjectId) {
+      item = db.projectStatuses.find((s) => s.linkedProjectId === linkedProjectId);
+    }
+    if (!item) {
+      res.status(404).json({ success: false, message: 'ไม่พบรายการโครงการที่ต้องการอัปเดต' });
+      return;
+    }
+
+    const parsedDate = parseThaiShortOrIsoDate(body.approvalDate);
+    if (parsedDate.error) {
+      res.status(400).json({ success: false, message: parsedDate.error });
+      return;
+    }
+    const parsedApproval = parseExternalApprovalStatus(body.approvalStatus);
+    if (parsedApproval.error || !parsedApproval.status) {
+      res.status(400).json({ success: false, message: parsedApproval.error || 'สถานะการอนุมัติไม่ถูกต้อง' });
+      return;
+    }
+
+    const isLoan = Boolean(body.isLoan);
+    const isProcurement = Boolean(body.isProcurement);
+    const isHiredOperation = Boolean(body.isHiredOperation);
+    const isActivityCompleted = Boolean(body.isActivityCompleted);
+    const refundRemaining = Boolean(body.refundRemaining);
+    const refundBudget = Boolean(body.refundBudget);
+    const recordedInBpm = Boolean(body.recordedInBpm);
+    const notes = String(body.notes ?? '').trim().slice(0, 2000);
+
+    const externalActor = {
+      userId: 'EXTERNAL-RESPONSIBLE',
+      username: 'responsible',
+      fullName: 'ผู้รับผิดชอบโครงการ (อัปเดตสถานะ)',
+    };
+
+    let targetLabel = item.planProjectActivity;
+    if (subActivityId) {
+      const subs = Array.isArray(item.subActivities) ? item.subActivities : [];
+      const subIdx = subs.findIndex((s) => s.subActivityId === subActivityId);
+      if (subIdx === -1) {
+        res.status(404).json({ success: false, message: 'ไม่พบรายการกิจกรรมย่อยที่ต้องการอัปเดต' });
+        return;
+      }
+      const existingSub = subs[subIdx];
+      subs[subIdx] = {
+        ...existingSub,
+        approvalDate: parsedDate.iso,
+        approvalStatus: parsedApproval.status,
+        isLoan,
+        isProcurement,
+        isHiredOperation,
+        isCompleted: isActivityCompleted,
+        refundRemaining,
+        refundBudget,
+        recordedInBpm,
+        notes: notes.slice(0, 1000),
+      };
+      item.subActivities = subs;
+      targetLabel = `${item.planProjectActivity} > ${existingSub.name}`;
+    } else {
+      item.approvalDate = parsedDate.iso;
+      item.approvalStatus = parsedApproval.status;
+      item.isLoan = isLoan;
+      item.isProcurement = isProcurement;
+      item.isHiredOperation = isHiredOperation;
+      item.isActivityCompleted = isActivityCompleted;
+      item.refundRemaining = refundRemaining;
+      item.refundBudget = refundBudget;
+      item.recordedInBpm = recordedInBpm;
+      item.notes = notes;
+    }
+
+    item.updatedAt = nowIso();
+    item.updatedBy = externalActor.userId;
+
+    addAuditLog(
+      db,
+      externalActor,
+      'อัปเดตสถานะโครงการ (ผู้รับผิดชอบ)',
+      `อัปเดตคอลัมน์ X-AG ของ "${targetLabel.slice(0, 90)}" (${parsedApproval.status})`,
+      item.statusId
+    );
+
+    const googleSynced = await saveDb(db);
+    res.json({
+      success: true,
+      message: googleSynced
+        ? 'อัปเดตสถานะโครงการและซิงก์ข้อมูลลง Google Sheet สำเร็จ'
+        : 'อัปเดตสถานะโครงการลงระบบเรียบร้อยแล้ว',
+      data: {
+        item,
+        googleSynced,
+      },
+    });
+  }
+);
 
 app.delete('/api/project-statuses/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const db = loadDb();
