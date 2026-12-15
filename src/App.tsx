@@ -914,11 +914,6 @@ export default function App() {
               ) : (
                 <Building2 className="w-7 h-7 text-[#F26B1D] shrink-0" />
               )}
-              <div className="min-w-0">
-                <p className="font-mitr font-semibold text-sm truncate text-[#F3F0E6]">
-                  {settings.systemName}
-                </p>
-              </div>
             </div>
           )}
           {isMobile ? (
@@ -1045,12 +1040,6 @@ export default function App() {
               ) : (
                 <Building2 className="w-6 h-6 text-[#1C2B4F] shrink-0 hidden sm:block" />
               )}
-              <div className="min-w-0">
-                <h1 className="font-mitr font-semibold text-sm sm:text-base text-[#1C2B4F] truncate">
-                  {settings.schoolName}
-                </h1>
-                <p className="text-[11px] text-[#515D7D] truncate">{settings.systemName}</p>
-              </div>
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0 relative">
